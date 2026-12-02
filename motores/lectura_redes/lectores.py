@@ -545,7 +545,9 @@ def _cobrado_por_eventos(run, traidos=0):
     Studio apuntó 0,001: al leer la ejecución recién terminada solo estaba
     contado el arranque. Por eso el evento PRINCIPAL cuenta al menos tantos
     como resultados de pago ha TRAÍDO el dataset (`traidos`; nunca los pedidos,
-    revisión del 17-11: en un fallo con 0 traídos eso apuntaba 30 resultados)."""
+    revisión del 17-11: en un fallo con 0 traídos eso apuntaba 30 resultados).
+    Y con algo traído, el arranque del actor (`ARRANQUES_APIFY`) cuenta al
+    menos 1 (prueba del tren del 19-11: aún no estaba contado al leer)."""
     run = run or {}
     info = run.get("pricingInfo") if isinstance(run.get("pricingInfo"), dict) else {}
     eventos = ((info.get("pricingPerEvent") or {}).get("actorChargeEvents")
@@ -570,6 +572,13 @@ def _cobrado_por_eventos(run, traidos=0):
     principal = "marcado" if marcados else ("respaldo" if principal_de else None)
     for nombre, precio in precios.items():
         cuantos = min(max(_numero(contados.get(nombre)) or 0, 0), MAXIMO_EVENTOS_APIFY)
+        if str(nombre).lower() in ARRANQUES_APIFY and traidos:
+            # si trajo resultados, el actor arrancó: Apify cobra su arranque
+            # aunque al leer aún no lo haya contado (prueba del tren del 19-11:
+            # cuenta vacía, se apuntaba 0,0037 $ y Apify cobró 0,0047 $). Es un
+            # mínimo: el «apify-actor-start» se cobra una vez por GB de memoria
+            # y puede ser más de 1 (céntimos de céntimo; Apify lo contará)
+            cuantos = max(cuantos, 1)
         if nombre == principal_de:
             cuantos = max(cuantos, min(int(traidos or 0), MAXIMO_EVENTOS_APIFY))
         total += cuantos * precio

@@ -90,16 +90,19 @@ PARA_IDEAS = ("vidiq_keyword_research", "vidiq_outliers", "vidiq_trending_videos
               "vidiq_channel_search", "vidiq_channel_stats", "vidiq_channel_videos",
               "vidiq_video_stats", "vidiq_comment_insights", "vidiq_score_title",
               "vidiq_generate_titles")
+#: Rama vidiq-portada: puntuar la portada de un vídeo YA publicado en YouTube
+#: (5 créditos por consulta, según la propia herramienta) y el saldo.
+PARA_PORTADA = ("vidiq_score_thumbnail", "vidiq_balance")
 
 #: Lo que se avisa ANTES de pulsar. Es una estimación (unos 5 créditos por
 #: consulta, según una reseña): el saldo de verdad se enseña después.
-CREDITOS_APROX = {"titulo": "unos 15 a 20", "ideas": "unos 5 a 15 por mensaje"}
+CREDITOS_APROX = {"titulo": "unos 15 a 20", "ideas": "unos 5 a 15 por mensaje", "portada": "5"}
 
 #: Tope de vueltas del CLI por llamada (`--max-turns`): la instrucción ya fija
 #: cuántas consultas hacer, pero una web o un dato raro podía hacerle seguir
 #: consultando y gastando créditos. Probar: 1 consulta; título: 4; un turno de la
 #: Parrilla con vidIQ (y quizá internet): hasta 3 de vidIQ y algunas búsquedas.
-VUELTAS = {"probar": 4, "titulo": 8, "chat": 14}
+VUELTAS = {"probar": 4, "titulo": 8, "chat": 14, "portada": 5}
 
 #: Herramientas del CLI para leer recursos de servidores MCP: con vidIQ cargado
 #: no hacen falta y no se autorizan.
@@ -118,6 +121,9 @@ SISTEMA = ("Eres el especialista en SEO de YouTube de un estudio de vídeos. "
 
 _LOCK = threading.RLock()
 _TRABAJANDO = {}
+#: vidiq-portada: los vídeos cuya portada se está puntuando (aparte del título:
+#: se pueden consultar los dos a la vez y uno no bloquea al otro).
+_PORTADAS = {}
 
 
 class ErrorVidiq(ValueError):
@@ -514,7 +520,8 @@ def ver_video(raiz, pid):
             # vidiq-2: dónde se midió («Perú», «todo el mundo hispano»…); "" = antes de vidiq-2
             "donde": datos.get("donde") or "",
             "resultado": datos.get("resultado"), "error": datos.get("error") or "",
-            "trabajando": dict(trabajando) if trabajando else None}
+            "trabajando": dict(trabajando) if trabajando else None,
+            "portada": ver_portada(raiz, pid)}
 
 
 def lanzar_titulo(raiz, pid, datos, proyecto=None, en_hilo=True):
@@ -594,3 +601,155 @@ def _titulo(raiz, pid, datos, proyecto):
                                            "donde": anterior.get("donde") or "",
                                            "resultado": anterior.get("resultado"),
                                            "error": tachar(str(fallo))[:400] or "falló sin decir por qué"})
+
+
+# ------------------------------------------------------------------ la portada
+#
+# Rama `vidiq-portada` (03-12-2026). `vidiq_score_thumbnail` pide el vídeo de
+# YouTube y su título (confirmado el 05-11, checklist publicar-21): solo sirve
+# con el vídeo YA publicado. Sin imagen, vidIQ puntúa la portada que tiene ahora
+# en YouTube, que es la que subió Publicar. Gasta 5 créditos por consulta.
+
+INSTRUCCION_PORTADA = """Haz SOLO estas dos consultas a vidIQ, en este orden y ninguna más (cada una gasta créditos):
+1. vidiq_score_thumbnail con videoId «{video_id}» y title «{titulo}». No mandes image ni imageId: vale la portada que tiene ahora en YouTube. Si vidIQ no puede verla (vídeo privado, borrado o recién subido), NO lo intentes de otra forma: dilo en «avisos» y deja la nota en null.
+2. vidiq_balance, para saber cuántos créditos quedan.
+
+Copia la nota TAL CUAL la da vidIQ (de 0 a 100) y sus comentarios, en {idioma_nombre} y en frases cortas y sencillas, sin jerga. Lo que sea tuyo y no de vidIQ, empiézalo con «(mío)». Nunca inventes una nota.
+
+Contesta SOLO con este JSON:
+{{
+  "nota": número de 0 a 100 o null,
+  "resumen": "una frase: qué tal funciona esta portada para que la pulsen",
+  "fuertes": ["lo que ya funciona", "…"],
+  "mejoras": ["qué cambiar para que la pulsen más", "…"],
+  "avisos": ["lo que no se pudo consultar, si algo falló"],
+  "saldo": número o null
+}}"""
+
+
+def _ruta_portada(raiz, pid):
+    return os.path.join(carpeta(raiz), "videos", f"{_id_seguro(pid)}.portada.json")
+
+
+def id_de_youtube(valor):
+    """El id de 11 caracteres de un vídeo de YouTube, o "". Acepta el id a pelo
+    o un enlace (watch, youtu.be, shorts, embed)."""
+    texto = str(valor or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", texto):
+        return texto
+    m = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])", texto)
+    return m.group(1) if m else ""
+
+
+def ver_portada(raiz, pid):
+    """{al, video_id, titulo, resultado, error, trabajando} de la última
+    puntuación de la portada de este vídeo."""
+    datos = _leer(_ruta_portada(raiz, pid), {})
+    with _LOCK:
+        trabajando = _PORTADAS.get(_id_seguro(pid))
+    return {"al": datos.get("al") or "", "video_id": datos.get("video_id") or "",
+            "titulo": datos.get("titulo") or "", "resultado": datos.get("resultado"),
+            "error": datos.get("error") or "",
+            "trabajando": dict(trabajando) if trabajando else None}
+
+
+def _lista_textos(valor, tope_item, tope_lista):
+    lista = valor if isinstance(valor, list) else []
+    return [t for t in (_texto(x, tope_item) for x in lista) if t][:tope_lista]
+
+
+def normalizar_portada(bruto):
+    """Lo que vuelve de Claude con forma fija. Una nota fuera de 0-100 o que no
+    es número se queda en None: nunca una nota inventada."""
+    bruto = bruto if isinstance(bruto, dict) else {}
+    nota = _numero(bruto.get("nota"))
+    if nota is not None and not 0 <= nota <= 100:
+        nota = None
+    return {"nota": nota, "resumen": _texto(bruto.get("resumen"), 300),
+            "fuertes": _lista_textos(bruto.get("fuertes"), 220, 4),
+            "mejoras": _lista_textos(bruto.get("mejoras"), 220, 4),
+            "avisos": _lista_textos(bruto.get("avisos"), 200, 4),
+            "saldo": _numero(bruto.get("saldo"))}
+
+
+def _simulado_portada(datos):
+    time.sleep(0.3)
+    return json.dumps({
+        "nota": 68, "resumen": "(simulado) se entiende de qué va, pero el texto se lee pequeño en el móvil",
+        "fuertes": ["colores con mucho contraste", "una sola idea en la imagen"],
+        "mejoras": ["texto más grande y de 3 o 4 palabras", "una cara o una reacción llama más la atención"],
+        "avisos": [], "saldo": 127}, ensure_ascii=False), {"_coste_anotado": True}
+
+
+def lanzar_portada(raiz, pid, datos, proyecto=None, en_hilo=True):
+    """«Puntuar la portada»: la nota de vidIQ (0-100) de la portada que tiene el
+    vídeo en YouTube, con lo que funciona y lo que cambiar. `datos` =
+    {video_id, titulo, idioma}. En un hilo; la pantalla pregunta con
+    `ver_video`. No cambia nada del vídeo."""
+    pid = _id_seguro(pid)
+    if not puesta():
+        raise ErrorVidiq("no hay clave de vidIQ: ponla en Configuración → vidIQ", 409)
+    datos = datos or {}
+    video_id = id_de_youtube(datos.get("video_id"))
+    if not video_id:
+        raise ErrorVidiq("este vídeo todavía no está publicado en YouTube (o no tiene su enlace): "
+                         "vidIQ solo puntúa la portada de un vídeo ya subido", 409)
+    titulo = _texto(datos.get("titulo"), 100)
+    if not titulo:
+        raise ErrorVidiq("este vídeo no tiene título de YouTube: escríbelo antes, vidIQ puntúa "
+                         "la portada junto con el título", 409)
+    idioma = str(datos.get("idioma") or "es").strip().lower()
+    datos = {"video_id": video_id, "titulo": titulo,
+             "idioma_nombre": SR.NOMBRE_IDIOMA.get(idioma, "español")}
+    with _LOCK:
+        if pid in _PORTADAS:
+            raise ErrorVidiq("vidIQ ya está puntuando la portada de este vídeo: espera a que termine", 409)
+        _PORTADAS[pid] = {"desde": _ahora()}
+
+    def trabajo():
+        try:
+            _portada(raiz, pid, datos, proyecto)
+        finally:
+            with _LOCK:
+                _PORTADAS.pop(pid, None)
+    if en_hilo:
+        try:
+            threading.Thread(target=trabajo, name=f"vidiq-portada-{pid}", daemon=True).start()
+        except Exception:
+            with _LOCK:
+                _PORTADAS.pop(pid, None)
+            raise
+    else:
+        trabajo()
+    return ver_video(raiz, pid)
+
+
+def _portada(raiz, pid, datos, proyecto):
+    anterior = _leer(_ruta_portada(raiz, pid), {})
+    try:
+        # el título va entre «»: se le quitan para que no corte la instrucción
+        titulo = datos["titulo"].replace("«", "\"").replace("»", "\"")
+        instruccion = INSTRUCCION_PORTADA.format(video_id=datos["video_id"], titulo=titulo,
+                                                 idioma_nombre=datos["idioma_nombre"])
+        if simulado():
+            respuesta, _sobre = _simulado_portada(datos)
+        else:
+            respuesta, _sobre = _llamar(instruccion, PARA_PORTADA, "puntuar la portada con vidIQ",
+                                        proyecto=proyecto, vueltas=VUELTAS["portada"])
+        resultado = normalizar_portada(comun.extraer_json(respuesta, "la respuesta de vidIQ"))
+        _apuntar(raiz, "portada", resultado["saldo"], pid)
+        if resultado["nota"] is None:
+            raise RuntimeError("vidIQ no ha dado nota a la portada"
+                               + (": " + "; ".join(resultado["avisos"]) if resultado["avisos"] else
+                                  " (si el vídeo es privado en YouTube, vidIQ no la ve: ponlo en "
+                                  "público u oculto y vuelve a probar)"))
+        _escribir(_ruta_portada(raiz, pid), {"al": _ahora(), "video_id": datos["video_id"],
+                                             "titulo": datos["titulo"], "resultado": resultado,
+                                             "error": ""})
+    except Exception as fallo:                              # noqa: BLE001
+        # la nota buena de antes se queda: un fallo no borra lo que ya había
+        _escribir(_ruta_portada(raiz, pid), {"al": anterior.get("al") or "",
+                                             "video_id": anterior.get("video_id") or "",
+                                             "titulo": anterior.get("titulo") or "",
+                                             "resultado": anterior.get("resultado"),
+                                             "error": tachar(str(fallo))[:400] or "falló sin decir por qué"})

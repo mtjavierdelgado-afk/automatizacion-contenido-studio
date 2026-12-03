@@ -35828,7 +35828,7 @@ async function cargarVidiqVideo(pid) {
 function seguirVidiqVideo(pid) {
   clearTimeout(VIDIQ_UI.relojes[pid]);
   const v = VIDIQ_UI.videos[pid];
-  if (!v || !v.trabajando) return;
+  if (!v || !(v.trabajando || (v.portada || {}).trabajando)) return;
   VIDIQ_UI.relojes[pid] = setTimeout(() => {
     VIDIQ_UI.relojes[pid] = null;
     if (MODULOS.actual !== 'publicar' || PUB.pid !== pid) return;
@@ -35838,6 +35838,13 @@ function seguirVidiqVideo(pid) {
       if (antes && antes.trabajando && !ahora.trabajando) {
         if (ahora.error) toast(`vidIQ: ${ahora.error}`, true);
         else toast('vidIQ ha terminado');
+        cargarEstadoVidiq(true).then(() => { if (PUB.pid === pid) repintarPublicarSinPisar(); });
+      }
+      // vidiq-portada: la puntuación de la portada acaba por su lado
+      const pAntes = (antes && antes.portada) || {}, pAhora = ahora.portada || {};
+      if (pAntes.trabajando && !pAhora.trabajando) {
+        if (pAhora.error) toast(`vidIQ (portada): ${pAhora.error}`, true);
+        else toast('vidIQ ha puntuado la portada');
         cargarEstadoVidiq(true).then(() => { if (PUB.pid === pid) repintarPublicarSinPisar(); });
       }
     });
@@ -35865,6 +35872,62 @@ async function usarTituloVidiq(red, titulo) {
   await guardarSeoVideoPublicar({ textos: { [red]: { titulo } } });
 }
 
+/* Rama `vidiq-portada` (03-12-2026): la nota de vidIQ (0-100) de la portada que
+   tiene el vídeo en YouTube. Solo sale con el vídeo ya publicado en YouTube
+   (vidIQ pide su id: checklist publicar-21). 5 créditos por consulta. */
+async function puntuarPortadaVidiq(f) {
+  const aprox = ((VIDIQ_UI.estado || {}).creditos_aprox || {}).portada || '5';
+  const titulo = String(((f.textos || {}).youtube || {}).titulo || '').trim();
+  if (!titulo) { toast('Antes escribe el título de YouTube: vidIQ puntúa la portada junto con el título', true); return; }
+  if (!(await preguntarPublicar('vidIQ va a puntuar la portada que tiene este vídeo en YouTube (de 0 a 100) y decir qué '
+    + `cambiar para que la pulsen más. Gasta ${aprox} créditos de vidIQ y algo de uso de tu membresía de Claude. `
+    + 'No cambia nada del vídeo.', { titulo: 'Puntuar la portada con vidIQ', aceptar: 'Puntuar la portada' }))) return;
+  if (!(await guardarTextosPublicar())) return;
+  try {
+    VIDIQ_UI.videos[f.pid] = await pedir(rutaVidiq(`/videos/${encodeURIComponent(f.pid)}/portada`), { method: 'POST' });
+    repintarPublicarSinPisar();
+    seguirVidiqVideo(f.pid);
+  } catch (e) { toast(e.message, true); }
+}
+
+function bloquePortadaVidiq(f, v) {
+  if (!((f.seo || {}).en_youtube)) return null;
+  const p = (v && v.portada) || {};
+  const trabajando = !!p.trabajando;
+  const r = p.resultado || null;
+  const aprox = ((VIDIQ_UI.estado || {}).creditos_aprox || {}).portada || '5';
+  const caja = h('div', { clase: 'portada-vidiq', datos: { bloque: 'vidiq-portada' } },
+    h('div', { clase: 'fila' }, h('h4', { clase: 'crece' }, 'Tu portada en YouTube'),
+      h('button', { clase: 'mini', disabled: trabajando, datos: { accion: 'puntuar-portada-vidiq' },
+        title: 'vidIQ puntúa la portada que tiene ahora este vídeo en YouTube. Gasta créditos de vidIQ.',
+        onclick: () => puntuarPortadaVidiq(f) },
+      trabajando ? 'vidIQ está mirando la portada…' : (r ? 'Volver a puntuar' : 'Puntuar la portada'))),
+    h('div', { clase: 'meta' }, 'La nota (de 0 a 100) de lo que invita a pulsar la portada que tiene este vídeo en '
+      + `YouTube, con su título. Gasta ${aprox} créditos de vidIQ. Si el vídeo es privado, vidIQ no la ve.`));
+  if (p.error) caja.appendChild(cajaError(p.error));
+  if (!r) return caja;
+  const nota = typeof r.nota === 'number' ? r.nota : null;
+  caja.appendChild(h('div', { clase: 'fila' }, h('span', { clase: 'crece' }, r.resumen || ''),
+    nota !== null ? h('span', { clase: `pastilla ${nota >= 70 ? 'ok' : nota >= 40 ? 'aviso' : 'error'}` },
+      `nota ${cifraVidiq(nota)}`) : null));
+  if ((r.fuertes || []).length) {
+    caja.appendChild(h('div', { clase: 'meta' }, 'Lo que ya funciona:'));
+    caja.appendChild(h('ul', { clase: 'consejos-vidiq' }, ...r.fuertes.map(c => h('li', {}, c))));
+  }
+  if ((r.mejoras || []).length) {
+    caja.appendChild(h('div', { clase: 'meta' }, 'Qué cambiar para que la pulsen más:'));
+    caja.appendChild(h('ul', { clase: 'consejos-vidiq' }, ...r.mejoras.map(c => h('li', {}, c))));
+  }
+  (r.avisos || []).forEach(a => caja.appendChild(h('div', { clase: 'meta aviso-vidiq' }, `⚠ ${a}`)));
+  const tituloAhora = String(((f.textos || {}).youtube || {}).titulo || '').trim();
+  if (p.titulo && tituloAhora && p.titulo !== tituloAhora) {
+    caja.appendChild(h('div', { clase: 'caja-aviso' }, `Se puntuó con el título «${p.titulo}»; el de YouTube ahora es `
+      + `«${tituloAhora}». Vuelve a puntuar si has cambiado la portada o el título.`));
+  }
+  if (p.al) caja.appendChild(h('div', { clase: 'meta' }, `Puntuada el ${fechaCorta(p.al).slice(0, 16)}.`));
+  return caja;
+}
+
 function filaFraseVidiq(c, enUso) {
   return h('li', { clase: 'frase-vidiq' },
     h('span', { clase: 'crece' }, h('b', {}, c.frase),
@@ -35883,7 +35946,7 @@ function bloqueVidiqSeo(f) {
   const v = VIDIQ_UI.videos[pid] || {};
   const trabajando = !!v.trabajando;
   // se salió de la ficha mientras consultaba: al volver, se sigue preguntando
-  if (trabajando && !VIDIQ_UI.relojes[pid]) seguirVidiqVideo(pid);
+  if ((trabajando || (v.portada || {}).trabajando) && !VIDIQ_UI.relojes[pid]) seguirVidiqVideo(pid);
   const r = v.resultado || null;
   const aprox = ((VIDIQ_UI.estado || {}).creditos_aprox || {}).titulo || 'unos 15 a 20';
   const plano = x => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -35898,6 +35961,7 @@ function bloqueVidiqSeo(f) {
     saldoVidiq());
   caja.appendChild(lineaDondeVidiq(f, v));
   if (v.error) caja.appendChild(cajaError(v.error));
+  { const pv = bloquePortadaVidiq(f, v); if (pv) caja.appendChild(pv); }  // rama vidiq-portada
   if (!r) return caja;
   if (v.palabra && plano(v.palabra) !== plano((f.seo || {}).palabra)) {
     caja.appendChild(h('div', { clase: 'caja-aviso' }, `Esto se consultó con la palabra «${v.palabra}»; la de este vídeo `

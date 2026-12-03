@@ -274,7 +274,7 @@ def main():
         deja el estado guardado para retomar sin volver a pagar, y se dice."""
         informe.apunta("aviso", que, detalle)
         print("\nLA PRUEBA SE QUEDA A MEDIAS (no se ha borrado nada ni se pagará otra vez lo hecho). "
-              "Cuando el Studio esté en marcha, vuelve a escribir:  asvs probar diagramas")
+              "Para seguirla, vuelve a escribir:  asvs probar diagramas")
         guardar()
         return 2
 
@@ -365,10 +365,14 @@ def main():
             return cerrar()
         est.update({"proyecto": pid, "nombre": nombre, "estilo": estilo.get("id")})
         guardar()
-        # CALIDAD BAJA antes de generar nada (no mueve ninguna firma: aún no hay ninguna)
-        codigo, _r = api.put(f"/api/proyectos/{pid}/pasos/assets/params", {"params": {"calidad": "low"}})
+    if "crear" not in est["hechas"]:
+        # CALIDAD BAJA antes de generar nada (no mueve ninguna firma: aún no hay
+        # ninguna). Fuera del bloque de crear: si el proceso murió entre crear y
+        # esto, al retomar se vuelve a poner
+        codigo, _r = api.put(f"/api/proyectos/{est['proyecto']}/pasos/assets/params",
+                             {"params": {"calidad": "low"}})
         if not informe.comprueba(codigo == 200, "en calidad baja", f"HTTP {codigo}: no se lanza nada"):
-            return cerrar()
+            return pausar("no se ha podido poner la calidad baja") if codigo == 0 else cerrar()
         hecha("crear")
     pid = est["proyecto"]
     raiz = os.path.join(proyectos, pid)
@@ -416,6 +420,11 @@ def main():
             t = {"prometido": prometido, "antes": ya, "t0": time.time()}
             codigo, lanzada = api.post(f"/api/proyectos/{pid}/generar", {"tanda": tanda, "modo": "pendientes"})
             tid = (lanzada or {}).get("trabajo_id") or ((lanzada or {}).get("trabajo") or {}).get("id")
+            if codigo == 0:
+                # SIN RESPUESTA: quizá se lanzó. Al retomar, `api.libre` espera a
+                # ese trabajo y el plan dice si queda algo (no se paga dos veces)
+                est["tandas"][tanda] = t
+                return pausar(f"«{tanda}»: el Studio no contestó al lanzarla")
             if not informe.comprueba(codigo == 202 and bool(tid), f"se lanza «{tanda}»",
                                      f"HTTP {codigo}: {lanzada}"):
                 return cerrar()
@@ -435,6 +444,11 @@ def main():
                 t.pop("tid", None)
                 est["tandas"][tanda] = t
                 return pausar(f"«{tanda}» se cortó al reiniciarse el Studio")
+        if fin.get("estado") == "colgado":
+            # TARDA MÁS DEL PLAZO (p. ej. esperando turno detrás del piloto): el
+            # trabajo sigue vivo; se conserva su tid y al retomar se le espera
+            return pausar(f"«{tanda}» tarda más de {limite // 60} min y sigue en marcha",
+                          "vuelve a escribir el comando más tarde para seguir esperándola")
         segundos = round(time.time() - float(t.get("t0") or time.time()))
         est.setdefault("tiempos_s", {})[tanda] = segundos
         if not informe.comprueba(fin.get("estado") == "listo", f"«{tanda}» termina bien ({segundos} s)",

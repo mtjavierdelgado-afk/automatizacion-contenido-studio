@@ -82,6 +82,7 @@ class Mundo:
         self.olvidar = set()          # tandas cuyo trabajo el Studio «olvida» (reinicio)
         self.dejar_a_medias = False   # y si al olvidarlo quedan tareas pendientes
         self.otro_grafico = False     # un gráfico en el catálogo que ningún plano lleva
+        self.colgar = set()           # tandas cuyo trabajo sigue «ejecutando» para siempre
         self.pid = "vid_diag"
         self.params = {}
         self.hechas = set()
@@ -176,6 +177,8 @@ def servidor(mundo):
             if m:
                 if m.group(1)[1:] in mundo.olvidar:
                     return self._r(404, {"detail": "no existe"})
+                if m.group(1)[1:] in mundo.colgar:
+                    return self._r(200, {"estado": "ejecutando", "progreso": 0.5})
                 return self._r(200, {"estado": "listo"})
             if ruta == p + "/diagramas":
                 return self._r(200, {"modo": mundo.params.get("diagramas") or ""})
@@ -364,6 +367,33 @@ def prueba_retomar():
         shutil.rmtree(temporal, ignore_errors=True)
 
 
+def prueba_colgada():
+    print("\n[6b. una tanda que tarda más del plazo]")
+    temporal = tempfile.mkdtemp(prefix="probar_diag_")
+    viejo = PD.PR.Api.trabajo
+    try:
+        proyectos = os.path.join(temporal, "proyectos")
+        estado = os.path.join(proyectos, "_sistema", "pruebas_reales", "en_curso_diagramas.json")
+        mundo = Mundo(proyectos)
+        mundo.colgar = {"video"}
+        # un plazo de 0 s, para no esperar una hora de verdad
+        PD.PR.Api.trabajo = lambda self, tid, limite_s=3600, etiqueta="": viejo(
+            self, tid, 0 if tid == "tvideo" else limite_s, etiqueta)
+        codigo, salida = correr(mundo)
+        guardado = json.load(open(estado)) if os.path.isfile(estado) else {}
+        ok(codigo == 2 and "sigue en marcha" in salida
+           and ((guardado.get("tandas") or {}).get("video") or {}).get("tid") == "tvideo",
+           "pausa y conserva el trabajo para seguir esperándolo")
+        PD.PR.Api.trabajo = viejo
+        mundo.colgar = set()
+        codigo, salida = correr(mundo, "--seguir")
+        lanzadas = [c[0]["tanda"] for m, r, *c in mundo.peticiones if m == "POST" and r.endswith("/generar")]
+        ok(codigo == 0 and lanzadas.count("video") == 1, "al retomar lo espera sin relanzarlo")
+    finally:
+        PD.PR.Api.trabajo = viejo
+        shutil.rmtree(temporal, ignore_errors=True)
+
+
 def prueba_claves_y_revisor():
     print("\n[7. varias cuentas de Claude, el revisor y un estilo de foto]")
     temporal = tempfile.mkdtemp(prefix="probar_diag_")
@@ -422,6 +452,7 @@ def main():
     prueba_tope()
     prueba_sin_dibujo()
     prueba_retomar()
+    prueba_colgada()
     prueba_claves_y_revisor()
     prueba_juez()
     print("\n" + "=" * 70)

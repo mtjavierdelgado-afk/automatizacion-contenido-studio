@@ -31,6 +31,16 @@
     return el;
   }
 
+  // append del DOM escribe «null» por cada hueco (visto en el servidor el
+  // 03-12 al aprobar sin comentario): se añade siempre por aquí
+  function meter(el, ...hijos) {
+    for (const hijo of hijos.flat()) {
+      if (hijo === null || hijo === undefined || hijo === false || hijo === '') continue;
+      el.append(hijo instanceof Node ? hijo : document.createTextNode(String(hijo)));
+    }
+    return el;
+  }
+
   // «2026-12-01T19:00:00» (hora de Lima, como la guarda el Studio) -> texto.
   // Sin pasar por Date: así no se mueve con la zona del móvil del cliente.
   function fechaBonita(iso, conHora) {
@@ -67,15 +77,15 @@
   function bloqueVideo() {
     const caja = h('section', { class: 'cl-tarjeta' });
     if (datos.hay_video) {
-      caja.append(h('video', {
+      meter(caja, h('video', {
         class: 'cl-video' + (datos.formato === 'vertical' ? ' cl-vertical' : ''),
         src: BASE + 'video.mp4?v=' + encodeURIComponent(datos.v || ''),
         controls: true, playsInline: true, preload: 'metadata',
       }));
     } else {
-      caja.append(h('p', { class: 'cl-suave' }, 'El vídeo no está disponible ahora mismo.'));
+      meter(caja, h('p', { class: 'cl-suave' }, 'El vídeo no está disponible ahora mismo.'));
     }
-    caja.append(h('p', { class: 'cl-fecha' }, datos.fecha
+    meter(caja, h('p', { class: 'cl-fecha' }, datos.fecha
       ? `Saldría el ${fechaBonita(datos.fecha, true)} (hora de Perú).`
       : 'Todavía no tiene fecha de publicación.'));
     return caja;
@@ -98,7 +108,7 @@
     const respondido = datos.respondido_al && !editando;
     if (respondido) {
       const aprobado = datos.estado === 'aprobado';
-      caja.append(
+      meter(caja, 
         h('h2', {}, 'Tu respuesta'),
         nota(aprobado ? 'cl-bien' : 'cl-aviso', aprobado
           ? `Lo aprobaste el ${fechaBonita(datos.respondido_al, true)}. ¡Gracias!`
@@ -158,11 +168,11 @@
     });
     if (!datos.hay_video) {
       // sin vídeo que mirar no se aprueba nada (se puede volver más tarde)
-      caja.append(h('h2', {}, '¿Lo publicamos así?'),
+      meter(caja, h('h2', {}, '¿Lo publicamos así?'),
         h('p', { class: 'cl-suave' }, 'Cuando el vídeo esté disponible podrás aprobarlo aquí mismo. Vuelve a abrir este enlace más tarde.'));
       return caja;
     }
-    caja.append(
+    meter(caja, 
       h('h2', {}, '¿Lo publicamos así?'),
       h('p', { class: 'cl-suave' }, 'Mira el vídeo y los textos. Si está bien, apruébalo; si no, dinos qué cambiarías.'),
       h('div', { class: 'cl-botones' }, aprobar, cambios),

@@ -539,7 +539,13 @@ def _uno_de(texto, opciones):
 
 
 def _nueva_escena(n, tiempo=""):
-    return {"n": n, "tiempo": tiempo, "visual": [], "voz": "", "texto_pantalla": "", "estado": "", "marca": ""}
+    return {"n": n, "tiempo": tiempo, "visual": [], "voz": "", "texto_pantalla": "", "estado": "", "marca": "",
+            "entra_con": []}
+
+
+#: «Visual (entra con «abre el menú»): …» (rama visual-anclado): esa imagen entra
+#: cuando la voz dice esas palabras. Las comillas pueden ser «», "" o “”.
+_RE_ENTRA_CON = re.compile(r"^Visual\s*\(\s*entra\s+con\s*:?\s*[«\"“']?(.*?)[»\"”']?\s*\)\s*:\s*(.*)$", re.I)
 
 
 _RE_ESCENA = re.compile(r"^ESCENA\s+(\d+)\s*(?:\((.*)\))?\s*[:.]?\s*(.*)$", re.I)
@@ -644,6 +650,13 @@ def leer_guion(texto):
                 g[clave] = valor
             continue
         if seccion == "escena":
+            anclada = _RE_ENTRA_CON.match(linea)
+            if anclada:
+                # visual-anclado: la línea Visual con su «entra con»
+                escena["visual"].append(anclada.group(2).strip())
+                escena["entra_con"].append(" ".join(anclada.group(1).split()))
+                clave_escena = "visual"
+                continue
             m = re.match(r"^(Visual|Voz|Texto en pantalla|Estado|Marca)\s*:\s*(.*)$", linea, re.I)
             if m and m.group(1).lower() == "marca" and marca_de_escena(m.group(2)) is None:
                 # «Marca: no mostrar el logo»: no es la cruz ni el check, es
@@ -662,6 +675,7 @@ def leer_guion(texto):
                     clave_escena = ""
                 elif clave_escena == "visual":
                     escena["visual"].append(valor)
+                    escena.setdefault("entra_con", []).append("")
                 elif clave_escena == "voz":
                     escena["voz"] = (escena["voz"] + " " + valor).strip()
                 else:
@@ -979,6 +993,36 @@ def huella_material(texto):
     return hashlib.sha1(normal.encode("utf-8")).hexdigest()[:16] if normal else ""
 
 
+def _avisos_entra_con(escenas, uso):
+    """Lo que hay que decir de los «entra con» de un guion (rama visual-anclado)."""
+    try:
+        from . import guion_visual as gv
+    except ImportError:
+        import guion_visual as gv
+    avisos, hay = [], False
+    for e in escenas:
+        voz = _sin_comillas(e.get("voz"))
+        for k, entra in enumerate(e.get("entra_con") or []):
+            if not entra:
+                continue
+            hay = True
+            try:
+                gv.normalizar_entra_con(entra)
+            except ValueError as error:
+                avisos.append(f"escena {e.get('n')}: {error}; esa línea entra repartida como siempre")
+                continue
+            if gv.buscar_ancla(voz.split(), entra) < 0:
+                avisos.append(f"escena {e.get('n')}: «{entra}» no está en su «Voz:»; esa imagen "
+                              f"entraría en otro momento: corrígelo")
+            elif k == 0 and e is escenas[0]:
+                avisos.append(f"escena {e.get('n')}: «{entra}» es de la primera imagen del vídeo, "
+                              f"que siempre empieza al principio")
+    if hay and uso != "exacto":
+        avisos.append("el guion marca «entra con», pero con «Uso: adaptar» Claude reescribe la voz y "
+                      "esas palabras pueden no estar: usa «Uso: exacto» para que casen")
+    return avisos
+
+
 def encargo_de(guion, indice=0):
     """Lo que se pone en «Un vídeo nuevo»: {nombre, material, indicaciones, cta,
     duracion_objetivo_s, formato, guion_propio, espacio_fijo, avisos}.
@@ -1048,8 +1092,11 @@ def encargo_de(guion, indice=0):
     visuales = [dict({"voz": _sin_comillas(e.get("voz")), "visual": list(e.get("visual") or [])},
                      **({"estado": e["estado"]} if e.get("estado") else {}),
                      # la cruz o el check de la escena (rama parrilla-marca)
-                     **({"marca": e["marca"]} if e.get("marca") in ("si", "no") else {}))
+                     **({"marca": e["marca"]} if e.get("marca") in ("si", "no") else {}),
+                     # desde qué palabras de la voz entra cada línea (rama visual-anclado)
+                     **({"entra_con": list(e["entra_con"])} if any(e.get("entra_con") or []) else {}))
                 for e in g.get("escenas") or [] if e.get("visual")]
+    avisos.extend(_avisos_entra_con(g.get("escenas") or [], uso))
     # LOS ESTADOS DEL ESPACIO (rama parrilla-estados, 03-11): viajan con las
     # lineas «Visual:» y, en un espacio que cambia, mandan sobre los que deduce
     # el catalogo. Una escena sin «Estado:» es la base tal cual.

@@ -6624,6 +6624,8 @@ def _ficha_guion_visual(ctx):
             "guion_visual": guardado, "propuesta": propuesta, "avisos": avisos,
             "bloques": bloques, "estados": sorted(estados), "reparto": sorted(reparto),
             "comprobacion": comprobacion.get("avisos"),
+            # visual-anclado: los «entra con» que no están en la voz de su bloque
+            "entra_con_sin_casar": gv.anclas_sin_casar(guardado.get("planos") or propuesta, bloques),
             # bloques del guion visual que ya no estan en el guion: no vale hasta revisarlo
             "fuera_de_la_voz": fuera,
             # «parrilla»: las lineas de la Parrilla, aprobadas solas
@@ -6699,9 +6701,54 @@ def guardar_guion_visual(pid: str, cuerpo: dict = Body(default=None)):
                                    "sin_sorteo": antes.get("sin_sorteo") is True}, validos)
         except ValueError as fallo:
             raise ErrorApi(400, str(fallo))
+        tocados = _bloques_con_entra_cambiado(antes.get("planos"), nuevo["planos"])
+        retocados = sorted(tocados & _bloques_con_retoques(ctx))
+        if retocados:
+            # visual-anclado: mover el corte de un bloque con imágenes insertadas o
+            # quitadas a mano las dejaría sin su frase, y se perderían pagadas
+            raise ErrorApi(409, f"el bloque {', '.join(retocados)} tiene imágenes insertadas o quitadas a "
+                                f"mano: deshazlas antes de cambiar su «entra con»")
         ctx.estado.actualizar_params("assets", {"guion_visual": nuevo})
     ctx.bitacora.anotar("guion_visual_guardado", "assets", {"planos": len(nuevo["planos"])})
     return _ficha_guion_visual(ctx)
+
+
+def _bloques_con_entra_cambiado(antes, despues):
+    """Los bloques cuyos «entra con» cambian al guardar (visual-anclado). -> set"""
+    def por_bloque(planos):
+        salida = {}
+        for pl in planos or []:
+            bid = str(pl.get("bloque") or "").upper()
+            salida.setdefault(bid, []).append(pl.get("entra_con") or "")
+        return salida
+    a, d = por_bloque(antes), por_bloque(despues)
+    return {bid for bid in set(a) | set(d)
+            if any(a.get(bid) or []) or any(d.get(bid) or [])
+            if a.get(bid) != d.get(bid)}
+
+
+def _bloques_con_retoques(ctx):
+    """Los bloques con imágenes insertadas o quitadas a mano. -> set de ids
+
+    Se reconocen por la frase del plano retocado, dentro del texto de su bloque."""
+    llanas = PASOS_MODULOS.subtitulos._palabras_llanas
+    textos = []
+    for mod in ("insertar_planos", "quitar_planos"):
+        try:
+            modulo = getattr(PASOS_MODULOS, mod, None) or __import__(mod)
+            textos += [e.get("texto") or "" for e in modulo.leer(ctx.proyecto.raiz)]
+        except Exception:                                   # noqa: BLE001
+            continue
+    if not textos:
+        return set()
+    salida = set()
+    for b in _bloques_del_guion(ctx):
+        del_bloque = " ".join(llanas(re.sub(r"<[^>]*>", " ", str(b.get("texto") or ""))))
+        for t in textos:
+            frase = " ".join(llanas(t))
+            if frase and frase in del_bloque:
+                salida.add(str(b.get("id") or "").upper())
+    return salida
 
 
 @_medido_en("assets", "guion_visual")

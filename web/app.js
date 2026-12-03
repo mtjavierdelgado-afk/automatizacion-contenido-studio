@@ -18451,14 +18451,21 @@ function editorGuionVisual() {
     const fila = h('div', { clase: 'plano-gv' },
       h('div', { clase: 'plano-gv-cabeza' },
         h('strong', {}, p.id || `nuevo ${i + 1}`),
-        h('span', { clase: 'meta' }, `voz: «${recortar(textoDe[p.bloque] || '', 90)}»`)),
+        /* la voz ENTERA (visual-anclado): para copiar de ahí el «entra con» */
+        h('span', { clase: 'meta' }, `voz: «${textoDe[p.bloque] || ''}»`)),
       campoSelect('Bloque de la voz', p.bloque || '', bloques, val => { p.bloque = val; tocarGv(est); pintarLight(); }),
       h('label', {}, 'Qué se ve'),
       h('textarea', { rows: 2, value: p.visual || '', datos: { foco: `gv-visual-${i}` },
         oninput: ev => { p.visual = ev.target.value; tocarGv(est); } }),
       h('label', {}, 'Cámara (opcional)'),
       h('input', { type: 'text', value: p.camara || '', placeholder: 'plano general desde la puerta',
-        datos: { foco: `gv-camara-${i}` }, oninput: ev => { p.camara = ev.target.value; tocarGv(est); } }));
+        datos: { foco: `gv-camara-${i}` }, oninput: ev => { p.camara = ev.target.value; tocarGv(est); } }),
+      /* visual-anclado: desde qué palabras de la voz se ve esta imagen */
+      h('label', {}, 'Entra con (opcional)'),
+      h('input', { type: 'text', value: p.entra_con || '', placeholder: 'palabras de la voz: «abre el menú»',
+        datos: { foco: `gv-entra-${i}` }, oninput: ev => { p.entra_con = ev.target.value; tocarGv(est); } }));
+    const entraMal = problemaEntraCon(p.entra_con, textoDe[p.bloque]);
+    if (entraMal) fila.appendChild(h('div', { clase: 'caja-aviso' }, entraMal));
     if ((f.estados || []).length) {
       fila.appendChild(campoSelect('Estado del objeto', p.estado || '', estados,
         val => { p.estado = val; tocarGv(est); }));
@@ -18499,6 +18506,39 @@ function editorGuionVisual() {
       : 'Sin aprobar: los planos no se dibujan hasta que lo apruebes.'));
   if (est.error) caja.appendChild(h('div', { clase: 'caja-aviso' }, est.error));
   return caja;
+}
+
+/* LO QUE FALLA DE UN «ENTRA CON» (rama visual-anclado), o '' si vale. Lo
+   mismo que comprueba el servidor (`guion_visual.normalizar_entra_con` y
+   `buscar_ancla`): de 2 a 8 palabras y que estén SEGUIDAS en la voz del bloque
+   (sin tildes ni mayúsculas; una cifra vale en número o en letra). */
+const CIFRAS_ENTRA_CON = ['cero', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve',
+  'diez', 'once', 'doce', 'trece', 'catorce', 'quince', 'dieciseis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte'];
+
+function palabrasEntraCon(texto) {
+  return String(texto || '').replace(/<[^>]*>/g, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
+}
+
+function cifraEntraCon(w) {
+  if (w === 'un' || w === 'una') return '1';
+  const i = CIFRAS_ENTRA_CON.indexOf(w);
+  return i >= 0 ? String(i) : w;
+}
+
+function problemaEntraCon(entra, voz) {
+  const buscadas = palabrasEntraCon(String(entra || '').replace(/[«»"“”'‘’]/g, ' '));
+  if (!buscadas.length) return '';
+  if (buscadas.length < 2 || buscadas.length > 8) {
+    return `«Entra con» tiene que ser de 2 a 8 palabras de la voz (ahora ${buscadas.length}).`;
+  }
+  const dichas = palabrasEntraCon(voz).map(cifraEntraCon);
+  const b = buscadas.map(cifraEntraCon);
+  for (let k = 0; k + b.length <= dichas.length; k += 1) {
+    if (b.every((w, j) => dichas[k + j] === w)) return '';
+  }
+  return `«${String(entra).trim()}» no está en la voz de este bloque: esta imagen entraría repartida como siempre. `
+    + 'Copia las palabras tal cual las dice la voz.';
 }
 
 /* Algo cambió en la copia: la primera vez se repinta (para que «Guardar» y

@@ -33,11 +33,12 @@ import unicodedata
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 try:
-    from . import cli_claude, comun, estadisticas
+    from . import cli_claude, comun, estadisticas, subtitulos
 except ImportError:  # ejecutado con la carpeta pasos directamente en sys.path
     import cli_claude
     import comun
     import estadisticas
+    import subtitulos
 
 PASO = "catalogo_visual"            # mismo canal de Claude que el catalogo
 MODELO_POR_DEFECTO = cli_claude.por_defecto_de(PASO)["modelo"]
@@ -119,6 +120,9 @@ def _plano(crudo, bloques_validos=None):
         salida["estado"] = estado
     if _marca(crudo.get("marca")):
         salida["marca"] = _marca(crudo.get("marca"))   # la cruz o el check (parrilla-marca)
+    entra = normalizar_entra_con(crudo.get("entra_con"))
+    if entra:
+        salida["entra_con"] = entra                   # visual-anclado: desde qué palabras de la voz
     gente = crudo.get("personajes")
     if isinstance(gente, list):
         gente = [_texto(x, 60) for x in gente if _texto(x, 60)][:8]
@@ -221,10 +225,21 @@ def normalizar_visuales(crudo):
     for escena in crudo[:MAX_PLANOS]:
         if not isinstance(escena, dict):
             continue
-        lineas = [_texto(x, MAX_VISUAL) for x in (escena.get("visual") or [])
-                  if _texto(x, MAX_VISUAL)]
+        crudas = list(escena.get("visual") or [])
+        entras = escena.get("entra_con") if isinstance(escena.get("entra_con"), list) else []
+        lineas, anclas = [], []
+        for i, x in enumerate(crudas):
+            if _texto(x, MAX_VISUAL):
+                lineas.append(_texto(x, MAX_VISUAL))
+                try:
+                    anclas.append(normalizar_entra_con(entras[i] if i < len(entras) else ""))
+                except ValueError:
+                    anclas.append("")       # la Parrilla ya lo avisa al leer el guion
         if lineas:
             limpia = {"voz": _texto(escena.get("voz"), 3000), "visual": lineas}
+            if any(anclas):
+                # visual-anclado: paralela a «visual», "" en las lineas sin marca
+                limpia["entra_con"] = anclas
             estado = _etiqueta(escena.get("estado"))
             if estado:
                 limpia["estado"] = estado          # «Estado:» de la escena (parrilla-estados)
@@ -237,7 +252,7 @@ def normalizar_visuales(crudo):
 def visuales_de_parrilla(escenas):
     """Las escenas de un guion de la Parrilla que traen «Visual:». -> [{voz, visual}]"""
     return normalizar_visuales([{"voz": e.get("voz"), "visual": e.get("visual"), "estado": e.get("estado"),
-                                 "marca": e.get("marca")}
+                                 "marca": e.get("marca"), "entra_con": e.get("entra_con")}
                                 for e in (escenas or []) if isinstance(e, dict)])
 
 
@@ -295,6 +310,99 @@ def _palabras(texto):
     return [w for w in re.findall(r"[a-z0-9ñ]+", _llano(sin_marcas)) if len(w) > 2]
 
 
+# ------------------------------------------------------------ «entra con» (visual-anclado)
+
+#: Cuántas palabras puede tener un «entra con»: menos de 2 casa en cualquier
+#: sitio («el», «y»); más de 8 ya no es un momento, es una frase.
+MIN_ENTRA = 2
+MAX_ENTRA = 8
+#: Un plano que dura menos que esto no se ve: un «entra con» que lo dejaría así
+#: se ignora (el mismo mínimo que `insertar_planos.MIN_TROZO_S`).
+MIN_TROZO_S = 1.0
+#: Las cifras que la voz puede decir en letra («paso 3» = «paso tres»).
+_CIFRAS = ("cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve",
+           "diez", "once", "doce", "trece", "catorce", "quince", "dieciseis", "diecisiete",
+           "dieciocho", "diecinueve", "veinte")
+_EN_CIFRA = {**{w: str(i) for i, w in enumerate(_CIFRAS)}, "un": "1", "una": "1"}
+_COMILLAS = "«»\"“”'‘’"
+
+
+def normalizar_entra_con(valor):
+    """Las palabras de la voz desde las que entra una imagen. -> "" o el texto.
+
+    Lanza ValueError si tiene menos de 2 o más de 8 palabras: un «entra con»
+    tiene que ser un momento reconocible de la voz, no una palabra suelta ni
+    una frase entera."""
+    texto = " ".join(str(valor or "").strip().strip(_COMILLAS).split())
+    if not texto:
+        return ""
+    n = len(subtitulos._palabras_llanas(texto))
+    if n < MIN_ENTRA or n > MAX_ENTRA:
+        raise ValueError(f"«entra con» tiene que ser de {MIN_ENTRA} a {MAX_ENTRA} palabras "
+                         f"de la voz (llegó «{texto[:60]}», {n})")
+    return texto[:120]
+
+
+def _igual(a, b):
+    """La misma palabra, o la misma cifra en letra o en número («3» y «tres»)."""
+    return a == b or _EN_CIFRA.get(a, a) == _EN_CIFRA.get(b, b)
+
+
+def _fichas(textos):
+    """Las palabras llanas de una lista de palabras de la voz, con su indice. -> [(llana, i)]"""
+    salida = []
+    for i, t in enumerate(textos):
+        for w in subtitulos._palabras_llanas(t):
+            salida.append((w, i))
+    return salida
+
+
+def buscar_ancla(textos, entra, desde=0, hasta=None):
+    """Dónde empieza `entra` entre las palabras `textos[desde:hasta]`. -> indice o -1.
+
+    Palabras enteras, sin tildes ni mayúsculas, y las cifras valen en letra o
+    en número. La primera vez que sale después de `desde`."""
+    buscadas = subtitulos._palabras_llanas(entra)
+    if not buscadas:
+        return -1
+    hasta = len(textos) if hasta is None else hasta
+    fichas = [f for f in _fichas(textos) if desde <= f[1] < hasta]
+    n = len(buscadas)
+    for k in range(len(fichas) - n + 1):
+        if all(_igual(fichas[k + j][0], buscadas[j]) for j in range(n)):
+            return fichas[k][1]
+    return -1
+
+
+def anclas_sin_casar(planos, bloques):
+    """Las líneas cuyo «entra con» no está en la voz de su bloque. -> [{id, bloque, entra_con}]
+
+    Sin ninguna marca, [] (y todo como siempre). Se mira el texto del guion del
+    bloque, que es lo que la voz va a decir."""
+    textos = {str(b.get("id") or "").upper(): str(b.get("texto") or "") for b in bloques or []}
+    malas = []
+    for pl in planos or []:
+        entra = pl.get("entra_con")
+        if not entra:
+            continue
+        bloque = str(pl.get("bloque") or "").upper()
+        palabras = re.sub(r"<[^>]*>", " ", textos.get(bloque, "")).split()
+        if buscar_ancla(palabras, entra) < 0:
+            malas.append({"id": pl.get("id") or "", "bloque": bloque, "entra_con": entra})
+    return malas
+
+
+def _bloque_unico(entras, bolsas_texto):
+    """El único bloque donde sale alguno de estos «entra con». -> id o None."""
+    for entra in entras:
+        if not entra:
+            continue
+        donde = [bid for bid, palabras in bolsas_texto if buscar_ancla(palabras, entra) >= 0]
+        if len(donde) == 1:
+            return donde[0]
+    return None
+
+
 def casar(visuales, bloques):
     """Ata cada escena de la Parrilla a su bloque del guion, sin llamar a nadie.
 
@@ -305,12 +413,18 @@ def casar(visuales, bloques):
     if not bloques or not visuales:
         return [], []
     bolsas = [(str(b["id"]).upper(), set(_palabras(b.get("texto")))) for b in bloques]
+    # visual-anclado: las palabras de cada bloque, para buscar los «entra con»
+    bolsas_texto = [(str(b["id"]).upper(), re.sub(r"<[^>]*>", " ", str(b.get("texto") or "")).split())
+                    for b in bloques]
     planos, avisos = [], []
     ultimo = bolsas[0][0]
     for n, escena in enumerate(visuales, 1):
         voz = set(_palabras(escena.get("voz")))
-        elegido = None
-        if voz:
+        entras = list(escena.get("entra_con") or [])
+        # SI UN «ENTRA CON» SALE EN UN SOLO BLOQUE, MANDA ESE BLOQUE: dice
+        # exactamente cuándo se ve, mejor que el parecido de las palabras
+        elegido = _bloque_unico(entras, bolsas_texto) if any(entras) else None
+        if elegido is None and voz:
             mejor = max(bolsas, key=lambda par: (len(voz & par[1]) / max(1, len(voz)), -bolsas.index(par)))
             if voz & mejor[1]:
                 elegido = mejor[0]
@@ -321,13 +435,19 @@ def casar(visuales, bloques):
         ultimo = elegido
         estado = _etiqueta(escena.get("estado"))
         marca = _marca(escena.get("marca"))
-        for linea in escena.get("visual") or []:
+        for i, linea in enumerate(escena.get("visual") or []):
             plano = {"bloque": elegido, "visual": linea}
+            if i < len(entras) and entras[i]:
+                plano["entra_con"] = entras[i]     # visual-anclado
             if estado:
                 plano["estado"] = estado           # el estado de su escena (parrilla-estados)
             if marca:
                 plano["marca"] = marca             # la cruz o el check de su escena (parrilla-marca)
             planos.append(plano)
+    # un «entra con» que no está en la voz de su bloque no se aprueba solo
+    for mala in anclas_sin_casar(planos, bloques):
+        avisos.append(f"«entra con «{mala['entra_con']}»» no está en la voz de {mala['bloque']}: "
+                      f"esa imagen entraría en otro momento; corrígelo")
     return planos, avisos
 
 
@@ -375,13 +495,25 @@ def segmentos(palabras, bloque_de, planos):
                 pendiente = ini                # van con el primer plano que haya
             continue
         usados.add(bid)
-        n = min(len(suyas), fin - ini)
-        if n < len(suyas):
-            avisos.append(f"el bloque {bid} tiene {len(suyas)} planos y solo "
-                          f"{fin - ini} palabra(s): se quedan {n}")
-        for k in range(n):
-            a = ini + (fin - ini) * k // n
-            b = ini + (fin - ini) * (k + 1) // n
+        if not any(pl.get("entra_con") for pl in suyas):
+            # SIN NINGUN «ENTRA CON», EL CORTE DE SIEMPRE, cifra a cifra (regla 1)
+            n = min(len(suyas), fin - ini)
+            if n < len(suyas):
+                avisos.append(f"el bloque {bid} tiene {len(suyas)} planos y solo "
+                              f"{fin - ini} palabra(s): se quedan {n}")
+            for k in range(n):
+                a = ini + (fin - ini) * k // n
+                b = ini + (fin - ini) * (k + 1) // n
+                if pendiente is not None:
+                    a, pendiente = pendiente, None
+                cortes.append([a, b])
+                lineas.append(suyas[k])
+            continue
+        suyas = _las_que_caben(suyas, fin - ini, bid, avisos)
+        trozos, inicio = _corte_anclado(palabras, ini, fin, suyas, bool(lineas), avisos)
+        if inicio is not None and cortes:
+            cortes[-1][1] = inicio     # lo que se veia sigue hasta que la voz dice el «entra con»
+        for k, (a, b) in enumerate(trozos):
             if pendiente is not None:
                 a, pendiente = pendiente, None
             cortes.append([a, b])
@@ -397,6 +529,93 @@ def segmentos(palabras, bloque_de, planos):
                                  "ahora: vuelve a revisarlo y aprobarlo"]
     segs = [(palabras[a]["s"], palabras[b - 1]["e"], palabras[a:b]) for a, b in cortes]
     return segs, lineas, avisos
+
+
+def _las_que_caben(suyas, n_palabras, bid, avisos):
+    """Si un bloque tiene más líneas que palabras, caen primero las que no
+    tienen «entra con» (y de las últimas a las primeras)."""
+    if len(suyas) <= n_palabras:
+        return suyas
+    quedan = list(suyas)
+    for quitar_ancladas in (False, True):
+        for k in range(len(quedan) - 1, -1, -1):
+            if len(quedan) <= n_palabras:
+                break
+            if bool(quedan[k].get("entra_con")) == quitar_ancladas:
+                del quedan[k]
+    avisos.append(f"el bloque {bid} tiene {len(suyas)} planos y solo "
+                  f"{n_palabras} palabra(s): se quedan {len(quedan)}")
+    return quedan
+
+
+def _duracion(palabras, a, b):
+    return float(palabras[b - 1].get("e") or 0.0) - float(palabras[a].get("s") or 0.0)
+
+
+def _corte_anclado(palabras, ini, fin, suyas, hay_anterior, avisos):
+    """El corte de un bloque cuyas líneas traen «entra con» (visual-anclado).
+
+    Una línea con «entra con» empieza justo en esas palabras; las que no lo
+    traen se reparten a partes iguales el tramo entre dos marcas. La primera
+    línea del bloque con «entra con» alarga lo que se veía antes hasta esas
+    palabras (si no hay nada antes, se ignora). Una marca que no está en la
+    voz, que va hacia atrás o que dejaría un plano de menos de un segundo se
+    ignora con aviso: el plano sale, pero repartido como siempre.
+
+    -> ([(a, b)] por línea, inicio de la primera o None)."""
+    textos = [str(w.get("w") or "") for w in palabras]
+    n = len(suyas)
+    pos = [None] * n
+    desde = ini
+    for k, pl in enumerate(suyas):
+        entra = pl.get("entra_con")
+        if not entra:
+            continue
+        i = buscar_ancla(textos, entra, desde, fin)
+        if i < 0:
+            avisos.append(f"«{entra}» no está en la voz de {pl.get('bloque') or ''} "
+                          f"(o va antes que la imagen anterior): esa imagen entra repartida como siempre")
+            continue
+        if k == 0 and not hay_anterior:
+            if i != ini:
+                avisos.append(f"«{entra}» es de la primera imagen del vídeo: empieza al principio "
+                              f"y no espera a esas palabras")
+            continue
+        pos[k] = i
+        desde = i + 1
+    while True:
+        fijos = [(0, pos[0] if pos[0] is not None else ini)] + \
+            [(k, pos[k]) for k in range(1, n) if pos[k] is not None] + [(n, fin)]
+        trozos, malo = [], None
+        for (ka, ia), (kb, ib) in zip(fijos, fijos[1:]):
+            m = kb - ka
+            if ib - ia < m:
+                malo = kb if kb < n else ka
+                break
+            for j in range(m):
+                trozos.append((ia + (ib - ia) * j // m, ia + (ib - ia) * (j + 1) // m))
+        if malo is None:
+            for k, (a, b) in enumerate(trozos):
+                corto = _duracion(palabras, a, b) < MIN_TROZO_S
+                if corto and pos[k] is not None:
+                    malo = k
+                    break
+                if corto and k + 1 < n and pos[k + 1] is not None:
+                    malo = k + 1
+                    break
+        if malo is None:
+            break
+        if pos[malo] is None:
+            # no hay una marca a la que culpar: todas fuera, y el reparto de siempre
+            avisos.append(f"las marcas «entra con» de {suyas[0].get('bloque') or ''} no caben: "
+                          f"sus imágenes entran repartidas como siempre")
+            pos = [None] * n
+            continue
+        avisos.append(f"«{suyas[malo].get('entra_con')}» dejaría una imagen de menos de "
+                      f"{MIN_TROZO_S:g} s (o sin palabras): esa imagen entra repartida como siempre")
+        pos[malo] = None
+    inicio = pos[0] if (pos[0] is not None and hay_anterior) else None
+    return trozos, inicio
 
 
 def fuera_de_la_voz(planos, bloques):
@@ -556,6 +775,11 @@ COMO
   - NO ilustres palabra por palabra lo que dice la voz: cuenta con imagenes lo
     que el video quiere contar. Si la voz menciona una alternativa o un «no
     hagas esto», decide tu que se ve para que se entienda.
+  - "entra_con" (opcional): cuando un bloque tiene varios planos y uno tiene que
+    verse justo cuando la voz nombra algo (un paso, un boton, un objeto), copia
+    de 2 a 8 palabras SEGUIDAS de la locucion de ese bloque, tal cual, en su
+    idioma: ese plano empieza ahi. El primer plano de cada bloque no lo lleva.
+    Si no hace falta, dejalo vacio.
   - Nada que contradiga lo fijo de abajo: el sitio es ese y solo ese (o, si
     hay OTROS AMBIENTES DEL MISMO LUGAR, uno de ellos), y los objetos que
     cambian solo pueden estar en uno de sus ESTADOS.
@@ -575,7 +799,8 @@ DEVUELVE EXACTAMENTE ESTE JSON, sin nada alrededor:
 {{
   "planos": [
     {{"bloque": "<id>", "visual": "<en ingles>", "camara": "<en ingles>",
-      "estado": "<uno de los estados, o vacio>", "personajes": ["<id del reparto>"]}}
+      "estado": "<uno de los estados, o vacio>", "personajes": ["<id del reparto>"],
+      "entra_con": "<palabras de la locucion, o vacio>"}}
   ]
 }}
 """
@@ -636,6 +861,17 @@ def proponer(bloques, espacio=None, reparto=None, estados=None, ajuste=None,
     validos = {str(b["id"]).upper() for b in bloques}
     planos, avisos = [], []
     for item in (crudo or {}).get("planos") or []:
+        if isinstance(item, dict) and item.get("entra_con"):
+            # visual-anclado: un «entra con» que no vale se quita, el plano se queda
+            try:
+                normalizar_entra_con(item.get("entra_con"))
+                malo = bool(anclas_sin_casar([item], bloques))
+            except ValueError:
+                malo = True
+            if malo:
+                avisos.append(f"«{_texto(item.get('entra_con'), 60)}» no está en la voz de su bloque: "
+                              f"ese plano entra repartido como siempre")
+                item = {k: v for k, v in item.items() if k != "entra_con"}
         try:
             plano = _plano(item, validos)
         except ValueError as fallo:

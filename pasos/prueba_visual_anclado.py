@@ -1,0 +1,448 @@
+"""«Entra con»: una imagen que entra justo cuando la voz dice unas palabras
+(rama visual-anclado, plan auditado del 12-11-2026, empezada el 02-12).
+
+En la Parrilla:
+
+    Visual (entra con «abre el menú»): el menú de ajustes abierto
+
+y en el editor del guion visual, el campo «Entra con». Sin ninguna marca, todo
+sale como siempre: el mismo corte, los mismos prompts y las mismas firmas.
+
+Lo que se comprueba, sin pagar nada y sin llamar a Claude:
+
+  1] el «entra con»: de 2 a 8 palabras; las comillas no cuentan;
+  2] buscarlo en la voz: sin tildes ni mayúsculas, palabras enteras, y las
+     cifras en número o en letra («paso 3» = «paso tres»);
+  3] EL CORTE: la imagen empieza en esas palabras; las demás del bloque se
+     reparten lo que queda; la primera del bloque alarga la anterior; la
+     primera del vídeo, el que no está, el que va hacia atrás y el que deja un
+     plano de menos de 1 s se ignoran con aviso; con más líneas que palabras
+     caen antes las que no tienen marca; SIN MARCAS, el corte de siempre;
+  4] la Parrilla: «Visual (entra con «…»):» se lee, viaja al Encargo y avisa
+     de lo que no casa (y de «Uso: adaptar»);
+  5] casar con el guion: la marca viaja a su plano; si solo sale en un bloque,
+     manda ese bloque; si no está en la voz, no se aprueba sola;
+  6] EL DINERO: con las mismas líneas, añadir marcas no cambia ningún prompt
+     (las imágenes salen del banco: 0 $);
+  7] el servidor: la ficha avisa, guardar una marca mala da 400 y en un
+     bloque con imágenes insertadas a mano da 409.
+
+    python pasos/prueba_visual_anclado.py
+"""
+import copy
+import json
+import os
+import shutil
+import sys
+import tempfile
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, RAIZ)
+sys.path.insert(0, os.path.join(RAIZ, "pasos"))
+os.environ.setdefault("ESTUDIO_SIMULAR", "1")
+
+from nucleo.estado import Estado  # noqa: E402
+from nucleo.proyecto import Proyecto  # noqa: E402
+
+import guion_visual as G  # noqa: E402
+import medios  # noqa: E402
+import parrilla as P  # noqa: E402
+
+_fallos = []
+_cuenta = [0]
+
+
+def ok(condicion, texto):
+    _cuenta[0] += 1
+    if condicion:
+        print(f"  ok   {texto}")
+    else:
+        _fallos.append(texto)
+        print(f"  FALLO {texto}")
+
+
+def igual(obtenido, esperado, texto):
+    ok(obtenido == esperado, texto if obtenido == esperado
+       else f"{texto}\n         obtenido {obtenido!r}\n         esperado {esperado!r}")
+
+
+def seccion(titulo):
+    print(f"\n[{titulo}]")
+
+
+# ------------------------------------------------------------ la voz de prueba
+
+BLOQUES = [
+    ("B001", "Hoy vamos a configurar tu cuenta paso a paso sin perder tiempo."),
+    ("B002", "Primero abre el menú de ajustes y luego pulsa en guardar para terminar el paso 3 ya."),
+    ("B003", "Listo, con eso tu cuenta queda configurada y lista para usar hoy."),
+]
+
+
+def _marcas():
+    """Las palabras de la voz con su reloj: medio segundo cada una, y un
+    segundo de silencio entre bloques (como `p4_voz`)."""
+    palabras, bloque_de, t = [], [], 0.0
+    for bid, texto in BLOQUES:
+        for w in texto.split():
+            palabras.append({"w": w, "s": round(t, 3), "e": round(t + 0.4, 3)})
+            bloque_de.append(bid)
+            t += 0.5
+        t += 1.0
+    return palabras, bloque_de
+
+
+def _textos(segs):
+    return [" ".join(w["w"] for w in s[2]) for s in segs]
+
+
+LINEAS = [
+    {"bloque": "B001", "visual": "A person in front of a laptop"},
+    {"bloque": "B002", "visual": "The home screen of the app"},
+    {"bloque": "B002", "visual": "The settings menu open"},
+    {"bloque": "B002", "visual": "The save button highlighted"},
+    {"bloque": "B003", "visual": "The finished profile page"},
+]
+
+
+def _con(*marcas):
+    """Las líneas con estos «entra con» (por posición; "" sin marca)."""
+    salida = copy.deepcopy(LINEAS)
+    for linea, marca in zip(salida, marcas):
+        if marca:
+            linea["entra_con"] = marca
+    return G.normalizar({"planos": salida, "aprobado": True})["planos"]
+
+
+# ------------------------------------------------------------ 1] y 2]
+
+def prueba_la_marca():
+    seccion("1] el «entra con»")
+    igual(G.normalizar_entra_con("  «abre  el menú» "), "abre el menú", "sin comillas ni espacios de más")
+    igual(G.normalizar_entra_con(""), "", "vacío es sin marca")
+    igual(G.normalizar_entra_con(None), "", "None es sin marca")
+    for malo in ("menú", "uno dos tres cuatro cinco seis siete ocho nueve"):
+        try:
+            G.normalizar_entra_con(malo)
+            ok(False, f"«{malo}» se rechaza")
+        except ValueError as fallo:
+            ok("de 2 a 8 palabras" in str(fallo), f"«{malo[:20]}…» se rechaza: de 2 a 8 palabras")
+    try:
+        G.normalizar({"planos": [{"bloque": "B001", "visual": "x", "entra_con": "menú"}]})
+        ok(False, "un plano guardado con una marca de una palabra da error")
+    except ValueError:
+        ok(True, "un plano guardado con una marca de una palabra da error (400 en la API)")
+    plano = G.normalizar({"planos": [{"bloque": "B001", "visual": "x", "entra_con": "abre el menú"}]})["planos"][0]
+    igual(plano.get("entra_con"), "abre el menú", "y una buena se guarda en su plano")
+    sin = G.normalizar({"planos": [{"bloque": "B001", "visual": "x"}]})["planos"][0]
+    ok("entra_con" not in sin, "sin marca, el plano no lleva la clave (regla 1)")
+
+    seccion("2] buscarlo en la voz")
+    voz = "Primero abre el Menú de ajustes y luego pulsa en guardar para terminar el paso 3.".split()
+    igual(G.buscar_ancla(voz, "abre el menu"), 1, "sin tildes ni mayúsculas")
+    igual(G.buscar_ancla(voz, "paso tres"), 14, "«paso tres» casa con «paso 3»")
+    igual(G.buscar_ancla("es el paso tres".split(), "paso 3"), 2, "y al revés")
+    igual(G.buscar_ancla(voz, "pulsa guardar"), -1, "palabras SEGUIDAS: con una en medio no casa")
+    igual(G.buscar_ancla(voz, "el menú", desde=3), -1, "busca solo después de «desde»")
+    igual(G.buscar_ancla(voz, "guard para"), -1, "palabras enteras: «guard» no es «guardar»")
+    igual(G.buscar_ancla("terminar el paso 3.".split(), "paso 3"), 2, "el punto pegado no estorba")
+
+
+# ------------------------------------------------------------ 3]
+
+def prueba_el_corte():
+    seccion("3] el corte")
+    palabras, bloque_de = _marcas()
+    sin_marcas = G.normalizar({"planos": copy.deepcopy(LINEAS), "aprobado": True})["planos"]
+    segs0, lineas0, avisos0 = G.segmentos(palabras, bloque_de, sin_marcas)
+    igual(_textos(segs0), [
+        "Hoy vamos a configurar tu cuenta paso a paso sin perder tiempo.",
+        "Primero abre el menú de",
+        "ajustes y luego pulsa en guardar",
+        "para terminar el paso 3 ya.",
+        "Listo, con eso tu cuenta queda configurada y lista para usar hoy."],
+        "sin marcas, el reparto a partes iguales de siempre")
+    igual(avisos0, [], "y sin avisos")
+
+    segs, lineas, avisos = G.segmentos(palabras, bloque_de, _con("", "", "abre el menú", "pulsa en guardar"))
+    ok(not _textos(segs)[2].startswith("abre el menú") and any("menos de 1 s" in a for a in avisos),
+       "una marca que dejaría «Primero» solo (0,4 s) se ignora y lo dice")
+    igual(_textos(segs)[3].split()[:3], ["pulsa", "en", "guardar"],
+          "«pulsa en guardar» sí entra justo en esas palabras")
+
+    segs, lineas, avisos = G.segmentos(palabras, bloque_de, _con("", "", "de ajustes y", "pulsa en guardar"))
+    igual(_textos(segs)[1:4], ["Primero abre el menú", "de ajustes y luego", "pulsa en guardar para terminar el paso 3 ya."],
+          "dos marcas: cada imagen empieza en sus palabras")
+    igual([l["visual"] for l in lineas], [l["visual"] for l in LINEAS], "y cada trozo con su línea, en orden")
+    igual(avisos, [], "sin avisos")
+
+    segs, lineas, avisos = G.segmentos(palabras, bloque_de, _con("", "", "", "paso tres"))
+    igual(_textos(segs)[1:4], ["Primero abre el menú de ajustes y", "luego pulsa en guardar para terminar el",
+                              "paso 3 ya."],
+          "una marca sola: las de antes se reparten lo que queda hasta ella (y «tres» casa con «3»)")
+
+    segs, lineas, avisos = G.segmentos(palabras, bloque_de, _con("", "abre el menú"))
+    igual(_textos(segs)[0].split()[-2:], ["tiempo.", "Primero"],
+          "la primera imagen de un bloque con marca: la anterior sigue hasta esas palabras")
+    igual(_textos(segs)[1].split()[:3], ["abre", "el", "menú"], "y la marcada empieza ahí")
+
+    segs, lineas, avisos = G.segmentos(palabras, bloque_de, _con("vamos a configurar"))
+    igual(_textos(segs)[0].split()[0], "Hoy", "la primera imagen del vídeo empieza al principio")
+    ok(any("primera imagen del vídeo" in a for a in avisos), "y se avisa de que su marca no cuenta")
+
+    segs, lineas, avisos = G.segmentos(palabras, bloque_de, _con("", "", "cierra la app"))
+    igual(_textos(segs), _textos(segs0), "una marca que no está en la voz: el reparto de siempre")
+    ok(any("no está en la voz" in a for a in avisos), "y se avisa")
+
+    segs, lineas, avisos = G.segmentos(palabras, bloque_de, _con("", "", "pulsa en guardar", "abre el menú"))
+    igual(_textos(segs)[3].split()[:1] != ["abre"], True, "una marca hacia atrás no se usa")
+    ok(any("no está en la voz" in a or "va antes" in a for a in avisos), "y se avisa")
+
+    pocas = [{"w": w, "s": i * 0.5, "e": i * 0.5 + 0.4} for i, w in enumerate("abre el menú ya".split())]
+    tres = G.normalizar({"planos": [{"bloque": "B009", "visual": "a"}, {"bloque": "B009", "visual": "b",
+                                                                        "entra_con": "el menú"},
+                                    {"bloque": "B009", "visual": "c"}, {"bloque": "B009", "visual": "d"},
+                                    {"bloque": "B009", "visual": "e"}]})["planos"]
+    segs, lineas, avisos = G.segmentos(pocas, ["B009"] * 4, tres)
+    igual(len(segs), 4, "más líneas que palabras: se quedan tantas como palabras")
+    ok("b" in [l["visual"] for l in lineas], "y la que tiene marca no es de las que caen")
+    ok(any("se quedan" in a for a in avisos), "y se avisa")
+
+    # el «pendiente»: un bloque sin líneas antes de la primera va con ella
+    dos = G.normalizar({"planos": [{"bloque": "B002", "visual": "a"},
+                                   {"bloque": "B002", "visual": "b", "entra_con": "pulsa en guardar"}]})["planos"]
+    segs, lineas, avisos = G.segmentos(palabras, bloque_de, dos)
+    igual(_textos(segs)[0].split()[0], "Hoy", "el bloque del principio sin líneas va con el primer plano")
+    igual(_textos(segs)[1].split()[:3], ["pulsa", "en", "guardar"], "y la marca sigue mandando")
+    ok(sum(len(s[2]) for s in segs) == len(palabras), "ninguna palabra se pierde ni se repite")
+
+
+# ------------------------------------------------------------ 4] y 5]
+
+GUION = """GUION 1 — Configurar la cuenta
+Duración: 30 s
+Uso: exacto
+Formato: vertical
+Imágenes: guion
+
+ESCENA 1
+Visual: una persona frente al ordenador
+Voz: «Hoy vamos a configurar tu cuenta paso a paso sin perder tiempo.»
+
+ESCENA 2
+Visual: la pantalla de inicio
+Visual (entra con «abre el menú»): el menú de ajustes abierto
+Visual (entra con "pulsa en guardar"): el botón guardar
+Voz: «Primero abre el menú de ajustes y luego pulsa en guardar para terminar el paso 3 ya.»
+
+ESCENA 3
+Visual: la página del perfil terminada
+Voz: «Listo, con eso tu cuenta queda configurada y lista para usar hoy.»
+"""
+
+
+def prueba_la_parrilla():
+    seccion("4] la Parrilla")
+    g = P.leer_guion(GUION)
+    escenas = g["escenas"]
+    igual(escenas[1]["visual"], ["la pantalla de inicio", "el menú de ajustes abierto", "el botón guardar"],
+          "«Visual (entra con …):» es una línea Visual más")
+    igual(escenas[1]["entra_con"], ["", "abre el menú", "pulsa en guardar"],
+          "y su marca va al lado, con «» o con \"\"")
+    enc = P.encargo_de(g)
+    igual(enc["visuales"][1].get("entra_con"), ["", "abre el menú", "pulsa en guardar"], "viaja al Encargo")
+    ok("entra_con" not in enc["visuales"][0], "una escena sin marcas no lleva la clave (regla 1)")
+    ok(not any("entra con" in a or "no está en su" in a for a in enc["avisos"]), "si casan, sin avisos")
+    sin = P.encargo_de(P.leer_guion(GUION.replace("Visual (entra con «abre el menú»): ", "Visual: ")
+                                    .replace('Visual (entra con "pulsa en guardar"): ', "Visual: ")))
+    ok(all("entra_con" not in v for v in sin["visuales"]), "un guion sin marcas, como siempre")
+    malo = P.encargo_de(P.leer_guion(GUION.replace("«abre el menú»", "«cierra la app»")))
+    ok(any("«cierra la app» no está en su «Voz:»" in a for a in malo["avisos"]),
+       "una marca que no está en la voz de su escena se avisa al pasar al Encargo")
+    corta = P.encargo_de(P.leer_guion(GUION.replace("«abre el menú»", "«menú»")))
+    ok(any("de 2 a 8 palabras" in a for a in corta["avisos"]), "una de una palabra se avisa")
+    adaptar = P.encargo_de(P.leer_guion(GUION.replace("Uso: exacto", "Uso: adaptar")))
+    ok(any("Uso: adaptar" in a for a in adaptar["avisos"]),
+       "con «Uso: adaptar» avisa de que Claude puede reescribir esas palabras")
+    limpio = G.normalizar_visuales([{"voz": "x", "visual": ["a", "b"], "entra_con": ["", "menú"]}])
+    ok("entra_con" not in limpio[0], "una marca mala en las escenas guardadas se queda sin marca (no rompe)")
+
+    seccion("5] casar con el guion")
+    bloques = [{"id": b, "texto": t} for b, t in BLOQUES]
+    planos, avisos = G.casar(enc["visuales"], bloques)
+    igual([p.get("entra_con", "") for p in planos], ["", "", "abre el menú", "pulsa en guardar", ""],
+          "cada marca va a su plano")
+    igual(avisos, [], "sin avisos")
+    base = {"imagenes": "guion", "guion_visual": {"origen": "parrilla", "planos": [],
+                                                  "visuales": enc["visuales"]}}
+    planos_ef, origen = G.efectivo(base, bloques)
+    igual(origen, "parrilla", "con todas casando, la Parrilla vale sola")
+    malos = G.normalizar_visuales([dict(v) for v in enc["visuales"]])
+    malos[1]["entra_con"] = ["", "abre la puerta", ""]
+    planos, avisos = G.casar(malos, bloques)
+    ok(any("no está en la voz de B002" in a for a in avisos), "una marca que no está en la voz se avisa")
+    igual(G.efectivo({**base, "guion_visual": {**base["guion_visual"], "visuales": malos}}, bloques),
+          (None, ""), "y entonces no se aprueba sola: el piloto se para antes de pagar")
+    # la voz de la escena se parece a B001, pero la marca solo está en B003
+    raro = [{"voz": "configurar tu cuenta", "visual": ["x"], "entra_con": ["queda configurada"]}]
+    planos, _a = G.casar(G.normalizar_visuales(raro), bloques)
+    igual(planos[0]["bloque"], "B003", "si la marca solo sale en un bloque, manda ese bloque")
+
+
+# ------------------------------------------------------------ 6] el dinero
+
+def _locucion():
+    palabras, _b = _marcas()
+    bloques, i = [], 0
+    for bid, texto in BLOQUES:
+        n = len(texto.split())
+        bloques.append({"id": bid, "texto": texto, "narracion": texto,
+                        "t_in": palabras[i]["s"], "t_out": palabras[i + n - 1]["e"], "palabras": n})
+        i += n
+    total = palabras[-1]["e"]
+    return {"bloques": bloques, "palabras": palabras, "duracion": total,
+            "transcript": " ".join(t for _b, t in BLOQUES),
+            "secciones": [{"id": "SB001", "bloques": [b for b, _t in BLOQUES], "t_in": 0.0, "t_out": total}]}, total
+
+
+def _proyecto(carpeta):
+    proyecto = Proyecto.crear(carpeta, "Prueba visual-anclado")
+    estado = Estado(proyecto)
+    for paso in ("ingesta", "brief"):
+        medios.escribir_json(os.path.join(proyecto.ruta_trabajo(paso), f"{paso}.json"), {})
+        estado.set_params(paso, {"texto": "tutorial"} if paso == "ingesta" else {})
+        estado.completar(paso, {})
+    medios.escribir_json(os.path.join(proyecto.ruta_trabajo("guion"), "guion.json"),
+                         {"guion": [{"id": b, "texto": t} for b, t in BLOQUES]})
+    estado.set_params("guion", {"idioma": "es"})
+    estado.completar("guion", {"guion": "guion.json"})
+    meta, segundos = _locucion()
+    medios.escribir_json(os.path.join(proyecto.ruta_trabajo("voz"), "audio_meta.json"), meta)
+    estado.set_params("voz", {"voz": "prueba"})
+    estado.completar("voz", {"meta": "audio_meta.json", "duracion": segundos})
+    return proyecto
+
+
+CATALOGO = {
+    "sets": {"escritorio": {"descripcion": "a tidy home office desk with a laptop", "luz": "soft daylight",
+                            "palabras": ["cuenta"], "rotulo": ""}},
+    "reparto": {},
+    "beats": [{"desde": "B001", "hasta": "B003", "set": "escritorio", "personajes": [], "tono": "neutro",
+               "accion": "setting up an account", "palabras": []}],
+}
+
+
+def _params(planos):
+    return {"calidad": "low", "min_s": 2.0, "max_s": 6.0, "semilla": 7, "imagenes": "guion",
+            "guion_visual": {"origen": "manual", "aprobado": True, "planos": planos},
+            "catalogo": copy.deepcopy(CATALOGO),
+            "estilo": {"prompt": "flat vector illustration", "referencias": []}}
+
+
+def prueba_el_dinero(carpeta):
+    seccion("6] el dinero: añadir marcas no cambia ningún prompt (0 $)")
+    import p6_assets as P6                                        # noqa: PLC0415
+    proyecto = _proyecto(os.path.join(carpeta, "video"))
+    sin = P6.planificar(proyecto, _params(copy.deepcopy(LINEAS)))
+    con_lineas = copy.deepcopy(LINEAS)
+    con_lineas[2]["entra_con"] = "de ajustes y"
+    con_lineas[3]["entra_con"] = "pulsa en guardar"
+    con = P6.planificar(proyecto, _params(con_lineas))
+    a = [(e["id"], e.get("prompt")) for e in sin["escenas"] if e.get("prompt")]
+    b = [(e["id"], e.get("prompt")) for e in con["escenas"] if e.get("prompt")]
+    igual(len(a), 5, "un plano por línea")
+    igual(b, a, "los mismos planos con los mismos prompts: sus imágenes salen del banco, sin pagar")
+    narr = {e["id"]: e.get("narracion") for e in con["escenas"]}
+    ok(str(narr.get(a[3][0]) or "").startswith("pulsa en guardar"),
+       f"y el plano de «pulsa en guardar» empieza ahí ({narr.get(a[3][0])!r})")
+    otra = P6.planificar(proyecto, _params(copy.deepcopy(LINEAS)))
+    igual([(e["id"], e.get("prompt"), e.get("narracion")) for e in otra["escenas"]],
+          [(e["id"], e.get("prompt"), e.get("narracion")) for e in sin["escenas"]],
+          "sin marcas, el plan sale igual que siempre (regla 1)")
+
+
+# ------------------------------------------------------------ 7] el servidor
+
+def prueba_el_servidor():
+    seccion("7] el servidor")
+    try:
+        import app as servidor                                    # noqa: PLC0415
+    except ImportError as fallo:
+        print(f"  (omitida: falta {fallo.name} en este entorno; en el servidor sí corre)")
+        return
+    base = tempfile.mkdtemp(prefix="estudio_va_")
+    servidor.fijar_raiz_proyectos(base)
+    bloques = [{"id": b, "texto": t} for b, t in BLOQUES]
+    real = servidor._bloques_del_guion
+    servidor._bloques_del_guion = lambda _ctx: bloques
+    try:
+        pid = Proyecto.crear(base, "visual anclado").id
+        Estado(servidor.contexto(pid).proyecto)
+        ctx = servidor.contexto(pid)
+        ctx.estado.actualizar_params("assets", {"imagenes": "guion"})
+        firma = ctx.estado.firma("assets")
+        f = servidor._ficha_guion_visual(ctx)
+        igual(f.get("entra_con_sin_casar"), [], "sin marcas, la ficha no avisa de nada")
+        igual(ctx.estado.firma("assets"), firma, "y leerla no escribe nada (regla 1)")
+        planos = copy.deepcopy(LINEAS)
+        planos[2]["entra_con"] = "abre la puerta"
+        f = servidor.guardar_guion_visual(pid, {"planos": planos})
+        igual([x["entra_con"] for x in f["entra_con_sin_casar"]], ["abre la puerta"],
+              "una marca guardada que no está en la voz sale en la ficha")
+        planos[2]["entra_con"] = "menú"
+        try:
+            servidor.guardar_guion_visual(pid, {"planos": planos})
+            ok(False, "una marca de una palabra se rechaza")
+        except servidor.ErrorApi as fallo:
+            igual(fallo.codigo if hasattr(fallo, "codigo") else getattr(fallo, "status_code", 400), 400,
+                  "una marca de una palabra se rechaza con 400")
+        # una imagen insertada a mano en el bloque B002
+        with open(os.path.join(ctx.proyecto.raiz, "planos_insertados.json"), "w", encoding="utf-8") as fh:
+            json.dump({"insertados": [{"texto": "y luego pulsa en guardar para", "n": 0, "palabra": 2,
+                                       "id": "S003", "que": "x", "direccion": "x"}]}, fh)
+        ok("B002" in servidor._bloques_con_retoques(ctx), "se sabe qué bloque tiene una imagen insertada")
+        planos[2]["entra_con"] = "de ajustes y"
+        try:
+            servidor.guardar_guion_visual(pid, {"planos": planos})
+            ok(False, "cambiar la marca de un bloque con imágenes insertadas se para")
+        except servidor.ErrorApi as fallo:
+            ok("insertadas o quitadas" in str(fallo), "cambiar la marca de un bloque con imágenes insertadas da 409")
+        planos[2].pop("entra_con")
+        try:
+            servidor.guardar_guion_visual(pid, {"planos": planos})
+            ok(False, "quitar la marca de ese bloque también se para")
+        except servidor.ErrorApi as fallo:
+            ok("insertadas o quitadas" in str(fallo), "quitarla también se para (movería el corte igual)")
+        planos[2]["entra_con"] = "abre la puerta"
+        planos[4]["visual"] = "The finished profile page, smiling"
+        f = servidor.guardar_guion_visual(pid, {"planos": planos})
+        ok(f["guion_visual"]["planos"][4]["visual"].endswith("smiling"),
+           "con sus marcas como estaban, tocar otro bloque sí se guarda")
+    finally:
+        servidor._bloques_del_guion = real
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def main():
+    print("PRUEBA DE «ENTRA CON» (visual-anclado)")
+    carpeta = tempfile.mkdtemp(prefix="visual_anclado_")
+    try:
+        prueba_la_marca()
+        prueba_el_corte()
+        prueba_la_parrilla()
+        prueba_el_dinero(carpeta)
+        prueba_el_servidor()
+    finally:
+        shutil.rmtree(carpeta, ignore_errors=True)
+    print()
+    if _fallos:
+        print(f"VISUAL ANCLADO: FALLAN {len(_fallos)} de {_cuenta[0]} comprobaciones")
+        for texto in _fallos:
+            print(f"  - {texto.splitlines()[0]}")
+        return 1
+    print(f"VISUAL ANCLADO OK: {_cuenta[0]} comprobaciones pasan")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

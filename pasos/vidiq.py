@@ -686,7 +686,12 @@ def normalizar_portada(bruto):
 
 
 def _simulado_portada(datos):
-    time.sleep(0.3)
+    # el recorrido la alarga (ESTUDIO_VIDIQ_SIMULADO_S) para ver «está mirando…»
+    try:
+        espera = min(max(float(os.environ.get("ESTUDIO_VIDIQ_SIMULADO_S") or 0.3), 0.0), 10.0)
+    except ValueError:
+        espera = 0.3
+    time.sleep(espera)
     return json.dumps({
         "nota": 68, "resumen": "(simulado) se entiende de qué va, pero el texto se lee pequeño en el móvil",
         "fuertes": ["colores con mucho contraste", "una sola idea en la imagen"],
@@ -763,9 +768,10 @@ def _portada(raiz, pid, datos, proyecto):
                                              "titulo": datos["titulo"], "resultado": resultado,
                                              "error": ""})
     except Exception as fallo:                              # noqa: BLE001
-        if llamado:
+        if llamado and not isinstance(fallo, (cli_claude.LimiteAgotado, ErrorVidiq)):
             # vidIQ pudo cobrar aunque la respuesta no sirva: la consulta queda
-            # en el registro (sin saldo, que no se sabe)
+            # en el registro (sin saldo, que no se sabe). Con el cupo de Claude
+            # agotado o sin clave no llegó a vidIQ: no se apunta.
             try:
                 _apuntar(raiz, "portada", None, pid)
             except Exception:                               # noqa: BLE001

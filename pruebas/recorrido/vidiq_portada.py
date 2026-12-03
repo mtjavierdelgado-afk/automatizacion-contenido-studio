@@ -86,8 +86,17 @@ def vidiq_puntuar_portada(navegador, datos):
         pg.pulsar("#barra-modulos .boton-modulo", "Publicar")
         pg.js(f"abrirPublicarVideo('{pid}');")
         _paso_ficha(pg, "seo")
-        ok(pg.esperar(".portada-vidiq .pastilla", "nota", 20), "al volver, sale la nota")
+        # el simulado tarda 3 s (ESTUDIO_VIDIQ_SIMULADO_S): al volver sigue mirando
+        ok(pg.esperar(boton, "vidIQ está mirando la portada", 4), "al volver, se ve que vidIQ sigue mirando")
+        ok(pg.esperar(".portada-vidiq .pastilla", "nota", 20) and pg.esperar(boton, "Volver a puntuar", 10),
+           "y sale la nota sola cuando acaba (la pantalla siguió preguntando)")
         ok(len(posts) == 1, f"y con un solo POST: salir y volver no vuelve a cobrar ({len(posts)})")
+        # la pantalla limpia el título como el servidor, también con emojis
+        for t in ["🎮 " * 40 + "fin de la fiesta", "  Hola\u200b  mundo\u2028x\x85y\x1cz\ufeff \u3000fin",
+                  "Título\tcon\nsaltos   y espacios"]:
+            en_pantalla = pg.p.evaluate("t => tituloYoutubeVidiq({textos: {youtube: {titulo: t}}})", t)
+            ok(en_pantalla == V.limpiar_titulo(t),
+               f"el título se compara igual en la pantalla y en el servidor: {en_pantalla[:30]!r}")
         pg.sin_errores("salir y volver mientras puntúa")
         pg.cerrar()
 
@@ -120,4 +129,5 @@ def vidiq_puntuar_portada(navegador, datos):
         except OSError:
             pass
         _r, ficha = api.get(f"/api/publicar/videos/{pid}")
-        ok(not (ficha.get("seo") or {}).get("en_youtube"), "y el vídeo queda como estaba (sin YouTube)")
+        ok(bool((ficha.get("seo") or {}).get("en_youtube")) == bool(P.video_de_youtube(ficha_original)),
+           "y el vídeo queda como estaba")

@@ -452,6 +452,9 @@ def prueba_portada():
         igual(V.limpiar_titulo("  Hola\u200b  mundo\u2028x\x85y\x1cz\ufeff \u3000fin"), "Hola mundo xyz fin",
               "la limpieza da lo mismo que `tituloYoutubeVidiq` de la pantalla (medido con node)")
         igual(V.VUELTAS["portada"], 4, "tope de vueltas corto: dos consultas y la respuesta")
+        largo = V.limpiar_titulo("🎮 " * 70)
+        ok(len(largo) == 100 and largo.startswith("🎮 🎮") and largo.count("🎮") == 50,
+           "un título largo con emojis se corta en 100 letras sin partir ninguno (como la pantalla)")
         # cada consulta queda en el registro (lo que se cobra), también la que falla
         registro = os.path.join(V.carpeta(raiz), "registro.jsonl")
 
@@ -473,6 +476,9 @@ def prueba_portada():
         cli_claude.ejecutar = Doble("esto no es JSON")
         V.lanzar_portada(raiz, "p1", datos, en_hilo=False)
         igual(lineas_portada(), antes + 3, "y la que vuelve ilegible después de llamar")
+        cli_claude.ejecutar = Doble(fallo=cli_claude.LimiteAgotado("cupo agotado"))
+        V.lanzar_portada(raiz, "p1", datos, en_hilo=False)
+        igual(lineas_portada(), antes + 3, "con el cupo de Claude agotado no llegó a vidIQ: no se apunta")
         cli_claude.ejecutar = Doble(fallo=RuntimeError(f"cayó con {CLAVE}"))
         v = V.lanzar_portada(raiz, "p1", datos, en_hilo=False)
         ok(v["portada"]["error"] and CLAVE not in v["portada"]["error"], "un fallo se dice, con la clave tachada")

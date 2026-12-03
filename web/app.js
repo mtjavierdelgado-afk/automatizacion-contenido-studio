@@ -35879,7 +35879,8 @@ async function usarTituloVidiq(red, titulo) {
    clase de caracteres): sin los de control ni los invisibles, espacios juntados
    y 100 letras como mucho. Así comparar no da un aviso falso. */
 function tituloYoutubeVidiq(f) {
-  return String(((f.textos || {}).youtube || {}).titulo || '').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, '').split(/\s+/).filter(Boolean).join(' ').slice(0, 100);
+  const limpio = String(((f.textos || {}).youtube || {}).titulo || '').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, '').split(/\s+/).filter(Boolean).join(' ');
+  return Array.from(limpio).slice(0, 100).join('');  // por letras, como Python: un emoji no se parte
 }
 
 async function puntuarPortadaVidiq(f) {

@@ -160,6 +160,9 @@ class Falso(http.server.BaseHTTPRequestHandler):
             return self._error(200, "(#200) Requires read_insights permission")
         if modo == "cupo":
             return self._error(4, "(#4) Application request limit reached")
+        if modo == "permiso_otra" and auth == "Bearer EAABOTRAPAGINA00000000":
+            # SOLO la otra página no deja (publicar-28-detalles)
+            return self._error(10, "(#10) Requires pages_read_engagement permission")
         if modo == "permiso100":
             return self._error(100, "(#100) Tried accessing nonexisting field (insights) on node type "
                                     "(IGMedia): requires the instagram_manage_insights permission")
@@ -540,7 +543,10 @@ def prueba_publicar(base):
         finally:
             ESTADO["modo"] = ""
         m = _envio(raiz, "v6", "e_perm")["metricas"]
-        ok(r6.get("motivo") == "sin_permiso" and "instagram_manage_insights" in m.get("meta_error", "")
+        # el permiso que NOMBRA Meta (publicar-28-detalles): «Requires
+        # read_insights» dice read_insights, aunque sea de Instagram
+        nombrado = "instagram_manage_insights" if modo == "permiso100" else "read_insights"
+        ok(r6.get("motivo") == "sin_permiso" and nombrado in m.get("meta_error", "")
            and not m.get("meta_al"),
            f"sin permiso ({modo}): la tarjeta lo dice, sin reloj ({m.get('meta_error')!r})")
     # árbitro: un Reel BORRADO («missing permissions» en su mensaje) es cosa de
@@ -974,11 +980,155 @@ def prueba_publicar(base):
     os.environ.pop("ESTUDIO_META_BASE", None)
 
 
+def prueba_detalles(base):
+    """publicar-28-detalles: lo que dejaron el árbitro del tren y CIS 1b."""
+    seccion("3] Los detalles (publicar-28-detalles)")
+    raiz = os.path.join(CARPETA, "proyectos")
+    os.environ["ESTUDIO_META_BASE"] = base
+    _poner_token(TOKEN)
+    ESTADO.update(modo="", retirada="", uso=0, peticiones=[], retraso_lote=0.0, retraso_fb=0.0)
+    # 1) el permiso que nombra Meta
+    cli = MM.ClienteMeta(TOKEN, base=base)
+    f = cli._clasificar({"error": {"code": 10, "message": "(#10) Requires pages_read_engagement "
+                                                          "permission"}}, 400)
+    ok(f.motivo == "sin_permiso" and getattr(f, "permiso", "") == "pages_read_engagement"
+       and "pages_read_engagement" in str(f),
+       f"sin permiso: se apunta el permiso que nombra Meta ({getattr(f, 'permiso', '')!r})")
+    f = cli._clasificar({"error": {"code": 10, "message": "(#10) Application does not have "
+                                                          "permission for this action"}}, 400)
+    ok(f.motivo == "sin_permiso" and not getattr(f, "permiso", ""),
+       "si Meta no nombra ninguno, no se inventa uno")
+    errores = []
+    P._avisar_meta(errores, "facebook", f)
+    ok("read_insights" in errores[0], f"y el aviso dice el de la red ({errores[0]!r})")
+    # 2) sin dos «:» en un mismo texto
+    errores = []
+    P._avisar_meta(errores, "facebook", MM.ErrorMeta("x", "pocas_vistas"))
+    ok(errores[0].count(":") == 1, f"un aviso lleva un solo «:» ({errores[0]!r})")
+    # 7) el tamaño del lote vuelve a crecer
+    MM._TOPE_LOTE_ACTUAL = MM.TOPE_LOTE_MINIMO
+    ids = [f"reel{i}" for i in range(1, 6)]
+    MM.ClienteMeta(TOKEN, base=base).instagram(ids)
+    igual(MM._TOPE_LOTE_ACTUAL, MM.TOPE_LOTE_MINIMO * 2,
+          "un lote lleno que cabe en su plazo dobla el tamaño de los siguientes")
+    for _ in range(5):
+        MM.ClienteMeta(TOKEN, base=base).instagram([f"r{i}" for i in range(MM._TOPE_LOTE_ACTUAL)])
+    igual(MM._TOPE_LOTE_ACTUAL, MM.TOPE_LOTE, "y no pasa del tope")
+    # 7b) los del lote lento, con su reloj (antes iban los primeros cada vez)
+    ESTADO["retraso_lote"] = 1.5
+    try:
+        cli = MM.ClienteMeta(TOKEN, base=base, plazo=1)
+        r = cli.instagram(["reel1", "reel2"])
+    finally:
+        ESTADO["retraso_lote"] = 0.0
+    ok(all("tardó demasiado" in (r.get(i) or {}).get("error", "") for i in ("reel1", "reel2"))
+       and cli.sin_tiempo,
+       f"los de un lote lento quedan apuntados como lentos, con su reloj ({sorted(r)})")
+    MM._TOPE_LOTE_ACTUAL = MM.TOPE_LOTE
+    # 6) los rescates de uno en uno van ANTES del lote sin la métrica retirada
+    cli6 = MM.ClienteMeta(TOKEN, base=base)
+    orden = []
+    metrica = {"error": {"code": 100, "message": "(#100) metric[2] must be one of the following "
+                                                 "values: x; reels_skip_rate is not valid"}}
+    otro = {"error": {"code": 1, "message": "algo raro de este medio"}}
+
+    def lote6(rutas, token=None):
+        orden.append("lote")
+        if len(orden) == 1:
+            return [(400, metrica), (400, otro)]
+        raise MM.ErrorMeta("se acabó la franja", "tiempo")
+
+    def solo6(ident, metricas, fallo):
+        orden.append("uno")
+        return {ident: {"error": "rescatado"}}
+    cli6._lote, cli6._instagram_solo = lote6, solo6
+    r6 = {}
+    try:
+        r6 = cli6.instagram(["reel1", "malo1"])
+    except MM.ErrorMeta as fallo:
+        r6 = getattr(fallo, "parcial", {})
+    ok(orden == ["lote", "uno", "lote"] and (r6.get("malo1") or {}).get("error") == "rescatado",
+       f"el rescate del malo va antes del lote sin la métrica, y no se pierde si ese lote se corta ({orden})")
+    # 3) una página sin permiso no deja sin leer las demás
+    _video(raiz, "d3", [
+        {"id": "p_suyu", "red": "facebook", "estado": "publicado", "post_id": f"{PAGINA}_555",
+         "duracion_s": 20, "metricas": {}},
+        {"id": "p_otra", "red": "facebook", "estado": "publicado", "post_id": "999_123",
+         "duracion_s": 20, "metricas": {}},
+        {"id": "p_otra2", "red": "facebook", "estado": "publicado", "post_id": "999_124",
+         "duracion_s": 20, "metricas": {}}])
+    ESTADO.update(modo="permiso_otra", peticiones=[])
+    try:
+        r3 = P.medir_meta(raiz, ["d3"], forzar=True)
+    finally:
+        ESTADO["modo"] = ""
+    m_s, m_o = _envio(raiz, "d3", "p_suyu")["metricas"], _envio(raiz, "d3", "p_otra")["metricas"]
+    ok(m_s.get("curva") and not m_s.get("meta_error"),
+       f"una página sin permiso no deja sin leer la otra ({m_s.get('meta_error')!r})")
+    ok("pages_read_engagement" in m_o.get("meta_error", "") and not m_o.get("meta_al"),
+       f"la de la página sin permiso dice el permiso que nombró Meta, sin reloj ({m_o.get('meta_error')!r})")
+    ok(any("«Otra»" in x and "pages_read_engagement" in x for x in r3["errores"])
+       and r3.get("motivo") != "sin_permiso",
+       f"el aviso nombra la página y no para todo Facebook ({r3['errores']}, {r3.get('motivo')!r})")
+    otra = [p for p in ESTADO["peticiones"] if "999_12" in p["ruta"]]
+    ok(len(otra) == 1, f"y a esa página se le pregunta una sola vez ({len(otra)})")
+    # ninguna página con permiso: como antes (el motivo de la vuelta)
+    _video(raiz, "d3b", [{"id": "q_otra", "red": "facebook", "estado": "publicado",
+                          "post_id": "999_125", "duracion_s": 20, "metricas": {}}])
+    ESTADO["modo"] = "permiso_otra"
+    try:
+        r3b = P.medir_meta(raiz, ["d3b"], forzar=True)
+    finally:
+        ESTADO["modo"] = ""
+    ok(r3b.get("motivo") == "sin_permiso", f"si no se lee ninguna, la vuelta lo dice ({r3b.get('motivo')!r})")
+    # 5) un vídeo de Facebook que la última vez tardó demasiado va DETRÁS de Instagram
+    lento = MM.TEXTO_DE_MOTIVO["lento"]
+    _video(raiz, "d5", [
+        {"id": "l_fb", "red": "facebook", "estado": "publicado", "post_id": f"{PAGINA}_555",
+         "duracion_s": 20, "metricas": {"meta_error": lento}},
+        {"id": "l_ig", "red": "instagram", "estado": "publicado", "post_id": "reel1", "metricas": {}}])
+    ESTADO["peticiones"] = []
+    P.medir_meta(raiz, ["d5"], forzar=True)
+    rutas = [("ig" if p.get("lote") else "fb") for p in ESTADO["peticiones"]
+             if p.get("lote") or "video_insights" in p["ruta"]]
+    ok(rutas[:1] == ["ig"] and "fb" in rutas,
+       f"el de Facebook que tardó va detrás de Instagram, y se sigue leyendo ({rutas})")
+    ok(_envio(raiz, "d5", "l_fb")["metricas"].get("curva"), "y si esta vez contesta, se apunta")
+    # 9) sin token de Meta, Upload-Post escribe también seguidores y tiempo
+    ok("nuevos_seguidores" in P._claves_de_upload_post("facebook", False)
+       and "nuevos_seguidores" not in P._claves_de_upload_post("facebook", True),
+       "sin token de Meta, los seguidores nuevos de Facebook son de Upload-Post")
+    _poner_token("")
+    antes = P.simulado
+    P.simulado = lambda: False
+    try:
+        ok(not P._meta_activo(), "sin token (y sin simular) Meta no está")
+        _video(raiz, "d9", [{"id": "u_fb", "red": "facebook", "estado": "publicado", "post_id": "x",
+                             "metricas": {"nuevos_seguidores": 1, "tiempo_total_s": 5.0}}])
+        e = _envio(raiz, "d9", "u_fb")
+        P._apuntar_metricas(raiz, [("d9", e)], {"facebook": {"vistas": 80, "nuevos_seguidores": 4,
+                                                            "tiempo_total_s": 61.5, "error": ""}})
+        m9 = _envio(raiz, "d9", "u_fb")["metricas"]
+        igual((m9.get("vistas"), m9.get("nuevos_seguidores"), m9.get("tiempo_total_s")), (80, 4, 61.5),
+              "y se apuntan los de Upload-Post")
+        _poner_token(TOKEN)
+        ok(P._meta_activo(), "con token, Meta está")
+        P._apuntar_metricas(raiz, [("d9", e)], {"facebook": {"vistas": 90, "nuevos_seguidores": 7,
+                                                            "error": ""}})
+        m9 = _envio(raiz, "d9", "u_fb")["metricas"]
+        igual((m9.get("vistas"), m9.get("nuevos_seguidores")), (90, 4),
+              "con token, esa cifra vuelve a ser solo de Meta (no se pelean)")
+    finally:
+        P.simulado = antes
+        _poner_token(TOKEN)
+
+
 def main():
     servidor, base = arrancar()
     try:
         prueba_motor(base)
         prueba_publicar(base)
+        prueba_detalles(base)
     finally:
         servidor.shutdown()
         shutil.rmtree(CARPETA, ignore_errors=True)

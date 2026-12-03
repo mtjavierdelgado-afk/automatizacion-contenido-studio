@@ -59,7 +59,7 @@ PLAZO_S = 6
 #: comía la franja y Facebook no se leía nunca (árbitro, 25-11).
 TOPE_LOTE = 25
 #: Si un lote se pasa de plazo, los siguientes van a la mitad (hasta este
-#: mínimo), y así se quedan mientras dure el servicio
+#: mínimo); cada lote lleno que cabe en su plazo lo vuelve a doblar (hasta TOPE_LOTE)
 TOPE_LOTE_MINIMO = 5
 _TOPE_LOTE_ACTUAL = TOPE_LOTE
 
@@ -94,6 +94,10 @@ class ErrorMeta(RuntimeError):
         self.detalle = detalle
 
 
+#: Los permisos que Meta puede nombrar cuando falta uno (el aviso dice ESE)
+PERMISOS_DE_META = (r"instagram_manage_insights|read_insights|pages_read_engagement|"
+                    r"pages_show_list|instagram_basic")
+
 #: Los motivos con los que no tiene sentido seguir pidiendo nada esta vuelta.
 #: «tiempo»: no cabe otra llamada en la franja de quien llama (`hasta`).
 FATALES = ("sin_token", "sin_permiso", "caducado", "cupo", "red", "tiempo")
@@ -102,7 +106,7 @@ FATALES = ("sin_token", "sin_permiso", "caducado", "cupo", "red", "tiempo")
 #: sin el mensaje crudo de Meta (en inglés y con detalles que no ayudan).
 TEXTO_DE_MOTIVO = {
     "metrica": "Meta no da alguna de las cifras de esta publicación",
-    "pocas_vistas": "Meta aún no da sus cifras: todavía tiene muy pocas vistas",
+    "pocas_vistas": "Meta aún no da sus cifras (todavía tiene muy pocas vistas)",
     "antes_profesional": "Meta no da las cifras de lo publicado antes de pasar la cuenta a "
                          "profesional",
     "otro": "Meta no ha devuelto las cifras de este vídeo",
@@ -366,12 +370,17 @@ class ClienteMeta:
         # SOLO por el nombre del permiso: «missing permissions» a secas sale
         # también en un id borrado (#100, subcódigo 33: «does not exist, cannot be
         # loaded due to missing permissions…»), y eso es cosa del vídeo (árbitro)
-        falta = re.search(r"instagram_manage_insights|read_insights|pages_read_engagement",
-                          mensaje, re.IGNORECASE) and not re.search(r"does not exist", mensaje,
-                                                                    re.IGNORECASE)
+        nombrado = re.search(PERMISOS_DE_META, mensaje, re.IGNORECASE)
+        falta = nombrado and not re.search(r"does not exist", mensaje, re.IGNORECASE)
         if num in (10, 200) or 200 <= num < 300 or (num == 100 and falta):
-            return ErrorMeta("al token de Meta le falta un permiso (read_insights o "
-                             f"instagram_manage_insights): {mensaje}", "sin_permiso")
+            # el permiso que NOMBRA Meta (puede ser pages_show_list o
+            # pages_read_engagement, no siempre read_insights: árbitro del tren)
+            permiso = nombrado.group(0).lower() if nombrado else ""
+            fallo = ErrorMeta("al token de Meta le falta un permiso ("
+                              + (permiso or "read_insights o instagram_manage_insights")
+                              + f"): {mensaje}", "sin_permiso")
+            fallo.permiso = permiso
+            return fallo
         if num == 100:
             todas = METRICAS_IG + METRICAS_FB_REEL + METRICAS_FB_VIDEO
             nombrada = next((m for m in todas if m in mensaje), "")
@@ -442,6 +451,7 @@ class ClienteMeta:
     def _instagram_lote(self, trozo, salida, _sin_reintento=False):
         """Un lote por la Batch API; lo que Meta rechaza de UN medio se mira
         de uno en uno (`_instagram_solo`). Va llenando `salida`."""
+        global _TOPE_LOTE_ACTUAL
         validos = []
         for ident in trozo:
             if re.fullmatch(r"[A-Za-z0-9_]{1,80}", ident):
@@ -461,9 +471,14 @@ class ClienteMeta:
                 # un lote que tarda más que su plazo es cosa de ESTE lote (25 GET
                 # de métricas son lentos): Instagram para aquí y Facebook ya se
                 # leyó. Las vueltas siguientes, lotes más pequeños
-                global _TOPE_LOTE_ACTUAL
                 _TOPE_LOTE_ACTUAL = max(TOPE_LOTE_MINIMO, len(validos) // 2)
                 self.sin_tiempo = True
+                # los de ESTE lote, con su reloj: sin él volvían a ir los
+                # primeros en cada vuelta y, si siempre tardan, no dejaban sitio
+                # a los demás (árbitro del tren, 25-11)
+                for ident in validos:
+                    salida.setdefault(ident, {"error": TEXTO_DE_MOTIVO["lento"],
+                                              "detalle": fallo.detalle or "lote lento"})
                 raise ErrorMeta(str(fallo), "tiempo", detalle=fallo.detalle) from None
             if fallo.motivo in FATALES:
                 raise
@@ -473,6 +488,10 @@ class ClienteMeta:
                     break
                 salida.update(self._instagram_uno(ident))
             return
+        # un lote que cupo en su plazo: el tamaño vuelve a crecer poco a poco
+        # (antes, tras un lote lento se quedaba pequeño para siempre)
+        if not _sin_reintento and _TOPE_LOTE_ACTUAL < TOPE_LOTE and len(validos) >= _TOPE_LOTE_ACTUAL:
+            _TOPE_LOTE_ACTUAL = min(TOPE_LOTE, _TOPE_LOTE_ACTUAL * 2)
         # PRIMERO lo bueno de todo el lote (ya está pagado en el cupo); los
         # rescates de uno en uno, después, y un fatal se lanza al final con lo leído
         malos, fatal, por_metrica = [], None, []
@@ -507,18 +526,20 @@ class ClienteMeta:
             malos.append((ident, fallo))
         if fatal is not None:
             raise fatal
-        if por_metrica and not self.cerca_del_cupo:
-            if _sin_reintento:
-                # ya era el lote sin la métrica: cada uno, por su lado
-                malos.extend((i, ErrorMeta("Meta no da alguna cifra", "metrica")) for i in por_metrica)
-            else:
-                # Meta ya no da una métrica: los afectados, en UN lote más sin
-                # ella (antes, dos llamadas por medio)
-                self._instagram_lote(por_metrica, salida, _sin_reintento=True)
+        if por_metrica and _sin_reintento:
+            # ya era el lote sin la métrica: cada uno, por su lado
+            malos.extend((i, ErrorMeta("Meta no da alguna cifra", "metrica")) for i in por_metrica)
+            por_metrica = []
+        # los rescates de uno en uno ANTES del lote sin la métrica: si ese lote
+        # se corta (tiempo, cupo), lo rescatado ya está (árbitro, 6.ª vuelta)
         for ident, fallo in malos:
             if self.cerca_del_cupo:
                 break
             salida.update(self._instagram_solo(ident, metricas, fallo))
+        if por_metrica and not self.cerca_del_cupo:
+            # Meta ya no da una métrica: los afectados, en UN lote más sin
+            # ella (antes, dos llamadas por medio)
+            self._instagram_lote(por_metrica, salida, _sin_reintento=True)
 
     def _instagram_uno(self, ident):
         """Un medio, con sus métricas en la misma llamada. Si Meta lo rechaza,

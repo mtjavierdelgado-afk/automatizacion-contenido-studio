@@ -10,7 +10,8 @@
   «paso tres»).
 - También se escribe en el campo «Entra con (opcional)» de cada plano del
   guion visual, que ahora enseña la voz de su bloque entera para copiar de
-  ahí. Si las palabras no están en la voz, lo avisa mientras escribes.
+  ahí. Si las palabras no están en la voz de su bloque, lo avisa mientras
+  escribes.
 - Si una marca no casa (no está en la voz, va antes que la anterior o dejaría
   una imagen de menos de un segundo), esa imagen entra repartida como siempre
   y se avisa. Una marca que no está en la voz no deja que las líneas de la
@@ -18,7 +19,11 @@
 - La Parrilla lo avisa al pasar al Encargo, y con «Uso: adaptar» recuerda que
   Claude puede reescribir esas palabras (mejor «Uso: exacto»).
 - Añadir o cambiar una marca no paga imágenes: los dibujos son los mismos,
-  solo cambia cuándo entran. Lo único que no deja es cambiarla en un trozo
-  con imágenes insertadas o quitadas a mano (se perderían): primero hay que
-  deshacerlas.
+  solo cambia cuándo entran. Al guardar el guion visual a mano, no deja
+  cambiarla en un trozo con imágenes insertadas o quitadas a mano (ni en el
+  de justo antes, cuya imagen se alargaría): se perderían, así que primero hay
+  que deshacerlas.
+- Con la voz ya grabada, el guion visual avisa también de las marcas que no
+  están en lo que la voz DICE (por ejemplo, una cifra que se lee en letra o
+  una palabra de «Cómo se pronuncia»), aunque estén en el texto del guion.
 - «Proponer con Claude» también puede proponer estas marcas.

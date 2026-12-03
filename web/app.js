@@ -18444,6 +18444,16 @@ function editorGuionVisual() {
       + casados.slice(0, 8).map(x => `${x.plano} «${x.estado}» → «${x.casa_con}»`).join(', ')
       + (casados.length > 8 ? '…' : '') + '. Si alguno no es el que querías, cambia el estado de esa línea.'));
   }
+  /* visual-anclado: lo que el SERVIDOR ve en la voz grabada (cifras, «Cómo se
+     pronuncia»…): puede no casar aunque el texto del guion sí */
+  const entraSinCasar = f.entra_con_sin_casar || [];
+  if (entraSinCasar.length && !est.tocado) {
+    caja.appendChild(h('div', { clase: 'caja-aviso' },
+      `${entraSinCasar.length === 1 ? 'Un «Entra con» no está' : `${entraSinCasar.length} «Entra con» no están`} `
+      + 'en lo que dice la voz: ' + entraSinCasar.slice(0, 6).map(x => `${x.id || x.bloque} («${x.entra_con}»)`).join(', ')
+      + (entraSinCasar.length > 6 ? '…' : '') + '. Esas imágenes entran repartidas como siempre: '
+      + 'copia las palabras tal cual las dice la voz.'));
+  }
   const avisoDe = {};
   (f.comprobacion || []).forEach(a => { avisoDe[a.plano] = a.que; });
   sinCasar.forEach(x => { avisoDe[x.plano] = `pide el estado «${x.estado}», que no es ninguno de los del espacio`; });

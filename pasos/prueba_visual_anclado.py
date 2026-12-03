@@ -198,6 +198,14 @@ def prueba_el_corte():
     igual(_textos(segs)[3].split()[:1] != ["abre"], True, "una marca hacia atrás no se usa")
     ok(any("no está en la voz" in a or "va antes" in a for a in avisos), "y se avisa")
 
+    tardia = G.normalizar({"planos": copy.deepcopy(LINEAS[:2]) + [
+        {"bloque": "B002", "visual": "x", "entra_con": "paso tres"},
+        {"bloque": "B002", "visual": "y"}, {"bloque": "B002", "visual": "z"}]})["planos"]
+    segs, lineas, avisos = G.segmentos(palabras, bloque_de, tardia)
+    cortos = [round(s[1] - s[0], 2) for s in segs if s[1] - s[0] < 1.0]
+    ok(not cortos and any("menos de 1 s" in a for a in avisos),
+       f"una marca tardía que aplastaría a las de detrás (<1 s) se ignora ({cortos})")
+
     pocas = [{"w": w, "s": i * 0.5, "e": i * 0.5 + 0.4} for i, w in enumerate("abre el menú ya".split())]
     tres = G.normalizar({"planos": [{"bloque": "B009", "visual": "a"}, {"bloque": "B009", "visual": "b",
                                                                         "entra_con": "el menú"},
@@ -283,6 +291,14 @@ def prueba_la_parrilla():
     ok(any("no está en la voz de B002" in a for a in avisos), "una marca que no está en la voz se avisa")
     igual(G.efectivo({**base, "guion_visual": {**base["guion_visual"], "visuales": malos}}, bloques),
           (None, ""), "y entonces no se aprueba sola: el piloto se para antes de pagar")
+    # una escena cuya voz se reparte en dos bloques: la línea marcada (y las de
+    # detrás) va con el bloque donde está su marca; las de antes, con el suyo
+    partida = G.normalizar_visuales([{"voz": BLOQUES[1][1] + " " + BLOQUES[2][1],
+                                      "visual": ["a", "b", "c"], "entra_con": ["", "queda configurada", ""]}])
+    planos, avisos = G.casar(partida, bloques)
+    igual([p["bloque"] for p in planos], ["B002", "B003", "B003"],
+          "una escena que cruza dos bloques: cada línea marcada va con el bloque de su marca")
+    igual(avisos, [], "y entonces casa limpia")
     # la voz de la escena se parece a B001, pero la marca solo está en B003
     raro = [{"voz": "configurar tu cuenta", "visual": ["x"], "entra_con": ["queda configurada"]}]
     planos, _a = G.casar(G.normalizar_visuales(raro), bloques)
@@ -364,6 +380,24 @@ def prueba_el_dinero(carpeta):
     igual([e.get("encuadre") for e in con2["escenas"]], [e.get("encuadre") for e in sin["escenas"]],
           "ni ningún encuadre")
     os.remove(os.path.join(proyecto.ruta_trabajo("assets"), "plan.json"))
+    # DOS SITIOS: la marca de la primera línea de B003 alarga el plano de B002
+    # hasta dentro de B003, donde manda otro tramo del catálogo
+    dos_sitios = copy.deepcopy(CATALOGO)
+    dos_sitios["sets"]["perfil"] = {"descripcion": "a phone screen with a profile page", "luz": "screen glow",
+                                    "palabras": ["listo"], "rotulo": ""}
+    dos_sitios["beats"] = [dict(dos_sitios["beats"][0], hasta="B002"),
+                           {"desde": "B003", "hasta": "B003", "set": "perfil", "personajes": [],
+                            "tono": "neutro", "accion": "done", "palabras": []}]
+    for fijo in (False, True):
+        extra = {"espacio_fijo": {"sitio": "despacho", "descripcion": "a tidy home office"}} if fijo else {}
+        p_sin = dict(_params(copy.deepcopy(LINEAS)), catalogo=copy.deepcopy(dos_sitios), **extra)
+        lineas_con = copy.deepcopy(LINEAS)
+        lineas_con[4]["entra_con"] = "con eso tu cuenta"
+        p_con = dict(_params(lineas_con), catalogo=copy.deepcopy(dos_sitios), **extra)
+        x = [(e["id"], e.get("prompt"), e.get("set")) for e in P6.planificar(proyecto, p_sin)["escenas"]]
+        y = [(e["id"], e.get("prompt"), e.get("set")) for e in P6.planificar(proyecto, p_con)["escenas"]]
+        igual(y, x, f"con dos sitios{' y espacio fijo' if fijo else ''}, alargar un plano hasta el otro "
+                    f"tramo no le cambia el sitio ni el prompt")
     otra = P6.planificar(proyecto, _params(copy.deepcopy(LINEAS)))
     igual([(e["id"], e.get("prompt"), e.get("narracion")) for e in otra["escenas"]],
           [(e["id"], e.get("prompt"), e.get("narracion")) for e in sin["escenas"]],
@@ -416,6 +450,15 @@ def prueba_el_servidor():
             ok(False, "cambiar la marca de un bloque con imágenes insertadas se para")
         except servidor.ErrorApi as fallo:
             ok("insertadas o quitadas" in str(fallo), "cambiar la marca de un bloque con imágenes insertadas da 409")
+        # la marca de la PRIMERA línea de B003 alarga el plano de B002 (el retocado)
+        con_b3 = copy.deepcopy(planos)
+        con_b3[2]["entra_con"] = "abre la puerta"
+        con_b3[4]["entra_con"] = "con eso tu cuenta"
+        try:
+            servidor.guardar_guion_visual(pid, {"planos": con_b3})
+            ok(False, "una marca que alarga el plano retocado del bloque de antes se para")
+        except servidor.ErrorApi as fallo:
+            ok("B002" in str(fallo), "una marca que alarga el plano retocado del bloque de antes también da 409")
         planos[2].pop("entra_con")
         try:
             servidor.guardar_guion_visual(pid, {"planos": planos})
@@ -427,6 +470,28 @@ def prueba_el_servidor():
         f = servidor.guardar_guion_visual(pid, {"planos": planos})
         ok(f["guion_visual"]["planos"][4]["visual"].endswith("smiling"),
            "con sus marcas como estaban, tocar otro bloque sí se guarda")
+        # EL GUION VISUAL DE LA PARRILLA, aún sin guardar a mano: guardar la
+        # propuesta tal cual no cambia ningún corte, así que no da 409
+        pid2 = Proyecto.crear(base, "visual anclado parrilla").id
+        Estado(servidor.contexto(pid2).proyecto)
+        ctx2 = servidor.contexto(pid2)
+        enc = P.encargo_de(P.leer_guion(GUION))
+        servidor._opciones_al_crear(ctx2, "", {"imagenes": "guion", "visuales": enc["visuales"]})
+        with open(os.path.join(ctx2.proyecto.raiz, "planos_insertados.json"), "w", encoding="utf-8") as fh:
+            json.dump({"insertados": [{"texto": "y luego pulsa en guardar para", "n": 0, "palabra": 2,
+                                       "id": "S003", "que": "x", "direccion": "x"}]}, fh)
+        f2 = servidor._ficha_guion_visual(ctx2)
+        ok(f2["aprobado_solo"], "las líneas de la Parrilla con marcas que casan valen solas")
+        f2 = servidor.guardar_guion_visual(pid2, {"planos": f2["propuesta"]})
+        ok(len(f2["guion_visual"]["planos"]) == 5,
+           "guardar la propuesta de la Parrilla tal cual no da 409 (no cambia ningún corte)")
+        sin_marcas = [{k: v for k, v in pl.items() if k not in ("entra_con", "id")} for pl in f2["propuesta"] or
+                      f2["guion_visual"]["planos"]]
+        try:
+            servidor.guardar_guion_visual(pid2, {"planos": sin_marcas})
+            ok(False, "quitar las marcas de la Parrilla en un bloque retocado se para")
+        except servidor.ErrorApi as fallo:
+            ok("insertadas o quitadas" in str(fallo), "y quitarle las marcas en un bloque retocado sí da 409")
     finally:
         servidor._bloques_del_guion = real
         shutil.rmtree(base, ignore_errors=True)

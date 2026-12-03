@@ -418,12 +418,12 @@ def casar(visuales, bloques):
                     for b in bloques]
     planos, avisos = [], []
     ultimo = bolsas[0][0]
+    orden = {bid: i for i, (bid, _p) in enumerate(bolsas)}
+    asignado = bolsas[0][0]        # el bloque de la última línea puesta (no se vuelve atrás)
     for n, escena in enumerate(visuales, 1):
         voz = set(_palabras(escena.get("voz")))
         entras = list(escena.get("entra_con") or [])
-        # SI UN «ENTRA CON» SALE EN UN SOLO BLOQUE, MANDA ESE BLOQUE: dice
-        # exactamente cuándo se ve, mejor que el parecido de las palabras
-        elegido = _bloque_unico(entras, bolsas_texto) if any(entras) else None
+        elegido = None
         if elegido is None and voz:
             mejor = max(bolsas, key=lambda par: (len(voz & par[1]) / max(1, len(voz)), -bolsas.index(par)))
             if voz & mejor[1]:
@@ -435,15 +435,27 @@ def casar(visuales, bloques):
         ultimo = elegido
         estado = _etiqueta(escena.get("estado"))
         marca = _marca(escena.get("marca"))
+        actual = elegido
         for i, linea in enumerate(escena.get("visual") or []):
-            plano = {"bloque": elegido, "visual": linea}
-            if i < len(entras) and entras[i]:
-                plano["entra_con"] = entras[i]     # visual-anclado
+            entra = entras[i] if i < len(entras) else ""
+            if entra:
+                # SI EL «ENTRA CON» SALE EN UN SOLO BLOQUE, ESA LÍNEA (y las que la
+                # siguen en la escena) VAN CON ÉL: la voz de una escena puede
+                # repartirse en varios bloques, y la marca dice cuál. Nunca hacia
+                # atrás, para que el guion visual siga en orden.
+                unico = _bloque_unico([entra], bolsas_texto)
+                if unico and orden[unico] >= orden.get(asignado, 0):
+                    actual = unico
+            plano = {"bloque": actual, "visual": linea}
+            asignado = actual
+            if entra:
+                plano["entra_con"] = entra         # visual-anclado
             if estado:
                 plano["estado"] = estado           # el estado de su escena (parrilla-estados)
             if marca:
                 plano["marca"] = marca             # la cruz o el check de su escena (parrilla-marca)
             planos.append(plano)
+        ultimo = asignado                          # sin marcas, es `elegido` (como siempre)
     # un «entra con» que no está en la voz de su bloque no se aprueba solo
     for mala in anclas_sin_casar(planos, bloques):
         avisos.append(f"«entra con «{mala['entra_con']}»» no está en la voz de {mala['bloque']}: "
@@ -586,7 +598,7 @@ def _corte_anclado(palabras, ini, fin, suyas, hay_anterior, avisos):
     while True:
         fijos = [(0, pos[0] if pos[0] is not None else ini)] + \
             [(k, pos[k]) for k in range(1, n) if pos[k] is not None] + [(n, fin)]
-        trozos, malo = [], None
+        trozos, grupo, malo = [], [], None
         for (ka, ia), (kb, ib) in zip(fijos, fijos[1:]):
             m = kb - ka
             if ib - ia < m:
@@ -594,14 +606,19 @@ def _corte_anclado(palabras, ini, fin, suyas, hay_anterior, avisos):
                 break
             for j in range(m):
                 trozos.append((ia + (ib - ia) * j // m, ia + (ib - ia) * (j + 1) // m))
+                grupo.append((ka, kb))
         if malo is None:
+            # UN PLANO DE MENOS DE 1 S POR CULPA DE UNA MARCA: la que abre o la
+            # que cierra su tramo (un tramo sin marcas se reparte como siempre)
             for k, (a, b) in enumerate(trozos):
-                corto = _duracion(palabras, a, b) < MIN_TROZO_S
-                if corto and pos[k] is not None:
-                    malo = k
+                if _duracion(palabras, a, b) >= MIN_TROZO_S:
+                    continue
+                ka, kb = grupo[k]
+                if pos[ka] is not None:
+                    malo = ka
                     break
-                if corto and k + 1 < n and pos[k + 1] is not None:
-                    malo = k + 1
+                if kb < n and pos[kb] is not None:
+                    malo = kb
                     break
         if malo is None:
             break

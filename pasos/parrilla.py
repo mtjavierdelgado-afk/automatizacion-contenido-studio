@@ -547,7 +547,7 @@ def _nueva_escena(n, tiempo=""):
 
 #: «Visual (entra con «abre el menú»): …» (rama visual-anclado): esa imagen entra
 #: cuando la voz dice esas palabras. Las comillas pueden ser «», "" o “”.
-_RE_ENTRA_CON = re.compile(r"^Visual\s*\(\s*entra\s+con\s*:?\s*[«\"“']?(.*?)[»\"”']?\s*\)\s*:\s*(.*)$", re.I)
+_RE_ENTRA_CON = re.compile(r"^Visual\s*\(\s*entra\s+con\s*:?\s*[«\"“]?(.*?)[»\"”]?\s*\)\s*:\s*(.*)$", re.I)
 
 
 _RE_ESCENA = re.compile(r"^ESCENA\s+(\d+)\s*(?:\((.*)\))?\s*[:.]?\s*(.*)$", re.I)
@@ -1002,6 +1002,7 @@ def _avisos_entra_con(escenas, uso):
     except ImportError:
         import guion_visual as gv
     avisos, hay = [], False
+    primera = next((e for e in escenas if e.get("visual")), None)
     for e in escenas:
         voz = _sin_comillas(e.get("voz"))
         for k, entra in enumerate(e.get("entra_con") or []):
@@ -1016,7 +1017,7 @@ def _avisos_entra_con(escenas, uso):
             if gv.buscar_ancla(voz.split(), entra) < 0:
                 avisos.append(f"escena {e.get('n')}: «{entra}» no está en su «Voz:»; esa imagen "
                               f"entraría en otro momento: corrígelo")
-            elif k == 0 and e is escenas[0]:
+            elif k == 0 and e is primera:
                 avisos.append(f"escena {e.get('n')}: «{entra}» es de la primera imagen del vídeo, "
                               f"que siempre empieza al principio")
     if hay and uso != "exacto":

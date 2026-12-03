@@ -287,14 +287,17 @@ def _ruta_video(raiz, pid):
     return os.path.join(carpeta(raiz), "videos", f"{_id_seguro(pid)}.json")
 
 
-def _apuntar(raiz, que, saldo=None, pid=""):
-    """El registro de cada consulta y, si vidIQ lo dijo, el saldo que queda."""
+def _apuntar(raiz, que, saldo=None, pid="", dudosa=False):
+    """El registro de cada consulta y, si vidIQ lo dijo, el saldo que queda.
+    `dudosa`: no se sabe si llegó a vidIQ (y por tanto si cobró)."""
     with _LOCK:
         if isinstance(saldo, (int, float)) and not isinstance(saldo, bool) and saldo >= 0:
             _escribir(os.path.join(carpeta(raiz), "estado.json"),
                       {"saldo": int(saldo), "al": _ahora()})
         os.makedirs(carpeta(raiz), exist_ok=True)
         linea = {"al": _ahora(), "que": que, "video": pid, "saldo": saldo}
+        if dudosa:
+            linea["dudosa"] = True
         with open(os.path.join(carpeta(raiz), "registro.jsonl"), "a", encoding="utf-8") as fh:
             fh.write(json.dumps(linea, ensure_ascii=False) + "\n")
 
@@ -688,9 +691,10 @@ def normalizar_portada(bruto):
 def _simulado_portada(datos):
     # el recorrido la alarga (ESTUDIO_VIDIQ_SIMULADO_S) para ver «está mirando…»
     try:
-        espera = min(max(float(os.environ.get("ESTUDIO_VIDIQ_SIMULADO_S") or 0.3), 0.0), 10.0)
+        espera = float(os.environ.get("ESTUDIO_VIDIQ_SIMULADO_S") or 0.3)
     except ValueError:
         espera = 0.3
+    espera = min(max(espera, 0.0), 10.0) if espera == espera and espera not in (float("inf"), float("-inf")) else 0.3
     time.sleep(espera)
     return json.dumps({
         "nota": 68, "resumen": "(simulado) se entiende de qué va, pero el texto se lee pequeño en el móvil",
@@ -768,12 +772,14 @@ def _portada(raiz, pid, datos, proyecto):
                                              "titulo": datos["titulo"], "resultado": resultado,
                                              "error": ""})
     except Exception as fallo:                              # noqa: BLE001
-        if llamado and not isinstance(fallo, (cli_claude.LimiteAgotado, ErrorVidiq)):
+        if llamado and not isinstance(fallo, ErrorVidiq):
             # vidIQ pudo cobrar aunque la respuesta no sirva: la consulta queda
-            # en el registro (sin saldo, que no se sabe). Con el cupo de Claude
-            # agotado o sin clave no llegó a vidIQ: no se apunta.
+            # en el registro (sin saldo, que no se sabe). Sin clave no llegó a
+            # vidIQ y no se apunta. Con el cupo de Claude agotado no se sabe si
+            # se agotó antes o después de consultar: se apunta como «dudosa».
             try:
-                _apuntar(raiz, "portada", None, pid)
+                _apuntar(raiz, "portada", None, pid,
+                         dudosa=isinstance(fallo, cli_claude.LimiteAgotado))
             except Exception:                               # noqa: BLE001
                 pass
         # la nota buena de antes se queda: un fallo no borra lo que ya había

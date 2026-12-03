@@ -478,7 +478,22 @@ def prueba_portada():
         igual(lineas_portada(), antes + 3, "y la que vuelve ilegible después de llamar")
         cli_claude.ejecutar = Doble(fallo=cli_claude.LimiteAgotado("cupo agotado"))
         V.lanzar_portada(raiz, "p1", datos, en_hilo=False)
-        igual(lineas_portada(), antes + 3, "con el cupo de Claude agotado no llegó a vidIQ: no se apunta")
+        igual(lineas_portada(), antes + 4, "con el cupo de Claude agotado no se sabe si cobró: se apunta")
+        with open(registro, encoding="utf-8") as fh:
+            ultima = json.loads(fh.readlines()[-1])
+        ok(ultima.get("dudosa") is True, "y como «dudosa»")
+        for raro in ("nan", "inf", "-5", "texto", "99"):
+            os.environ["ESTUDIO_VIDIQ_SIMULADO_S"] = raro
+            os.environ["ESTUDIO_SIMULAR"] = "1"
+            viejo_sleep, esperas = V.time.sleep, []
+            V.time.sleep = esperas.append
+            try:
+                V._simulado_portada({})
+            finally:
+                V.time.sleep = viejo_sleep
+                os.environ.pop("ESTUDIO_VIDIQ_SIMULADO_S", None)
+                os.environ.pop("ESTUDIO_SIMULAR", None)
+            ok(esperas and 0 <= esperas[0] <= 10, f"el retardo simulado «{raro}» queda entre 0 y 10 s ({esperas})")
         cli_claude.ejecutar = Doble(fallo=RuntimeError(f"cayó con {CLAVE}"))
         v = V.lanzar_portada(raiz, "p1", datos, en_hilo=False)
         ok(v["portada"]["error"] and CLAVE not in v["portada"]["error"], "un fallo se dice, con la clave tachada")

@@ -340,7 +340,9 @@ def normalizar_entra_con(valor):
     if n < MIN_ENTRA or n > MAX_ENTRA:
         raise ValueError(f"«entra con» tiene que ser de {MIN_ENTRA} a {MAX_ENTRA} palabras "
                          f"de la voz (llegó «{texto[:60]}», {n})")
-    return texto[:120]
+    if len(texto) > 120:
+        raise ValueError(f"«entra con» es demasiado largo (más de 120 letras): «{texto[:60]}…»")
+    return texto
 
 
 def _igual(a, b):
@@ -366,7 +368,10 @@ def buscar_ancla(textos, entra, desde=0, hasta=None):
     if not buscadas:
         return -1
     hasta = len(textos) if hasta is None else hasta
-    fichas = [f for f in _fichas(textos) if desde <= f[1] < hasta]
+    desde = max(0, desde)
+    # solo el tramo pedido: con cientos de marcas en un vídeo largo, recorrer
+    # todas las palabras cada vez era cuadrático (árbitro, 2.ª vuelta)
+    fichas = [(w, i + desde) for w, i in _fichas(textos[desde:hasta])]
     n = len(buscadas)
     for k in range(len(fichas) - n + 1):
         if all(_igual(fichas[k + j][0], buscadas[j]) for j in range(n)):
@@ -455,7 +460,8 @@ def casar(visuales, bloques):
             if marca:
                 plano["marca"] = marca             # la cruz o el check de su escena (parrilla-marca)
             planos.append(plano)
-        ultimo = asignado                          # sin marcas, es `elegido` (como siempre)
+        if escena.get("visual"):
+            ultimo = asignado                      # sin marcas, es `elegido` (como siempre)
     # un «entra con» que no está en la voz de su bloque no se aprueba solo
     for mala in anclas_sin_casar(planos, bloques):
         avisos.append(f"«entra con «{mala['entra_con']}»» no está en la voz de {mala['bloque']}: "

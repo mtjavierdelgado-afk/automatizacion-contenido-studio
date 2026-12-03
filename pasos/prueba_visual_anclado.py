@@ -132,6 +132,11 @@ def prueba_la_marca():
         ok(False, "un plano guardado con una marca de una palabra da error")
     except ValueError:
         ok(True, "un plano guardado con una marca de una palabra da error (400 en la API)")
+    try:
+        G.normalizar_entra_con(" ".join(["supercalifragilistico"] * 7))
+        ok(False, "una marca de más de 120 letras se rechaza")
+    except ValueError as fallo:
+        ok("demasiado largo" in str(fallo), "una marca de más de 120 letras se rechaza (no se corta a media palabra)")
     plano = G.normalizar({"planos": [{"bloque": "B001", "visual": "x", "entra_con": "abre el menú"}]})["planos"][0]
     igual(plano.get("entra_con"), "abre el menú", "y una buena se guarda en su plano")
     sin = G.normalizar({"planos": [{"bloque": "B001", "visual": "x"}]})["planos"][0]
@@ -269,6 +274,9 @@ def prueba_la_parrilla():
        "una marca que no está en la voz de su escena se avisa al pasar al Encargo")
     corta = P.encargo_de(P.leer_guion(GUION.replace("«abre el menú»", "«menú»")))
     ok(any("de 2 a 8 palabras" in a for a in corta["avisos"]), "una de una palabra se avisa")
+    sin_guion = P.encargo_de(P.leer_guion(GUION.replace("Imágenes: guion\n", "")))
+    ok(any("solo cuenta con «Imágenes: guion»" in a for a in sin_guion["avisos"]),
+       "sin «Imágenes: guion», avisa de que las marcas no hacen nada")
     adaptar = P.encargo_de(P.leer_guion(GUION.replace("Uso: exacto", "Uso: adaptar")))
     ok(any("Uso: adaptar" in a for a in adaptar["avisos"]),
        "con «Uso: adaptar» avisa de que Claude puede reescribir esas palabras")
@@ -444,6 +452,16 @@ def prueba_el_servidor():
             json.dump({"insertados": [{"texto": "y luego pulsa en guardar para", "n": 0, "palabra": 2,
                                        "id": "S003", "que": "x", "direccion": "x"}]}, fh)
         ok("B002" in servidor._bloques_con_retoques(ctx), "se sabe qué bloque tiene una imagen insertada")
+        # en modo voz las marcas no mueven ningún corte: no hay nada que proteger
+        ctx.estado.actualizar_params("assets", {"imagenes": "voz"})
+        en_voz = copy.deepcopy(planos)
+        en_voz[2]["entra_con"] = "de ajustes y"
+        f = servidor.guardar_guion_visual(pid, {"planos": en_voz})
+        ok(f["guion_visual"]["planos"][2].get("entra_con") == "de ajustes y",
+           "en modo voz, cambiar una marca de un bloque retocado se guarda (no mueve nada)")
+        en_voz[2]["entra_con"] = "abre la puerta"
+        servidor.guardar_guion_visual(pid, {"planos": en_voz})
+        ctx.estado.actualizar_params("assets", {"imagenes": "guion"})
         planos[2]["entra_con"] = "de ajustes y"
         try:
             servidor.guardar_guion_visual(pid, {"planos": planos})

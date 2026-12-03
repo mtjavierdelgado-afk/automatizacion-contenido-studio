@@ -995,7 +995,7 @@ def huella_material(texto):
     return hashlib.sha1(normal.encode("utf-8")).hexdigest()[:16] if normal else ""
 
 
-def _avisos_entra_con(escenas, uso):
+def _avisos_entra_con(escenas, uso, imagenes=""):
     """Lo que hay que decir de los «entra con» de un guion (rama visual-anclado)."""
     try:
         from . import guion_visual as gv
@@ -1020,6 +1020,8 @@ def _avisos_entra_con(escenas, uso):
             elif k == 0 and e is primera:
                 avisos.append(f"escena {e.get('n')}: «{entra}» es de la primera imagen del vídeo, "
                               f"que siempre empieza al principio")
+    if hay and imagenes != "guion":
+        avisos.append("el guion marca «entra con», pero solo cuenta con «Imágenes: guion»")
     if hay and uso != "exacto":
         avisos.append("el guion marca «entra con», pero con «Uso: adaptar» Claude reescribe la voz y "
                       "esas palabras pueden no estar: usa «Uso: exacto» para que casen")
@@ -1099,7 +1101,7 @@ def encargo_de(guion, indice=0):
                      # desde qué palabras de la voz entra cada línea (rama visual-anclado)
                      **({"entra_con": list(e["entra_con"])} if any(e.get("entra_con") or []) else {}))
                 for e in g.get("escenas") or [] if e.get("visual")]
-    avisos.extend(_avisos_entra_con(g.get("escenas") or [], uso))
+    avisos.extend(_avisos_entra_con(g.get("escenas") or [], uso, g.get("imagenes") or ""))
     # LOS ESTADOS DEL ESPACIO (rama parrilla-estados, 03-11): viajan con las
     # lineas «Visual:» y, en un espacio que cambia, mandan sobre los que deduce
     # el catalogo. Una escena sin «Estado:» es la base tal cual.

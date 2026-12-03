@@ -6626,8 +6626,10 @@ def _ficha_guion_visual(ctx):
             "comprobacion": comprobacion.get("avisos"),
             # visual-anclado: los «entra con» que no están en la voz de su bloque
             # (en la voz GRABADA si ya la hay: es donde busca el corte)
-            "entra_con_sin_casar": gv.anclas_sin_casar(guardado.get("planos") or propuesta,
-                                                       _voz_por_bloque(ctx) or bloques),
+            "entra_con_sin_casar": (gv.anclas_sin_casar(guardado.get("planos") or propuesta,
+                                                        _voz_por_bloque(ctx) or bloques)
+                                    if any(pl.get("entra_con") for pl in (guardado.get("planos") or propuesta))
+                                    else []),
             # bloques del guion visual que ya no estan en el guion: no vale hasta revisarlo
             "fuera_de_la_voz": fuera,
             # «parrilla»: las lineas de la Parrilla, aprobadas solas
@@ -6707,7 +6709,9 @@ def guardar_guion_visual(pid: str, cuerpo: dict = Body(default=None)):
         # líneas de la Parrilla casadas con el guion (las que valen solas)
         vigentes = antes.get("planos") or (gv.casar(antes["visuales"], _bloques_del_guion(ctx))[0]
                                            if antes.get("visuales") else [])
-        tocados = _bloques_con_entra_cambiado(vigentes, nuevo["planos"])
+        # en modo voz las marcas no mueven ningún corte: nada que proteger
+        tocados = (_bloques_con_entra_cambiado(vigentes, nuevo["planos"])
+                   if gv.modo_de(params) == "guion" else set())
         retocados = sorted(tocados & _bloques_con_retoques(ctx)) if tocados else []
         if retocados:
             # visual-anclado: mover el corte de un bloque con imágenes insertadas o
@@ -6809,15 +6813,13 @@ def _bloques_con_retoques(ctx):
         sig = str((siguiente.get("linea_gv") or {}).get("bloque") or "").upper()
         if sig:
             salida.add(sig)
-        if not bid and texto.strip():
-            salida.add("*")
+        # un plano sin línea del guion visual es de un plan del modo voz: al
+        # pasar a «guion» el corte se rehace entero de todos modos, y las marcas
+        # no son las que mueven sus imágenes
+        del texto
     for b in _bloques_del_guion(ctx):
         if toca(re.sub(r"<[^>]*>", " ", str(b.get("texto") or ""))):
             salida.add(str(b.get("id") or "").upper())
-    if "*" in salida:
-        # un retoque en un plano sin línea del guion visual (el plan aún es de la
-        # voz): no se sabe qué bloque toca, así que se protegen todos
-        salida |= {str(b.get("id") or "").upper() for b in _bloques_del_guion(ctx)}
     return salida
 
 

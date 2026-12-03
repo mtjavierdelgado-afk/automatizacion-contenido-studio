@@ -167,8 +167,12 @@ def _elegir_estilo(api, pedido):
     """Uno de DIBUJO: en foto el diagrama por contenido no cambia las cartas."""
     _c, lista = api.get("/api/presets-light")
     estilos = [p for p in (lista or {}).get("presets") or [] if p.get("tipo", "canal") == "canal"]
+    def de_dibujo(p):
+        return (((p.get("datos") or {}).get("estilo") or {}).get("modo") or "ilustracion") != "foto"
     if pedido:
-        return next((p for p in estilos if p.get("id") == pedido), None)
+        # uno de FOTO no vale: en foto el diagrama por contenido no cambia
+        # ningún plano, y la prueba pagaría para dar fallos que no lo son
+        return next((p for p in estilos if p.get("id") == pedido and de_dibujo(p)), None)
     dibujo = [p for p in estilos
               if (((p.get("datos") or {}).get("estilo") or {}).get("modo") or "ilustracion") != "foto"
               and (((p.get("datos") or {}).get("estilo") or {}).get("referencias"))]
@@ -214,6 +218,8 @@ def main():
     ap.add_argument("--estilo", default="", help="id del estilo (si no, el primero de dibujo)")
     ap.add_argument("--tope", type=float, default=TOPE)
     ap.add_argument("--seguir", action="store_true")
+    ap.add_argument("--con-revisor", action="store_true",
+                    help="seguir aunque el revisor de imágenes esté en automático (puede gastar más)")
     # PARA PROBAR ESTA PRUEBA en local, con motores simulados o un servidor falso
     ap.add_argument("--sin-claves", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--sin-juez", action="store_true", help=argparse.SUPPRESS)
@@ -254,14 +260,27 @@ def main():
         guardar()
 
     def gastado():
+        """Lo gastado en el vídeo de prueba. None si el Studio no lo dice:
+        entonces NO se lanza nada (un 0 a ciegas se saltaría el tope)."""
         if not est.get("proyecto"):
             return 0.0
-        _c, c = api.get(f"/api/proyectos/{est['proyecto']}/coste")
+        codigo, c = api.get(f"/api/proyectos/{est['proyecto']}/coste")
+        if codigo != 200:
+            return None
         return float((c or {}).get("total_usd") or 0)
+
+    def pausar(que, detalle=""):
+        """Un corte que NO es un fallo del Studio (no contesta, se reinició): se
+        deja el estado guardado para retomar sin volver a pagar, y se dice."""
+        informe.apunta("aviso", que, detalle)
+        print("\nLA PRUEBA SE QUEDA A MEDIAS (no se ha borrado nada ni se pagará otra vez lo hecho). "
+              "Cuando el Studio esté en marcha, vuelve a escribir:  asvs probar diagramas")
+        guardar()
+        return 2
 
     def cerrar(extra=None):
         datos = {"proyecto": est.get("proyecto"), "nombre": est.get("nombre"),
-                 "estilo": est.get("estilo"), "gastado_usd": round(gastado(), 3),
+                 "estilo": est.get("estilo"), "gastado_usd": round(gastado() or 0.0, 3),
                  "tiempos_s": est.get("tiempos_s") or {}, **(extra or {})}
         codigo = _cerrar(informe, proyectos, inicio, datos)
         try:
@@ -275,25 +294,49 @@ def main():
     informe.parte = "claves"
     informe.lineas = [l for l in informe.lineas if l.get("parte") != "claves"]
     codigo, _s = api.get("/api/salud")
-    if not informe.comprueba(codigo == 200, "el Studio contesta", f"HTTP {codigo}"):
+    if codigo != 200:
+        # sin el Studio no se ha hecho nada: si había una prueba a medias, se
+        # conserva para retomarla (cerrar() la borraría y se volvería a pagar)
+        if est.get("proyecto"):
+            return pausar("el Studio no contesta", f"HTTP {codigo}")
+        informe.apunta("fallo", "el Studio contesta", f"HTTP {codigo}")
         return cerrar()
+    informe.apunta("ok", "el Studio contesta")
     _c, claves = api.post("/api/claves/probar", {"claude": True})
-    estados = {p.get("proveedor"): p for p in (claves or {}).get("pruebas") or []}
+    # varias fichas «claude» cuando hay cuentas de respaldo: vale con que una funcione
+    por_proveedor = {}
+    for p in (claves or {}).get("pruebas") or []:
+        por_proveedor.setdefault(p.get("proveedor"), []).append(p)
+    malas = []
     for proveedor in ("openai", "cartesia", "claude"):
-        p = estados.get(proveedor) or {}
-        informe.comprueba(p.get("estado") == "ok", f"clave de {proveedor}",
-                          f"{p.get('estado')}: {p.get('mensaje')}", solo_aviso=args.sin_claves)
-    if not args.sin_claves and any((estados.get(x) or {}).get("estado") != "ok"
-                                   for x in ("openai", "cartesia", "claude")):
+        fichas = por_proveedor.get(proveedor) or [{}]
+        buena = any(f.get("estado") == "ok" for f in fichas)
+        informe.comprueba(buena, f"clave de {proveedor}",
+                          "; ".join(f"{f.get('estado')}: {f.get('mensaje')}" for f in fichas),
+                          solo_aviso=args.sin_claves)
+        if not buena:
+            malas.append(proveedor)
+    if malas and not args.sin_claves:
+        if est.get("proyecto"):
+            return pausar(f"sin la clave de {', '.join(malas)} no se puede seguir")
         informe.apunta("fallo", "sin las claves de OpenAI, Cartesia y Claude no se puede seguir")
         return cerrar()
-    # EL REVISOR DE IMÁGENES: si está en automático puede rehacer planos dentro
-    # de la tanda y gastar más de lo prometido. No se toca (es tu Configuración):
-    # se dice, y se descuenta lo que rehaga
+    # EL REVISOR DE IMÁGENES: en automático rehace planos DENTRO de la tanda y
+    # eso no entra en lo previsto, así que el tope no lo vería a tiempo. No se
+    # toca (es tu Configuración): se para ANTES de pagar nada, salvo que lo pidas
     _c, ajustes = api.get("/api/ajustes")
     revisor = ((ajustes or {}).get("ajustes") or {}).get("revisor_modo") or "manual"
     est["revisor"] = revisor
     if revisor != "manual":
+        if not args.con_revisor and "tanda:video" not in est["hechas"]:
+            informe.apunta("fallo", f"el revisor de imágenes está en «{revisor}»: no se lanza",
+                           "puede rehacer planos y pasar del tope sin avisar. Ponlo en «manual» "
+                           "en Configuración mientras dura la prueba, o lánzala con "
+                           "asvs probar diagramas --con-revisor")
+            if est.get("proyecto"):
+                guardar()
+                return 2
+            return cerrar()
         informe.apunta("aviso", f"el revisor de imágenes está en «{revisor}»",
                        "puede rehacer planos dentro de la tanda; se descuenta de lo comparado")
 
@@ -304,7 +347,8 @@ def main():
         estilo = _elegir_estilo(api, args.estilo)
         if not informe.comprueba(bool(estilo), "hay un estilo de DIBUJO con el que hacerlo",
                                  "crea o elige uno de dibujo (ilustración), con su estilo gráfico hecho"
-                                 if not args.estilo else f"no hay ningún estilo «{args.estilo}»"):
+                                 if not args.estilo else
+                                 f"no hay ningún estilo de dibujo «{args.estilo}» (uno de foto no vale)"):
             return cerrar()
         nombre = "Prueba diagramas " + datetime.datetime.now().strftime("%Y-%m-%d %H.%M")
         codigo, creado = api.post(f"/api/presets-light/{estilo['id']}/video", {
@@ -319,15 +363,22 @@ def main():
                                  f"se crea «{nombre}» con el estilo «{estilo.get('nombre')}»",
                                  f"HTTP {codigo}: {creado}"):
             return cerrar()
-        # CALIDAD BAJA antes de generar nada (no mueve ninguna firma: aún no hay ninguna)
-        api.put(f"/api/proyectos/{pid}/pasos/assets/params", {"params": {"calidad": "low"}})
         est.update({"proyecto": pid, "nombre": nombre, "estilo": estilo.get("id")})
+        guardar()
+        # CALIDAD BAJA antes de generar nada (no mueve ninguna firma: aún no hay ninguna)
+        codigo, _r = api.put(f"/api/proyectos/{pid}/pasos/assets/params", {"params": {"calidad": "low"}})
+        if not informe.comprueba(codigo == 200, "en calidad baja", f"HTTP {codigo}: no se lanza nada"):
+            return cerrar()
         hecha("crear")
     pid = est["proyecto"]
     raiz = os.path.join(proyectos, pid)
+    # LO QUE SE PRUEBA, puesto: si no, se para ANTES de pagar ninguna tanda
+    informe.parte = "modo"
+    informe.lineas = [l for l in informe.lineas if l.get("parte") != "modo"]
     _c, ficha = api.get(f"/api/proyectos/{pid}/diagramas")
-    informe.comprueba((ficha or {}).get("modo") == MODO, f"el vídeo lleva «Diagramas: {MODO}»",
-                      f"lleva «{(ficha or {}).get('modo')}»")
+    if not informe.comprueba((ficha or {}).get("modo") == MODO, f"el vídeo lleva «Diagramas: {MODO}»",
+                             f"lleva «{(ficha or {}).get('modo')}»: no se lanza nada"):
+        return cerrar()
 
     # 3. LAS TANDAS, de una en una, con el tope antes de cada una
     for tanda, limite in (("guion", 900), ("voz", 900), ("video", 3600), ("render", 2400)):
@@ -348,13 +399,16 @@ def main():
             # REGLA 2 (una tanda de imágenes a la vez): la cumple el propio
             # Studio con su fila de dibujar (`_TURNO_IMAGENES`): si el piloto
             # dibuja otro vídeo, esta tanda espera su turno dentro del trabajo
-            _c, plan = api.get(f"/api/proyectos/{pid}/generar?tanda={tanda}&modo=pendientes")
+            codigo, plan = api.get(f"/api/proyectos/{pid}/generar?tanda={tanda}&modo=pendientes")
+            ya = gastado()
+            if codigo != 200 or ya is None:
+                return pausar(f"el Studio no dice lo que costará «{tanda}» ni lo gastado: no se lanza",
+                              f"HTTP {codigo}")
             if (plan or {}).get("tareas") == 0:
                 informe.apunta("ok", f"«{tanda}» ya estaba al día")
                 hecha(parte)
                 continue
             prometido = float((((plan or {}).get("coste") or {}).get("usd_por_generar")) or 0)
-            ya = gastado()
             if ya + prometido > tope:
                 informe.apunta("fallo", f"PARADA POR EL TOPE antes de «{tanda}»",
                                f"gastado {ya:.2f} $ + {prometido:.2f} $ previstos pasaría de {tope:.2f} $")
@@ -369,12 +423,24 @@ def main():
             est["tandas"][tanda] = t
             guardar()
             fin = api.trabajo(tid, limite, tanda)
+        if fin.get("estado") == "desconocido":
+            # el Studio se reinició y olvidó el trabajo: manda lo que diga el plan
+            api.libre(pid)
+            codigo, plan = api.get(f"/api/proyectos/{pid}/generar?tanda={tanda}&modo=pendientes")
+            if codigo == 200 and (plan or {}).get("tareas") == 0:
+                fin = {"estado": "listo"}
+            else:
+                # a medias: la próxima vez se relanza SOLO lo pendiente (lo ya
+                # dibujado no se vuelve a pagar); lo gastado antes sigue contando
+                t.pop("tid", None)
+                est["tandas"][tanda] = t
+                return pausar(f"«{tanda}» se cortó al reiniciarse el Studio")
         segundos = round(time.time() - float(t.get("t0") or time.time()))
         est.setdefault("tiempos_s", {})[tanda] = segundos
         if not informe.comprueba(fin.get("estado") == "listo", f"«{tanda}» termina bien ({segundos} s)",
                                  f"{fin.get('estado')}: {fin.get('error') or fin.get('mensaje')}"):
             return cerrar()
-        despues = gastado()
+        despues = gastado() or 0.0
         gasto = despues - float(t.get("antes") or 0)
         prometido = float(t.get("prometido") or 0)
         if prometido or gasto > 0.01:
@@ -408,7 +474,7 @@ def main():
         nonlocal diagnostico
         if diagnostico is None:
             print("     … preguntando a Claude solo por los diagramas, para ver por qué "
-                  "(membresía, sin dinero; no guarda nada)", flush=True)
+                  "(membresía, sin dinero; no cambia el vídeo)", flush=True)
             diagnostico = _diagnostico(raiz)
         return diagnostico
 
@@ -437,7 +503,9 @@ def main():
         descartes = [a for a in ficha_d.get("avisos") or [] if "grafico" in a]
         if error:
             informe.apunta("aviso", "no hay gráfico y no se ha podido preguntar por qué", error)
-        elif descartes and any("no esta escrita" in a for a in descartes):
+        elif any(re.search(r"la cifra (\d+)(?:\.0)? no esta escrita", a)
+                 and int(re.search(r"la cifra (\d+)", a).group(1)) in CIFRAS for a in descartes):
+            # descartó una de LAS cifras del guion (12, 25 o 35): eso sí es el código
             informe.apunta("fallo", "el guion dice las cifras pero el código descartó el gráfico",
                            "; ".join(descartes[:3]))
         else:
@@ -508,7 +576,7 @@ def main():
     informe.comprueba("audio" in pistas and "video" in pistas, "con imagen y sonido", f"pistas: {pistas}")
     informe.comprueba(SEGUNDOS * 0.5 <= duracion <= SEGUNDOS * 2.2,
                       f"y dura {duracion:.1f} s (pedidos {SEGUNDOS})", "fuera de lo razonable")
-    total = gastado()
+    total = gastado() or 0.0
     informe.comprueba(total <= tope, f"en total, {total:.2f} $ (tope {tope:.2f} $)", "pasó del tope")
 
     PR.seccion("7. Claude mira las imágenes (membresía, sin dinero)")
@@ -516,7 +584,9 @@ def main():
     if args.sin_juez:
         informe.apunta("aviso", "sin juez (modo de prueba)")
     else:
-        for nombre, g in graficos_cat.items():
+        # solo los que lleva algún plano: el Studio dibuja únicamente esos
+        for nombre in sorted(set(a["graficos_en_planos"].values())):
+            g = graficos_cat.get(nombre) or {}
             png = os.path.join(carpeta, "assets", "componentes", f"{nombre}.png")
             if not os.path.isfile(png):
                 informe.apunta("fallo", f"«{nombre}»: falta la imagen del gráfico", png)

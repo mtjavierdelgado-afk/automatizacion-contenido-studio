@@ -76,6 +76,12 @@ class Mundo:
             {"id": "dib1", "nombre": "Dibujo", "tipo": "canal",
              "datos": {"estilo": {"referencias": ["b.png"]}}}]
         self.peticiones = []
+        self.salud = 200
+        self.revisor = "manual"
+        self.claves = [{"proveedor": x, "estado": "ok"} for x in ("openai", "cartesia", "claude")]
+        self.olvidar = set()          # tandas cuyo trabajo el Studio «olvida» (reinicio)
+        self.dejar_a_medias = False   # y si al olvidarlo quedan tareas pendientes
+        self.otro_grafico = False     # un gráfico en el catálogo que ningún plano lleva
         self.pid = "vid_diag"
         self.params = {}
         self.hechas = set()
@@ -99,7 +105,8 @@ class Mundo:
             self.params["catalogo"] = {
                 "reparto": {}, "sets": {"sala": {}}, "beats": [], "diagramas": "equilibrada",
                 "explicativos": [{"desde": "B004", "hasta": "B004", "bloques": ["B004"]}],
-                "componentes": {"grafico_precios": GRAFICO}}
+                "componentes": dict({"grafico_precios": GRAFICO},
+                                    **({"grafico_otro": GRAFICO} if self.otro_grafico else {}))}
             escenas = []
             for i in range(1, 13):
                 sid = f"S{i:03d}"
@@ -158,22 +165,24 @@ def servidor(mundo):
             mundo.peticiones.append(("GET", ruta))
             p = f"/api/proyectos/{mundo.pid}"
             if ruta == "/api/salud":
-                return self._r(200, {"ok": True})
+                return self._r(mundo.salud, {"ok": mundo.salud == 200})
             if ruta == "/api/ajustes":
-                return self._r(200, {"ajustes": {"revisor_modo": "manual"}})
+                return self._r(200, {"ajustes": {"revisor_modo": mundo.revisor}})
             if ruta == "/api/presets-light":
                 return self._r(200, {"presets": mundo.estilos})
             if ruta.startswith("/api/trabajos?"):
                 return self._r(200, {"trabajos": []})
             m = re.match(r"^/api/trabajos/(\w+)$", ruta)
             if m:
+                if m.group(1)[1:] in mundo.olvidar:
+                    return self._r(404, {"detail": "no existe"})
                 return self._r(200, {"estado": "listo"})
             if ruta == p + "/diagramas":
                 return self._r(200, {"modo": mundo.params.get("diagramas") or ""})
             m = re.match(r"^" + p + r"/generar\?tanda=(\w+)", ruta)
             if m:
                 tanda = m.group(1)
-                if tanda in mundo.hechas:
+                if tanda in mundo.hechas and not (tanda in mundo.olvidar and mundo.dejar_a_medias):
                     return self._r(200, {"tareas": 0})
                 return self._r(200, {"tareas": 1, "coste": {"usd_por_generar":
                                                             mundo.prevision if tanda == "video" else 0.02}})
@@ -191,8 +200,7 @@ def servidor(mundo):
             cuerpo = self._cuerpo()
             mundo.peticiones.append(("POST", self.path, cuerpo))
             if self.path == "/api/claves/probar":
-                return self._r(200, {"pruebas": [{"proveedor": x, "estado": "ok"}
-                                                 for x in ("openai", "cartesia", "claude")]})
+                return self._r(200, {"pruebas": mundo.claves})
             m = re.match(r"^/api/presets-light/(\w+)/video$", self.path)
             if m:
                 mundo.params.update({"diagramas": (cuerpo.get("opciones") or {}).get("diagramas")})
@@ -215,18 +223,22 @@ def servidor(mundo):
     return srv
 
 
-def correr(mundo, *extra):
+def correr(mundo, *extra, juez=None):
     srv = servidor(mundo)
     os.environ["ESTUDIO_PROYECTOS"] = mundo.proyectos
     viejo = sys.argv
     sys.argv = ["prueba_diagramas_real.py", "--api", f"http://127.0.0.1:{srv.server_address[1]}",
-                "--sin-juez", *extra]
+                *([] if juez else ["--sin-juez"]), *extra]
+    viejo_juez = PD.PR._juez
+    if juez:
+        PD.PR._juez = juez
     salida = io.StringIO()
     try:
         with redirect_stdout(salida):
             codigo = PD.main()
     finally:
         sys.argv = viejo
+        PD.PR._juez = viejo_juez
         srv.shutdown()
     return codigo, salida.getvalue()
 
@@ -321,6 +333,87 @@ def prueba_sin_dibujo():
         shutil.rmtree(temporal, ignore_errors=True)
 
 
+def prueba_retomar():
+    print("\n[6. cortes y retomar sin volver a pagar]")
+    temporal = tempfile.mkdtemp(prefix="probar_diag_")
+    try:
+        proyectos = os.path.join(temporal, "proyectos")
+        estado = os.path.join(proyectos, "_sistema", "pruebas_reales", "en_curso_diagramas.json")
+        # el Studio se reinicia a mitad de las imágenes y quedan algunas por hacer
+        mundo = Mundo(proyectos)
+        mundo.olvidar, mundo.dejar_a_medias = {"video"}, True
+        codigo, salida = correr(mundo)
+        ok(codigo == 2 and "se cortó al reiniciarse el Studio" in salida and os.path.isfile(estado),
+           "un reinicio a mitad de tanda deja la prueba a medias, con su estado")
+        # al volver a escribir el comando, con el Studio caído: no se borra nada
+        mundo.salud = 503
+        codigo, salida = correr(mundo, "--seguir")
+        ok(codigo == 2 and os.path.isfile(estado), "con el Studio caído al retomar, el estado se conserva")
+        # y con el Studio de vuelta: se relanza SOLO lo pendiente, en el mismo vídeo
+        mundo.salud, mundo.olvidar, mundo.dejar_a_medias = 200, set(), False
+        mundo.hechas.discard("video")
+        antes = len([1 for m, r, *_ in mundo.peticiones if m == "POST" and r.endswith("/video")])
+        codigo, salida = correr(mundo, "--seguir")
+        creados = len([1 for m, r, *_ in mundo.peticiones if m == "POST" and r.endswith("/video")])
+        ok(codigo == 0 and "RETOMANDO" in salida and creados == antes == 1,
+           "retoma el MISMO vídeo, sin crear otro" + ("" if codigo == 0 else "\n" + salida[-1200:]))
+        ok(not os.path.isfile(estado), "y al terminar borra el estado")
+        ok(salida.count("el vídeo lleva «Diagramas: equilibrada»") == 1,
+           "sin repetir líneas del informe al retomar")
+    finally:
+        shutil.rmtree(temporal, ignore_errors=True)
+
+
+def prueba_claves_y_revisor():
+    print("\n[7. varias cuentas de Claude, el revisor y un estilo de foto]")
+    temporal = tempfile.mkdtemp(prefix="probar_diag_")
+    try:
+        mundo = Mundo(os.path.join(temporal, "proyectos"))
+        mundo.claves = [{"proveedor": "openai", "estado": "ok"}, {"proveedor": "cartesia", "estado": "ok"},
+                        {"proveedor": "claude", "estado": "ok"},
+                        {"proveedor": "claude", "estado": "cupo", "mensaje": "respaldo agotado"}]
+        codigo, salida = correr(mundo)
+        ok(codigo == 0, "con una cuenta de Claude buena y la de respaldo agotada, sigue")
+        mundo = Mundo(os.path.join(temporal, "p2"))
+        mundo.revisor = "automatico"
+        codigo, salida = correr(mundo)
+        ok(codigo == 1 and "no se lanza" in salida and not mundo.hechas,
+           "con el revisor en automático para ANTES de pagar nada")
+        mundo = Mundo(os.path.join(temporal, "p3"))
+        mundo.revisor = "automatico"
+        codigo, _s = correr(mundo, "--con-revisor")
+        ok(codigo == 0 and "video" in mundo.hechas, "y con --con-revisor sigue")
+        mundo = Mundo(os.path.join(temporal, "p4"))
+        codigo, salida = correr(mundo, "--estilo", "foto1")
+        ok(codigo == 1 and not mundo.hechas, "un estilo de foto pedido a mano no vale: no paga nada")
+    finally:
+        shutil.rmtree(temporal, ignore_errors=True)
+
+
+def prueba_juez():
+    print("\n[8. el juez]")
+    temporal = tempfile.mkdtemp(prefix="probar_diag_")
+    try:
+        preguntas = []
+
+        def juez(instruccion, cwd):
+            preguntas.append(instruccion)
+            if "gráfico de clase" in instruccion:
+                return {"correcto": "si", "por_que": "se leen 12 y 25"}
+            return {"diagrama": "no", "por_que": "es una foto de una sala"}
+        mundo = Mundo(os.path.join(temporal, "proyectos"))
+        mundo.otro_grafico = True
+        codigo, salida = correr(mundo, juez=juez)
+        graficos = [p for p in preguntas if "gráfico de clase «barras»" in p]
+        ok(len(graficos) == 1 and "grafico_precios" in graficos[0],
+           "pregunta solo por el gráfico que lleva un plano (no por el que no se dibujó)")
+        ok("falta la imagen del gráfico" not in salida, "sin falso fallo por el gráfico sin plano")
+        ok("! S011: Claude ve un diagrama" in salida and codigo == 0,
+           "si el generador no dibujó un esquema, es un aviso, no un fallo")
+    finally:
+        shutil.rmtree(temporal, ignore_errors=True)
+
+
 def main():
     print("PRUEBA DE asvs probar diagramas")
     prueba_puras()
@@ -328,6 +421,9 @@ def main():
     prueba_mala()
     prueba_tope()
     prueba_sin_dibujo()
+    prueba_retomar()
+    prueba_claves_y_revisor()
+    prueba_juez()
     print("\n" + "=" * 70)
     if _fallos:
         print(f"FALLAN {len(_fallos)} de {_ok + len(_fallos)} comprobaciones:")

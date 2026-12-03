@@ -59,7 +59,7 @@ PLAZO_S = 6
 #: comía la franja y Facebook no se leía nunca (árbitro, 25-11).
 TOPE_LOTE = 25
 #: Si un lote se pasa de plazo, los siguientes van a la mitad (hasta este
-#: mínimo); cada lote lleno que cabe en su plazo lo vuelve a doblar (hasta TOPE_LOTE)
+#: mínimo); cada lote lleno que cabe en su plazo lo sube de 5 en 5 (hasta TOPE_LOTE)
 TOPE_LOTE_MINIMO = 5
 _TOPE_LOTE_ACTUAL = TOPE_LOTE
 
@@ -491,7 +491,8 @@ class ClienteMeta:
         # un lote que cupo en su plazo: el tamaño vuelve a crecer poco a poco
         # (antes, tras un lote lento se quedaba pequeño para siempre)
         if not _sin_reintento and _TOPE_LOTE_ACTUAL < TOPE_LOTE and len(validos) >= _TOPE_LOTE_ACTUAL:
-            _TOPE_LOTE_ACTUAL = min(TOPE_LOTE, _TOPE_LOTE_ACTUAL * 2)
+            # de 5 en 5 (doblando iba y volvía: 5, 10, 20, 25 y otra vez lento)
+            _TOPE_LOTE_ACTUAL = min(TOPE_LOTE, _TOPE_LOTE_ACTUAL + TOPE_LOTE_MINIMO)
         # PRIMERO lo bueno de todo el lote (ya está pagado en el cupo); los
         # rescates de uno en uno, después, y un fatal se lanza al final con lo leído
         malos, fatal, por_metrica = [], None, []

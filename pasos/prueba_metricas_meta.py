@@ -1010,8 +1010,8 @@ def prueba_detalles(base):
     ids = [f"reel{i}" for i in range(1, 6)]
     MM.ClienteMeta(TOKEN, base=base).instagram(ids)
     igual(MM._TOPE_LOTE_ACTUAL, MM.TOPE_LOTE_MINIMO * 2,
-          "un lote lleno que cabe en su plazo dobla el tamaño de los siguientes")
-    for _ in range(5):
+          "un lote lleno que cabe en su plazo sube el tamaño de los siguientes (de 5 en 5)")
+    for _ in range(8):
         MM.ClienteMeta(TOKEN, base=base).instagram([f"r{i}" for i in range(MM._TOPE_LOTE_ACTUAL)])
     igual(MM._TOPE_LOTE_ACTUAL, MM.TOPE_LOTE, "y no pasa del tope")
     # 7b) los del lote lento, con su reloj (antes iban los primeros cada vez)
@@ -1094,10 +1094,62 @@ def prueba_detalles(base):
     ok(rutas[:1] == ["ig"] and "fb" in rutas,
        f"el de Facebook que tardó va detrás de Instagram, y se sigue leyendo ({rutas})")
     ok(_envio(raiz, "d5", "l_fb")["metricas"].get("curva"), "y si esta vez contesta, se apunta")
+    # (árbitro, 1.ª vuelta) los Reels de un lote lento no cuentan como leídos
+    # ni se buscan por su enlace
+    original_cm = P.cliente_meta
+    P.cliente_meta = lambda: MM.ClienteMeta(TOKEN, base=base, plazo=1)
+    ESTADO["retraso_lote"] = 1.5
+    try:
+        _video(raiz, "d1", [{"id": "k_ig", "red": "instagram", "estado": "publicado",
+                             "post_id": "reel1", "metricas": {}}])
+        r1 = P.medir_meta(raiz, ["d1"], forzar=True, hasta=time.time() + 8)
+    finally:
+        P.cliente_meta = original_cm
+        ESTADO["retraso_lote"] = 0.0
+        MM._TOPE_LOTE_ACTUAL = MM.TOPE_LOTE
+    mk = _envio(raiz, "d1", "k_ig")["metricas"]
+    ok(r1["leidos"] == 0 and "tardó demasiado" in mk.get("meta_error", "") and mk.get("meta_al")
+       and not mk.get("meta_busqueda") and not mk.get("meta_busqueda_al"),
+       f"un Reel de un lote lento no cuenta como leído ni se busca por su enlace ({r1['leidos']}, {mk})")
+    # (árbitro) una página cerrada y un vídeo borrado en la otra: no es «ninguna página»
+    _video(raiz, "d3c", [
+        {"id": "w_borr", "red": "facebook", "estado": "publicado", "post_id": f"{PAGINA}_999",
+         "duracion_s": 20, "metricas": {}},
+        {"id": "w_otra", "red": "facebook", "estado": "publicado", "post_id": "999_126",
+         "duracion_s": 20, "metricas": {}},
+        {"id": "w_otra2", "red": "facebook", "estado": "publicado", "post_id": "999_127",
+         "duracion_s": 20, "metricas": {"meta_error": MM.TEXTO_DE_MOTIVO["lento"]}}])
+    ESTADO.update(modo="permiso_otra", peticiones=[])
+    try:
+        r3c = P.medir_meta(raiz, ["d3c"], forzar=True)
+    finally:
+        ESTADO["modo"] = ""
+    ok(r3c.get("motivo") != "sin_permiso",
+       f"una página cerrada y un vídeo borrado en otra no paran todo Facebook ({r3c.get('motivo')!r})")
+    otra = [p for p in ESTADO["peticiones"] if "999_12" in p["ruta"]]
+    ok(len(otra) == 1, f"a la página cerrada se le pregunta una vez en toda la vuelta ({len(otra)})")
+    ok("pages_read_engagement" in _envio(raiz, "d3c", "w_otra2")["metricas"].get("meta_error", ""),
+       "y el que tardó la otra vez también lo dice")
+    # (árbitro) con el token caducado, los de Facebook que tardaron también lo dicen
+    _video(raiz, "d2", [
+        {"id": "c_fb", "red": "facebook", "estado": "publicado", "post_id": f"{PAGINA}_555",
+         "duracion_s": 20, "metricas": {}},
+        {"id": "c_fbl", "red": "facebook", "estado": "publicado", "post_id": f"{PAGINA}_556",
+         "duracion_s": 20, "metricas": {"meta_error": MM.TEXTO_DE_MOTIVO["lento"]}}])
+    ESTADO["modo"] = "caducado"
+    try:
+        P.medir_meta(raiz, ["d2"], forzar=True)
+    finally:
+        ESTADO["modo"] = ""
+    ok("caducado" in _envio(raiz, "d2", "c_fbl")["metricas"].get("meta_error", ""),
+       "con el token caducado, el de Facebook que tardó también lo dice")
     # 9) sin token de Meta, Upload-Post escribe también seguidores y tiempo
     ok("nuevos_seguidores" in P._claves_de_upload_post("facebook", False)
        and "nuevos_seguidores" not in P._claves_de_upload_post("facebook", True),
        "sin token de Meta, los seguidores nuevos de Facebook son de Upload-Post")
+    ok("curva" not in P._claves_de_upload_post("facebook", False)
+       and "salto_3s" not in P._claves_de_upload_post("instagram", False),
+       "pero la curva y el salto siguen siendo solo de Meta")
     _poner_token("")
     antes = P.simulado
     P.simulado = lambda: False

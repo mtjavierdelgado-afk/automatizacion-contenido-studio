@@ -3868,8 +3868,16 @@ def _claves_de_upload_post(red, con_meta=True):
     """Las cifras de un envio que escribe Upload-Post: todas menos las de Meta.
     Sin token de Meta (`con_meta` False), nadie las escribiria: entonces
     tambien son suyas (seguidores nuevos y tiempo visto; CIS 1b, 25-11)."""
-    de_meta = (META_POR_RED.get(red) or ()) if con_meta else ()
+    de_meta = META_POR_RED.get(red) or ()
+    if not con_meta:
+        # solo las que Upload-Post da de verdad para esas redes; las demás de
+        # Meta (curva, salto…) no: con token, una suya se haría pasar por de Meta
+        de_meta = tuple(k for k in de_meta if k not in SIN_META_DE_UPLOAD_POST)
     return tuple(k for k in CAMPOS_ENVIO if k not in de_meta)
+
+
+#: Las cifras de Meta que escribe Upload-Post cuando no hay token de Meta
+SIN_META_DE_UPLOAD_POST = ("nuevos_seguidores", "tiempo_total_s", "tiempo_medio_s")
 
 
 def _meta_activo():
@@ -4041,7 +4049,8 @@ def _apuntar_metricas(raiz, envios, cifras, error=""):
                 if "curva" in suyas and propias.get("curva") is not None:
                     nuevas["mitad_s"] = propias.get("mitad_s")
                 # lo de Meta se queda tal cual (retencion-meta): no es suyo
-                for k in ((META_POR_RED.get(e["red"]) or ()) if con_meta else ()) + META_RELOJ:
+                for k in tuple(x for x in (META_POR_RED.get(e["red"]) or ())
+                               if con_meta or x not in SIN_META_DE_UPLOAD_POST) + META_RELOJ:
                     if k in viejas:
                         nuevas[k] = viejas[k]
                 nuevas.update(al=al, error=propias.get("error") or "")
@@ -4472,7 +4481,7 @@ def _medir_meta(raiz, pids, forzar, hasta, solo=None):
     lento = MM.TEXTO_DE_MOTIVO["lento"]
     fb_lentos = [(pid, e) for pid, e in fb if (e.get("metricas") or {}).get("meta_error") == lento]
     fb_primero = [(pid, e) for pid, e in fb if (pid, e) not in fb_lentos]
-    cerradas = []               # páginas sin permiso: [(nombre, fallo)]
+    cerradas = {}               # páginas sin permiso: id -> (nombre, fallo)
 
     def leer_facebook(lista):
         nonlocal leidos
@@ -4483,7 +4492,8 @@ def _medir_meta(raiz, pids, forzar, hasta, solo=None):
         except MM.ErrorMeta as fallo:
             motivos["facebook"] = fallo.motivo
             _avisar_meta(errores, "facebook", fallo)
-            _marcar_token(resultados, lista, fallo.motivo, "facebook", getattr(fallo, "permiso", ""))
+            # TODO Facebook (también los lentos que aún no se pidieron)
+            _marcar_token(resultados, fb, fallo.motivo, "facebook", getattr(fallo, "permiso", ""))
 
     leer_facebook(fb_primero)
     global_fb = motivos.get("facebook") in MOTIVOS_DE_LAS_DOS
@@ -4504,11 +4514,12 @@ def _medir_meta(raiz, pids, forzar, hasta, solo=None):
         leer_facebook(fb_lentos)
     # una página sin permiso no deja sin leer las demás: se dice cuál
     if cerradas and not motivos.get("facebook"):
-        for nombre, fallo in cerradas:
+        for nombre, fallo in cerradas.values():
             _avisar_meta(errores, "facebook", fallo, f" en la página «{nombre}»" if nombre else "")
-        if not any(resultados.get(e["id"], (0, {"error": 1}))[1].get("error") is None
-                   for _p, e in fb):
-            motivos["facebook"] = "sin_permiso"     # ninguna página: como antes
+        # TODOS los de Facebook se quedaron por el permiso (no por un vídeo
+        # borrado o la franja): como antes, para todo Facebook
+        if all((resultados.get(e["id"]) or (0, {}, {}))[1].get("sin_permiso") for _p, e in fb):
+            motivos["facebook"] = "sin_permiso"
     # los Reels que Meta no reconoce, por su enlace: DESPUÉS de Facebook, con
     # lo que quede de franja (no puede dejar a Facebook sin leer)
     if sin_cifras and not motivos.get("instagram") \
@@ -4583,10 +4594,13 @@ def _leer_ig(cli, ig, hasta, resultados, sin_cifras=None):
                 if ident in parcial:
                     resultados[e["id"]] = (pid, parcial[ident], {"meta_id": ident})
             raise
+        lento = MM.TEXTO_DE_MOTIVO["lento"]
         for (pid, e), ident in zip(trozo, ids):
             if ident in cifras:
-                leidos += 1
                 resultados[e["id"]] = (pid, cifras[ident], {"meta_id": ident})
+                if cifras[ident].get("error") == lento:
+                    continue    # no se leyó: Meta tardó (árbitro, 1.ª vuelta)
+                leidos += 1
                 if sin_cifras is not None and cifras[ident].get("error") \
                         and not cifras[ident].get("tipo"):
                     sin_cifras.append((pid, e, ident))
@@ -4691,9 +4705,10 @@ def _leer_fb(raiz, cli, fb, hasta, resultados, cerradas=None):
     Lo que falla por UN post (borrado, sin video) se apunta en ese envio, con
     su reloj, y se sigue con los demas (arbitro del tren, 25-11). Una PAGINA
     sin permiso tampoco para las demas: sus envios lo dicen y la pagina va a
-    `cerradas` [(nombre, fallo)] para el aviso."""
+    `cerradas` {id: (nombre, fallo)}, que dura toda la vuelta (no se le
+    vuelve a preguntar)."""
     leidos = 0
-    sin_permiso = {}            # id de la pagina -> el fallo de Meta
+    cerradas = {} if cerradas is None else cerradas
     try:
         paginas = cli.paginas()
     except MM.ErrorMeta as fallo:
@@ -4711,8 +4726,8 @@ def _leer_fb(raiz, cli, fb, hasta, resultados, cerradas=None):
             resultados[e["id"]] = (pid, {"error": "el token de Meta no llega a la "
                                                   "página de este vídeo"}, {})
             continue
-        if pagina["id"] in sin_permiso:
-            _sin_permiso_fb(resultados, pid, e, sin_permiso[pagina["id"]])
+        if pagina["id"] in cerradas:
+            _sin_permiso_fb(resultados, pid, e, cerradas[pagina["id"]][1])
             continue
         ident = str(e.get("meta_id") or e.get("post_id") or "")
         if MM.es_pagina_post(ident) and not e.get("meta_id"):
@@ -4720,7 +4735,7 @@ def _leer_fb(raiz, cli, fb, hasta, resultados, cerradas=None):
                 ident = cli.resolver_fb(pagina["token"], ident)
             except MM.ErrorMeta as fallo:
                 if fallo.motivo == "sin_permiso":
-                    _cerrar_pagina(sin_permiso, cerradas, pagina, fallo)
+                    _cerrar_pagina(cerradas, pagina, fallo)
                     _sin_permiso_fb(resultados, pid, e, fallo)
                     continue
                 if fallo.motivo in MM.FATALES:
@@ -4738,7 +4753,7 @@ def _leer_fb(raiz, cli, fb, hasta, resultados, cerradas=None):
         except MM.ErrorMeta as fallo:
             if fallo.motivo != "sin_permiso":
                 raise
-            _cerrar_pagina(sin_permiso, cerradas, pagina, fallo)
+            _cerrar_pagina(cerradas, pagina, fallo)
             _sin_permiso_fb(resultados, pid, e, fallo)
             continue
         if ident in cifras:
@@ -4750,10 +4765,8 @@ def _leer_fb(raiz, cli, fb, hasta, resultados, cerradas=None):
     return leidos
 
 
-def _cerrar_pagina(sin_permiso, cerradas, pagina, fallo):
-    sin_permiso[pagina["id"]] = fallo
-    if cerradas is not None:
-        cerradas.append((pagina.get("nombre") or "", fallo))
+def _cerrar_pagina(cerradas, pagina, fallo):
+    cerradas[pagina["id"]] = (pagina.get("nombre") or "", fallo)
 
 
 def _sin_permiso_fb(resultados, pid, e, fallo):
@@ -4761,7 +4774,7 @@ def _sin_permiso_fb(resultados, pid, e, fallo):
     haya un token con el permiso, se lee)."""
     permiso = getattr(fallo, "permiso", "") or PERMISO_DE["facebook"]
     resultados[e["id"]] = (pid, {"error": f"al token de Meta le falta el permiso {permiso}",
-                                 "sin_reloj": True}, {})
+                                 "sin_reloj": True, "sin_permiso": True}, {})
 
 
 def _apuntar_meta(raiz, resultados):

@@ -92,6 +92,14 @@ def aprobacion_del_cliente(navegador, datos):
         cl.locator(".cl-boton", has_text="Aprobar").first.click()
         cl.locator(".cl-boton.cl-principal").first.click()
         ok(_ver(cl, ".cl-nota.cl-bien", "Lo aprobaste"), "después lo aprueba")
+        # sin comentario: el servidor del 03-12 enseñaba «null» debajo del «¡Gracias!»
+        for vez in ("al aprobar", "al volver a abrir el enlace"):
+            if vez != "al aprobar":
+                cl.reload()
+                ok(_ver(cl, ".cl-nota.cl-bien", "Lo aprobaste"), "al volver a abrirlo sigue aprobado")
+            leido = cl.locator("main, body").first.inner_text()
+            ok("null" not in leido and "undefined" not in leido,
+               f"aprobado sin comentario, sin «null» {vez}")
         ok(not errores, f"la página del cliente, sin errores de JavaScript {errores[:3]}")
 
         pg.js(f"cargarAprobacion('{pid}', true);")

@@ -355,6 +355,15 @@ def prueba_el_dinero(carpeta):
     narr = {e["id"]: e.get("narracion") for e in con["escenas"]}
     ok(str(narr.get(a[3][0]) or "").startswith("pulsa en guardar"),
        f"y el plano de «pulsa en guardar» empieza ahí ({narr.get(a[3][0])!r})")
+    # EL CASO DE VERDAD: un vídeo con su plan ya hecho al que se le pone la marca
+    # después (el plan anterior se hereda: cámaras y encuadres por narración)
+    medios.escribir_json(os.path.join(proyecto.ruta_trabajo("assets", crear=True), "plan.json"), sin)
+    con2 = P6.planificar(proyecto, _params(con_lineas))
+    igual([(e["id"], e.get("prompt")) for e in con2["escenas"] if e.get("prompt")], a,
+          "con el plan de antes ya hecho, añadir las marcas tampoco cambia ningún prompt")
+    igual([e.get("encuadre") for e in con2["escenas"]], [e.get("encuadre") for e in sin["escenas"]],
+          "ni ningún encuadre")
+    os.remove(os.path.join(proyecto.ruta_trabajo("assets"), "plan.json"))
     otra = P6.planificar(proyecto, _params(copy.deepcopy(LINEAS)))
     igual([(e["id"], e.get("prompt"), e.get("narracion")) for e in otra["escenas"]],
           [(e["id"], e.get("prompt"), e.get("narracion")) for e in sin["escenas"]],

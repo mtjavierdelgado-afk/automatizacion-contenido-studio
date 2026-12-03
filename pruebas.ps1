@@ -87,6 +87,7 @@ $suites = @(
   'pasos\prueba_quitar_planos.py',
   'pasos\prueba_insertar_planos.py',
   'pasos\prueba_guion_visual.py',
+  'pasos\prueba_visual_anclado.py',
   'pasos\prueba_diagramas.py',
   'pasos\prueba_parrilla_estados.py',
   'pasos\prueba_parrilla_marca.py',

@@ -980,6 +980,14 @@ GUIAS = {
             "cámara si la escribes: «plano general desde la puerta»), la voz solo "
             "marca los tiempos y el guion visual se revisa y se aprueba en el paso "
             "Imágenes antes de dibujar. Sin la línea, las imágenes ilustran la voz.",
+            "«Visual (entra con «abre el menú»): …» (opcional, con «Imágenes: guion»): "
+            "esa imagen entra justo cuando la voz dice esas palabras. Copia de 2 a 8 "
+            "palabras SEGUIDAS de la «Voz:» de la escena, tal cual («paso 3» y «paso "
+            "tres» valen igual). Las demás imágenes del bloque se reparten el resto. Va "
+            "mejor con «Uso: exacto»: con «adaptar», Claude reescribe la voz y esas "
+            "palabras pueden no estar. Si no casan, la Parrilla lo avisa y el guion "
+            "visual no se aprueba solo. También se escribe en el campo «Entra con» del "
+            "guion visual. No cambia ninguna imagen: solo cuándo entra.",
         ],
         "si": [
             "Una línea de cabecera por dato: «Uso:», «Formato:», «Duración:»…",
@@ -1109,6 +1117,7 @@ GUIAS = {
             "11. Con \"Tipo de relato: espacio_que_cambia\" y \"Imágenes: guion\", pon en cada ESCENA una línea \"Estado:\" con la etiqueta del estado del sitio en esa escena (corta, en minúsculas y sin espacios: antes, despues, paleta_1…) y la sección ESTADOS DEL ESPACIO con lo que cambia en cada estado respecto a la imagen base, EN INGLÉS y acumulado (el «después» dice todo lo que cambió, no solo lo último); el estado que es la base tal cual se deja vacío. Si no, quita las líneas «Estado:» y esa sección.\n"
             "12. PORTADA solo si el original habla de la portada o la miniatura, o si te la piden: \"Texto\" son las 2–5 palabras grandes que irán encima (en el idioma del vídeo, sin emojis) e \"Imagen\" describe la imagen de fondo en una frase concreta (quién o qué sale, dónde, el encuadre y la luz), SIN letras, logotipos ni marcas de agua: el texto lo pone el Studio aparte. Si no, quita esa sección.\n"
             "13. \"Marca\" solo si el original enseña en una escena lo que NO se debe hacer o lo que SÍ (un error y su solución, un antes y después, lo correcto frente a lo incorrecto): pon en esa ESCENA, después de «ESCENA n» y antes de «Visual», la línea \"Marca: ✗\" (lo que no se hace) o \"Marca: ✓\" (lo que sí). El Studio pone en sus planos una cruz roja o un check verde. Si no, quita la línea.\n"
+            "14. \"Entra con\" solo con \"Imágenes: guion\" y \"Uso: exacto\", cuando una imagen tiene que verse justo cuando la voz dice algo (un paso de un tutorial, un botón, un objeto que se nombra): escribe esa línea como `Visual (entra con «palabras»): …`, con 2 a 8 palabras SEGUIDAS copiadas tal cual de la «Voz:» de esa escena. La primera línea Visual del vídeo no la lleva. Si no hace falta, escribe «Visual:» a secas.\n"
             "\n"
             "AJUSTE POR RED (en \"adaptar\" aplícalo; en \"exacto\" solo avisa con ⚠ si algo no encaja)\n"
             "- TikTok / Reels / Shorts: vertical. Gancho en los primeros 2–3 s. Un cambio de plano cada 1–3 s. Texto en pantalla frecuente y grande, que refuerce la voz. CTA corto (comenta, guárdalo, link en bio, escríbenos). En TikTok, las palabras clave del tema dichas en la voz.\n"
@@ -1145,6 +1154,7 @@ GUIAS = {
             "Estado: … (solo con ESTADOS DEL ESPACIO; si no, quita la línea)\n"
             "Marca: ✗ o ✓ (solo si la escena enseña lo que no se hace o lo que sí; si no, quita la línea)\n"
             "Visual: …\n"
+            "Visual (entra con «palabras de la voz»): … (opcional: solo con «Imágenes: guion»; si no, «Visual:» a secas)\n"
             "Voz: «…»\n"
             "Texto en pantalla: …\n"
             "\n"

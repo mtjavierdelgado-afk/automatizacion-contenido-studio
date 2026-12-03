@@ -18463,9 +18463,19 @@ function editorGuionVisual() {
       /* visual-anclado: desde qué palabras de la voz se ve esta imagen */
       h('label', {}, 'Entra con (opcional)'),
       h('input', { type: 'text', value: p.entra_con || '', placeholder: 'palabras de la voz: «abre el menú»',
-        datos: { foco: `gv-entra-${i}` }, oninput: ev => { p.entra_con = ev.target.value; tocarGv(est); } }));
-    const entraMal = problemaEntraCon(p.entra_con, textoDe[p.bloque]);
-    if (entraMal) fila.appendChild(h('div', { clase: 'caja-aviso' }, entraMal));
+        datos: { foco: `gv-entra-${i}` }, oninput: ev => {
+          p.entra_con = ev.target.value;
+          avisoEntra(); /* se dice al escribir: tocarGv solo repinta la primera vez */
+          tocarGv(est);
+        } }));
+    const cajaEntra = h('div', { clase: 'caja-aviso' });
+    const avisoEntra = () => {
+      const mal = problemaEntraCon(p.entra_con, textoDe[p.bloque]);
+      cajaEntra.textContent = mal;
+      cajaEntra.hidden = !mal;
+    };
+    avisoEntra();
+    fila.appendChild(cajaEntra);
     if ((f.estados || []).length) {
       fila.appendChild(campoSelect('Estado del objeto', p.estado || '', estados,
         val => { p.estado = val; tocarGv(est); }));
@@ -18527,13 +18537,13 @@ function cifraEntraCon(w) {
 }
 
 function problemaEntraCon(entra, voz) {
-  const buscadas = palabrasEntraCon(String(entra || '').replace(/[«»"“”'‘’]/g, ' '));
+  const buscadas = palabrasEntraCon(String(entra || '').replace(/[\u00ab\u00bb\u0022\u201c\u201d\u0027\u2018\u2019]/g, ' '));
   if (!buscadas.length) return '';
   if (buscadas.length < 2 || buscadas.length > 8) {
     return `«Entra con» tiene que ser de 2 a 8 palabras de la voz (ahora ${buscadas.length}).`;
   }
-  const dichas = palabrasEntraCon(voz).map(cifraEntraCon);
-  const b = buscadas.map(cifraEntraCon);
+  const dichas = palabrasEntraCon(voz).map(w => cifraEntraCon(w));
+  const b = buscadas.map(w => cifraEntraCon(w));
   for (let k = 0; k + b.length <= dichas.length; k += 1) {
     if (b.every((w, j) => dichas[k + j] === w)) return '';
   }

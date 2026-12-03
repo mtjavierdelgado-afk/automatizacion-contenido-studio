@@ -3863,6 +3863,9 @@ META_POR_RED = {
 #: que no se pudo. Upload-Post no lo borra al apuntar lo suyo.
 META_RELOJ = ("meta_al", "meta_error", "meta_detalle", "meta_busqueda", "meta_busqueda_al")
 
+#: Las cifras de Meta que escribe Upload-Post cuando no hay token de Meta
+SIN_META_DE_UPLOAD_POST = ("nuevos_seguidores", "tiempo_total_s", "tiempo_medio_s")
+
 
 def _claves_de_upload_post(red, con_meta=True):
     """Las cifras de un envio que escribe Upload-Post: todas menos las de Meta.
@@ -3875,9 +3878,6 @@ def _claves_de_upload_post(red, con_meta=True):
         de_meta = tuple(k for k in de_meta if k not in SIN_META_DE_UPLOAD_POST)
     return tuple(k for k in CAMPOS_ENVIO if k not in de_meta)
 
-
-#: Las cifras de Meta que escribe Upload-Post cuando no hay token de Meta
-SIN_META_DE_UPLOAD_POST = ("nuevos_seguidores", "tiempo_total_s", "tiempo_medio_s")
 
 
 def _meta_activo():
@@ -4492,7 +4492,7 @@ def _medir_meta(raiz, pids, forzar, hasta, solo=None):
         except MM.ErrorMeta as fallo:
             motivos["facebook"] = fallo.motivo
             _avisar_meta(errores, "facebook", fallo)
-            # TODO Facebook (también los lentos que aún no se pidieron)
+            # todo Facebook (también los lentos que aún no se pidieron)
             _marcar_token(resultados, fb, fallo.motivo, "facebook", getattr(fallo, "permiso", ""))
 
     leer_facebook(fb_primero)

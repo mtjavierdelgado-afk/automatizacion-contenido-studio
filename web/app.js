@@ -35875,13 +35875,26 @@ async function usarTituloVidiq(red, titulo) {
 /* Rama `vidiq-portada` (03-12-2026): la nota de vidIQ (0-100) de la portada que
    tiene el vídeo en YouTube. Solo sale con el vídeo ya publicado en YouTube
    (vidIQ pide su id: checklist publicar-21). 5 créditos por consulta. */
+/* El título como lo guarda el servidor (`vidiq.limpiar_titulo`, la MISMA
+   clase de caracteres): sin los de control ni los invisibles, espacios juntados
+   y 100 letras como mucho. Así comparar no da un aviso falso. */
+function tituloYoutubeVidiq(f) {
+  return String(((f.textos || {}).youtube || {}).titulo || '').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, '').split(/\s+/).filter(Boolean).join(' ').slice(0, 100);
+}
+
 async function puntuarPortadaVidiq(f) {
   const aprox = ((VIDIQ_UI.estado || {}).creditos_aprox || {}).portada || '5';
-  const titulo = String(((f.textos || {}).youtube || {}).titulo || '').trim();
+  const titulo = tituloYoutubeVidiq(f);
   if (!titulo) { toast('Antes escribe el título de YouTube: vidIQ puntúa la portada junto con el título', true); return; }
+  // 5: volver a puntuar lo mismo cobra otra vez; se dice antes
+  const p = ((VIDIQ_UI.videos[f.pid] || {}).portada) || {};
+  const nota = (p.resultado || {}).nota;
+  const repetida = p.al && typeof nota === 'number' && p.titulo === titulo
+    ? ` Ya la puntuaste el ${fechaCorta(p.al).slice(0, 16)} con este título (nota ${cifraVidiq(nota)}): `
+      + 'solo merece la pena si has cambiado la portada en YouTube.' : '';
   if (!(await preguntarPublicar('vidIQ va a puntuar la portada que tiene este vídeo en YouTube (de 0 a 100) y decir qué '
     + `cambiar para que la pulsen más. Gasta ${aprox} créditos de vidIQ y algo de uso de tu membresía de Claude. `
-    + 'No cambia nada del vídeo.', { titulo: 'Puntuar la portada con vidIQ', aceptar: 'Puntuar la portada' }))) return;
+    + 'No cambia nada del vídeo.' + repetida, { titulo: 'Puntuar la portada con vidIQ', aceptar: 'Puntuar la portada' }))) return;
   if (!(await guardarTextosPublicar())) return;
   try {
     VIDIQ_UI.videos[f.pid] = await pedir(rutaVidiq(`/videos/${encodeURIComponent(f.pid)}/portada`), { method: 'POST' });
@@ -35919,10 +35932,10 @@ function bloquePortadaVidiq(f, v) {
     caja.appendChild(h('ul', { clase: 'consejos-vidiq' }, ...r.mejoras.map(c => h('li', {}, c))));
   }
   (r.avisos || []).forEach(a => caja.appendChild(h('div', { clase: 'meta aviso-vidiq' }, `⚠ ${a}`)));
-  const tituloAhora = String(((f.textos || {}).youtube || {}).titulo || '').trim();
+  const tituloAhora = tituloYoutubeVidiq(f);
   if (p.titulo && tituloAhora && p.titulo !== tituloAhora) {
-    caja.appendChild(h('div', { clase: 'caja-aviso' }, `Se puntuó con el título «${p.titulo}»; el de YouTube ahora es `
-      + `«${tituloAhora}». Vuelve a puntuar si has cambiado la portada o el título.`));
+    caja.appendChild(h('div', { clase: 'caja-aviso' }, `Se puntuó con el título «${p.titulo}»; el título de YouTube de `
+      + `este vídeo en el Studio es ahora «${tituloAhora}». Si ya lo cambiaste también en YouTube, vuelve a puntuar.`));
   }
   if (p.al) caja.appendChild(h('div', { clase: 'meta' }, `Puntuada el ${fechaCorta(p.al).slice(0, 16)}.`));
   return caja;
@@ -35961,8 +35974,9 @@ function bloqueVidiqSeo(f) {
     saldoVidiq());
   caja.appendChild(lineaDondeVidiq(f, v));
   if (v.error) caja.appendChild(cajaError(v.error));
-  { const pv = bloquePortadaVidiq(f, v); if (pv) caja.appendChild(pv); }  // rama vidiq-portada
-  if (!r) return caja;
+  // rama vidiq-portada: la portada va al final del bloque, después de lo del título
+  const conPortada = () => { const pv = bloquePortadaVidiq(f, v); if (pv) caja.appendChild(pv); return caja; };
+  if (!r) return conPortada();
   if (v.palabra && plano(v.palabra) !== plano((f.seo || {}).palabra)) {
     caja.appendChild(h('div', { clase: 'caja-aviso' }, `Esto se consultó con la palabra «${v.palabra}»; la de este vídeo `
       + `ahora es «${(f.seo || {}).palabra || '—'}». Vuelve a consultar si quieres lo de la nueva.`));
@@ -36001,7 +36015,7 @@ function bloqueVidiqSeo(f) {
   }
   (r.avisos || []).forEach(a => caja.appendChild(h('div', { clase: 'meta aviso-vidiq' }, `⚠ ${a}`)));
   if (v.al) caja.appendChild(h('div', { clase: 'meta' }, `Consultado el ${fechaCorta(v.al).slice(0, 16)}.`));
-  return caja;
+  return conPortada();
 }
 /* ===================================================================== PILOTO
  *

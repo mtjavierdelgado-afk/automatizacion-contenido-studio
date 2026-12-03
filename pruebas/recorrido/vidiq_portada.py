@@ -2,7 +2,14 @@
 bloque de vidIQ del paso SEO. Solo sale con el vídeo ya en YouTube; pregunta
 antes con lo que gasta (5 créditos), no cambia nada del vídeo y enseña la nota
 con lo que funciona y lo que cambiar. Con ESTUDIO_SIMULAR: no se gasta nada."""
+import os
+import sys
+
 from prueba_recorrido import Pagina, escenario, ok, _paso_ficha, _panel_casa  # noqa: F401
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "pasos"))
+import publicar as P  # noqa: E402
+import vidiq as V  # noqa: E402
 
 CLAVE = "vq_recorrido_portada_123456"
 
@@ -12,6 +19,10 @@ def vidiq_puntuar_portada(navegador, datos):
     pid = datos["video"]
     api = datos["api"]
     api.libre(pid)
+    # lo que este escenario cambia se deja como estaba (la ficha con sus envíos
+    # y lo de vidIQ): un escenario de después no debe heredar el vídeo en YouTube
+    raiz = datos["proyectos"]
+    ficha_original = P._leer_video(raiz, pid)
     api.put("/api/claves", {"vidiq": {"clave": CLAVE}})
     api.put(f"/api/publicar/videos/{pid}", {"redes": ["youtube"], "textos": {
         "youtube": {"titulo": "Cumple con consolas", "descripcion": "Un vídeo para puntuar su portada"}}})
@@ -55,6 +66,29 @@ def vidiq_puntuar_portada(navegador, datos):
         pg.p.locator(".portada-vidiq").first.scroll_into_view_if_needed()
         pg.captura("vidiq_portada", entera=False)
         pg.sin_errores("puntuar la portada con vidIQ")
+        # volver a puntuar lo mismo: la pregunta dice que ya hay nota (cobra otra vez)
+        pg.pulsar(boton)
+        texto = _panel_casa(pg, aceptar=False)
+        ok("Ya la puntuaste" in texto and "nota" in texto, f"volver a puntuar avisa de la nota que ya hay: {texto[:140]!r}")
+        pg.cerrar()
+
+        # salir de la ficha mientras puntúa y volver: se sigue preguntando, sin otro POST
+        pg = Pagina(navegador, datos)
+        posts = []
+        pg.p.on("request", lambda r: posts.append(r.url) if r.method == "POST" and r.url.endswith("/portada") else None)
+        pg.js(f"abrirPublicarVideo('{pid}');")
+        _paso_ficha(pg, "seo")
+        ok(pg.esperar(boton, "Volver a puntuar", 15), "vuelve a la ficha con su nota")
+        pg.pulsar(boton)
+        _panel_casa(pg)
+        pg.pulsar("#barra-modulos .boton-modulo", "Inicio")
+        pg.p.wait_for_timeout(300)
+        pg.pulsar("#barra-modulos .boton-modulo", "Publicar")
+        pg.js(f"abrirPublicarVideo('{pid}');")
+        _paso_ficha(pg, "seo")
+        ok(pg.esperar(".portada-vidiq .pastilla", "nota", 20), "al volver, sale la nota")
+        ok(len(posts) == 1, f"y con un solo POST: salir y volver no vuelve a cobrar ({len(posts)})")
+        pg.sin_errores("salir y volver mientras puntúa")
         pg.cerrar()
 
         # 3. si el título de YouTube cambia, avisa de que la nota es del de antes
@@ -79,5 +113,11 @@ def vidiq_puntuar_portada(navegador, datos):
         pg.sin_errores("la portada de vidIQ en el móvil")
         pg.cerrar()
     finally:
-        api.put(f"/api/publicar/videos/{pid}", {"textos": {"youtube": {"titulo": "Cumple con consolas"}}})
         api.put("/api/claves", {"vidiq": {"clave": ""}})
+        P._escribir(P._ruta_video(raiz, pid), ficha_original)
+        try:
+            os.remove(os.path.join(V.carpeta(raiz), "videos", f"{pid}.portada.json"))
+        except OSError:
+            pass
+        _r, ficha = api.get(f"/api/publicar/videos/{pid}")
+        ok(not (ficha.get("seo") or {}).get("en_youtube"), "y el vídeo queda como estaba (sin YouTube)")

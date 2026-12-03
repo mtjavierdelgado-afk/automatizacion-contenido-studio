@@ -87,6 +87,7 @@ QUE_PRUEBA = {
     "pasos/prueba_graficas_carrusel.py": "Gráficas: los carruseles (láminas, «en todas», {n}/{total} y una lámina igual que antes)",
     "pasos/prueba_ramas_sin_choques.py": "las novedades y el recorrido de cada rama",
     "herramientas/prueba_herramientas_prueba.py": "estas mismas herramientas de prueba",
+    "herramientas/prueba_prueba_diagramas.py": "asvs probar diagramas, contra un Studio falso",
     "prueba_recorrido.py": "la pantalla entera, botón por botón",
 }
 

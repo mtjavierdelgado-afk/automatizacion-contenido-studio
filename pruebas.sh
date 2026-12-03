@@ -84,6 +84,7 @@ suites=(
   pasos/prueba_choques_reglas.py
   pasos/prueba_ramas_sin_choques.py
   herramientas/prueba_herramientas_prueba.py
+  herramientas/prueba_prueba_diagramas.py
   pasos/prueba_vidiq.py
   prueba_recorrido.py
 )

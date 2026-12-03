@@ -16,6 +16,7 @@
 #      asvs repositorio  de donde se baja el codigo (y cambiarlo: asvs repositorio usuario/repo)
 #      asvs probar       la prueba real: un video de 30 s con tus claves (~1 $), comprobado solo;
 #      asvs probar relato  las 3 pruebas del tipo de relato (tope 5 $, o --tope N)
+#      asvs probar diagramas  un video con cifras: el grafico y el diagrama (tope 1,50 $, o --tope N)
 #      asvs probar completo  TODO con videos de verdad y publicando en la cuenta que elijas
 #                        (tope 5 $, o --tope N; --sin-publicar para no subir nada)
 #                        si la consola se corta sigue sola, y repetirlo la vuelve a enseñar o la retoma
@@ -730,6 +731,14 @@ probar() {
     registro="$carpeta/registro_relato.log"; pidf="$carpeta/proceso_relato.pid"
     aviso="La prueba del tipo de relato hace 3 videos de 30 s (tope 5 \$ salvo --tope N) y tarda 45-90 min."
   fi
+  # `asvs probar diagramas`: un video de 40 s con cifras, para ver el grafico
+  # y el diagrama por contenido (rama probar-diagramas)
+  if [ "${1:-}" = "diagramas" ]; then
+    shift
+    guion="herramientas/prueba_diagramas_real.py"; estado="en_curso_diagramas.json"
+    registro="$carpeta/registro_diagramas.log"; pidf="$carpeta/proceso_diagramas.pid"
+    aviso="La prueba de los diagramas hace 1 video de 40 s en calidad baja (~1-1,10 \$, tope 1,50 \$ salvo --tope N) y tarda 20-30 min."
+  fi
   # `asvs probar completo`: el Studio entero con videos de verdad (rama
   # pruebas-completas). Antes de lanzarla pregunta, con la persona delante, en
   # que cuenta publicar y pide confirmarlo (--preparar); despues va desligada
@@ -744,6 +753,7 @@ probar() {
   local ver="" args="" otro otra comando="asvs probar"
   [ -n "$completo" ] && comando="asvs probar completo"
   [ "$guion" = "herramientas/prueba_relato.py" ] && comando="asvs probar relato"
+  [ "$guion" = "herramientas/prueba_diagramas_real.py" ] && comando="asvs probar diagramas"
   if [ "${1:-}" = "nueva" ]; then seguir=""; shift; fi
   if [ "${1:-}" = "ver" ]; then ver=1; shift; fi
   # cada argumento citado: con espacios o comillas llega entero al bash de abajo
@@ -762,7 +772,7 @@ probar() {
   else
     # UNA PRUEBA DE PAGO A LA VEZ: dos tandas de imagenes a la vez rompen la
     # regla 2 de CLAUDE.md, y la completa comparte el estado de la prueba real
-    for otra in "$carpeta"/proceso.pid "$carpeta"/proceso_relato.pid "$carpeta"/proceso_completa.pid; do
+    for otra in "$carpeta"/proceso.pid "$carpeta"/proceso_relato.pid "$carpeta"/proceso_completa.pid "$carpeta"/proceso_diagramas.pid; do
       [ "$otra" = "$pidf" ] && continue
       otro="$(cat "$otra" 2>/dev/null || true)"
       if [ -n "$otro" ] && kill -0 "$otro" 2>/dev/null; then
@@ -906,6 +916,6 @@ case "${1:-estado}" in
   comparar-guion) shift; comparar_guion "$@" ;;
   # solo lo llama `actualizar` del asvs de antes, con el codigo nuevo ya copiado
   __configurar) _configurar "$2" "$3" ;;
-  -h|--help|ayuda) sed -n '5,25p' "$0" | sed 's/^#  \{0,1\}//' ;;
+  -h|--help|ayuda) sed -n '5,26p' "$0" | sed 's/^#  \{0,1\}//' ;;
   *) echo "No entiendo «$1». Prueba:  asvs ayuda"; exit 1 ;;
 esac

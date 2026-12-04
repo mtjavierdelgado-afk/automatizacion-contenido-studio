@@ -56,10 +56,19 @@ def visual_anclado(navegador, datos):
         ok(not (f or {}).get("entra_con_sin_casar"), "(4) y el servidor dice que casa con la voz")
         pg.captura("visual_anclado_guardado")
     finally:
-        api.put(f"/api/proyectos/{pid}/guion_visual", {"planos": planos_antes} if planos_antes else {"planos": []})
+        # primero se espera a que el vídeo no tenga nada en marcha (si no, 409)
+        # y se vuelve al modo de antes: fuera del modo guion las marcas no mueven
+        # ningún corte, así que devolver las líneas de antes no se para por las
+        # imágenes insertadas que dejaron otros escenarios en este vídeo
+        api.libre(pid)
+        r1, _d = api.put(f"/api/proyectos/{pid}/guion_visual/modo", {"imagenes": modo_antes})
+        api.libre(pid)
+        r2, _d = api.put(f"/api/proyectos/{pid}/guion_visual",
+                         {"planos": planos_antes} if planos_antes else {"planos": []})
         if aprobado_antes and planos_antes:
             api.post(f"/api/proyectos/{pid}/guion_visual/aprobar", {"aprobado": True})
-        r, _d = api.put(f"/api/proyectos/{pid}/guion_visual/modo", {"imagenes": modo_antes})
-        ok(getattr(r, "status_code", 0) == 200, "(5) y el vídeo vuelve a como estaba")
+        codigos = (getattr(r1, "status_code", 0), getattr(r2, "status_code", 0))
+        ok(codigos == (200, 200), f"(5) y el vídeo vuelve a como estaba {codigos} "
+                                 f"{'' if codigos == (200, 200) else (_d or {}).get('detail') or _d}")
         pg.sin_errores("visual anclado")
         pg.cerrar()

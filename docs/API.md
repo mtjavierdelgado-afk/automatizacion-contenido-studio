@@ -621,5 +621,4 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 
 ---
 
-**497 endpoints.** Escrito por `generar_api.py` desde `app.py`.
-**506 endpoints.** Escrito por `generar_api.py` desde `app.py`.
+**507 endpoints.** Escrito por `generar_api.py` desde `app.py`.

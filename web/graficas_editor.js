@@ -145,7 +145,7 @@
   const CAMPOS_DE_MUESTRA = {
     marca: '', tipo: 'Tu negocio', kicker: 'Novedad', titulo: 'Tu titular aquí', apoyo: 'Un texto corto que lo explica',
     cta: 'Reserva ya', oferta: '-20%', oferta_txt: 'Solo esta semana', dia: '15', mes: 'Diciembre',
-    lugar: 'Lugar del evento', i1: 'Elige', i2: 'Reserva', i3: 'Disfruta', cita: '«Volveremos seguro»', autor: 'Ana, clienta',
+    lugar: 'Lugar del evento', i1: 'Elige', i2: 'Reserva', i3: 'Disfruta', cita: '«Volveremos seguro»', autor: 'Ana, clienta', usuario: '@tumarca',
   };
   const PESOS = [300, 400, 500, 600, 700, 800, 900];
   /** Los topes de `graficas_capas.py` (MAX_CAPAS, MAX_FOTOS, MAX_LOGOS, MAX_TEXTO): lo comprueba la suite. */
@@ -156,6 +156,8 @@
   /** Las letras ya registradas en esta página: se cargan una vez, aunque el
    * editor se abra y se cierre muchas veces (fid -> promesa). */
   const LETRAS_DE_LA_PAGINA = {};
+  /** Los iconos (graficas-3c-extras): se piden una vez por página. */
+  const ICONOS = { lista: null, porId: {}, pidiendo: null };
 
   /**
    * Abre el editor.
@@ -164,6 +166,9 @@
    *        alCerrar(cambio) }
    */
   async function abrir(opc) {
+    // abrir otra encima («Hacer también las historias»): lo guardado en la de
+    // antes sigue contando para refrescar la lista al cerrar
+    const habiaCambio = !!(ED && ED.cambio);
     if (ED) cerrarYa(false);
     const raiz = el('div', { clase: 'ce', id: 'editor-capas', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Editor de gráficas con capas' });
     ED = {
@@ -174,7 +179,11 @@
       iman: true, tapa: false, fotos: {}, logos: { normal: null, oscuro: null }, letras: {},
       vista: { turno: 0, temporizador: null, pidiendo: false, otra: false, img: '', avisos: [], lineas: {}, de: '' },
       editando: null, arrastre: null, avisos: [], cerrado: false, guardando: false, ultimoToque: { id: '', t: 0 },
+      // graficas-facil: el modo sencillo (lo recordado en el navegador manda; si no, lo que pida quien abre)
+      sencillo: (modoRecordado() || (opc.sencillo ? 'sencillo' : 'avanzado')) === 'sencillo', estiloAntes: '', estiloDespues: '', sBotones: [],
+      cambio: habiaCambio,
     };
+    raiz.classList.toggle('ce-sencillo', ED.sencillo);
     document.body.appendChild(raiz);
     document.body.classList.add('ce-abierto');
     raiz.appendChild(el('div', { clase: 'ce-cargando' }, 'Abriendo el editor con capas…'));
@@ -196,15 +205,24 @@
     pintarTodo();
     commit(true);
     ED.guardado = firmaDoc();
+    // una pieza recién creada con «+ Crear»: aún no está guardada
+    if (opc.nueva) ED.guardado = '';
+    // y se puede volver a su paso 2 mientras no se guarde
+    ED.firmaCreada = opc.desdeCrear ? firmaDoc() : '';
     pintarEstado();
     pedirVista();
+    if (opc.avisoInicial) avisoPantalla(opc.avisoInicial, true);
   }
 
   /** Prepara el documento de ESTE editor (`E`): tras cada espera se escribe en
    * él y no en `ED`, que puede ser ya otro (doble clic al abrir). */
   async function prepararDoc(E) {
     const o = E.opc;
-    if (E.piezaId) {
+    if (o.docInicial) {
+      // «Hacer también las historias»: un documento ya montado por el servidor, sin guardar
+      E.doc = JSON.parse(JSON.stringify(o.docInicial));
+      E.convertida = false;
+    } else if (E.piezaId) {
       const r = await o.pedir(o.api(E.cid, `/piezas/${E.piezaId}/capas`));
       E.doc = r.doc;
       E.convertida = r.origen === 'convertida';
@@ -219,6 +237,11 @@
     }
     E.origen = Object.assign({}, E.doc.origen || {});
     E.nacida = !!E.origen.nacida;
+    if (o.docInicial) {
+      E.piezaId = '';
+      E.origen = { plantilla: (E.doc.laminas.find(l => l.familia) || {}).familia || 1, sello: '', guardado: '', nacida: true };
+      E.nacida = true;
+    }
     if (o.duplicar) {
       // «Duplicar»: el mismo diseño, que se guarda como una pieza nueva
       E.piezaId = '';
@@ -362,6 +385,11 @@
 
   function cargarFotosDelDoc() {
     for (const c of capas()) if (c.tipo === 'imagen' && c.src) cargarFoto(c.src);
+    // y los iconos (graficas-3c-extras), si el documento lleva alguno
+    const yo = ED;
+    if (!ICONOS.lista && yo.doc.laminas.some(l => l.capas.some(c => c.tipo === 'icono'))) {
+      cargarIconos().then(() => { if (ED === yo) { pintarTodo(); pintarTira(); } }).catch(() => {});
+    }
   }
 
   function cargarLogos() {
@@ -456,6 +484,20 @@
         img.src = foto.url;
         n.appendChild(img);
       }
+    } else if (c.tipo === 'icono') {
+      // el mismo SVG que `graficas_iconos.svg` del servidor, con su color y su trazo
+      n = el('div');
+      n.style.cssText = cssCaja(c);
+      const uri = uriDeIcono(c, col);
+      if (uri) {
+        const img = el('img', { alt: '', draggable: 'false' });
+        img.style.cssText = 'display:block;width:100%;height:100%;max-width:none;max-height:none;object-fit:contain';
+        img.src = uri;
+        n.appendChild(img);
+      } else {
+        n.classList.add('ce-sin-logo');
+        n.appendChild(el('span', {}, ICONOS.lista ? 'Icono' : '…'));
+      }
     } else if (c.tipo === 'logo') {
       const logo = logoDe(c, col);
       n = el('div');
@@ -487,7 +529,9 @@
         const familia = ED.cat.familias[fid];
         s += `font-family:'ce-${familia}', '${familia}', ${c.fuente && c.fuente.serif ? 'serif' : 'sans-serif'};`;
         s += `font-size:calc(${f6(c.tam)}cqmin * var(--e, 1));font-weight:${c.peso};`;
-        s += `font-style:${c.cursiva ? 'italic' : 'normal'};text-decoration:${c.subrayado ? 'underline' : 'none'};`;
+        s += `font-style:${c.cursiva ? 'italic' : 'normal'};`;
+        s += c.tachado ? `text-decoration:${c.subrayado ? 'underline ' : ''}line-through;text-decoration-thickness:0.09em;`
+          : `text-decoration:${c.subrayado ? 'underline' : 'none'};`;
         if (c.mayus) s += 'text-transform:uppercase;';
         if (c.espaciado) s += `letter-spacing:${f6(c.espaciado)}em;`;
         s += `line-height:${c.interlineado ? f6(c.interlineado) : 'normal'};`;
@@ -630,11 +674,12 @@
     if (elegidas.length === 1 && !ED.editando) {
       const c = elegidas[0];
       const k = caja(c);
-      const marco = el('div', { clase: 'ce-elegida' + (c.bloqueado ? ' bloqueada' : '') });
+      const fija = c.bloqueado || (ED.sencillo && !movibleSencillo(c));
+      const marco = el('div', { clase: 'ce-elegida' + (fija ? ' bloqueada' : '') });
       Object.assign(marco.style, { left: `${k.x}px`, top: `${k.y}px`, width: `${k.w}px`, height: `${k.h}px`,
         transformOrigin: `${k.ox}px ${k.oy}px`, transform: `rotate(${k.giro}deg)` });
       marco.dataset.mover = c.id;
-      if (!c.bloqueado) {
+      if (!fija) {
         const asas = c.tipo === 'texto' ? ['nw', 'ne', 'se', 'sw', 'e', 'w'] : ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
         for (const a of asas) marco.appendChild(el('div', { clase: `ce-asa ce-asa-${a}`, 'data-asa': a, title: c.tipo === 'texto' && a.length === 2 ? 'Cambia el tamaño de la letra' : 'Cambia el tamaño' }));
         marco.appendChild(el('div', { clase: 'ce-girar', 'data-girar': '1', title: 'Girar (Mayús: de 15 en 15°)' }, '⟳'));
@@ -742,6 +787,11 @@
     const B = ED.barra;
     B.textContent = '';
     B.appendChild(boton('← Volver', { title: 'Cerrar el editor', clase: 'ce-btn ce-volver' }, () => cerrar()));
+    if (ED.opc.desdeCrear && !ED.piezaId) {
+      ED.bVolverCrear = boton('← Cambiar tema, foto o estilo', { clase: 'ce-btn ce-volver-crear',
+        title: 'Vuelve al paso 2 de «+ Crear» con todo lo que elegiste' }, volverACrear);
+      B.appendChild(ED.bVolverCrear);
+    }
     ED.titulo = el('span', { clase: 'ce-titulo' });
     B.appendChild(ED.titulo);
     ED.estado = el('span', { clase: 'ce-estado', role: 'status' });
@@ -750,12 +800,14 @@
     ED.bDeshacer = boton('↶', { title: 'Deshacer (Ctrl+Z)', 'aria-label': 'Deshacer' }, () => irAHistoria(-1));
     ED.bRehacer = boton('↷', { title: 'Rehacer (Ctrl+Y)', 'aria-label': 'Rehacer' }, () => irAHistoria(1));
     B.append(ED.bDeshacer, ED.bRehacer);
-    B.appendChild(el('span', { clase: 'ce-sep' }));
-    B.appendChild(boton('−', { title: 'Alejar', 'aria-label': 'Alejar' }, () => cambiarZoom(-1)));
+    const avanzada = el('span', { clase: 'ce-solo-avanzado' });
+    avanzada.appendChild(el('span', { clase: 'ce-sep' }));
+    avanzada.appendChild(boton('−', { title: 'Alejar', 'aria-label': 'Alejar' }, () => cambiarZoom(-1)));
     ED.bZoom = boton('Ajustar', { title: 'Que quepa entero' }, () => cambiarZoom(0));
-    B.appendChild(ED.bZoom);
-    B.appendChild(boton('+', { title: 'Acercar', 'aria-label': 'Acercar' }, () => cambiarZoom(1)));
-    B.appendChild(el('span', { clase: 'ce-sep' }));
+    avanzada.appendChild(ED.bZoom);
+    avanzada.appendChild(boton('+', { title: 'Acercar', 'aria-label': 'Acercar' }, () => cambiarZoom(1)));
+    avanzada.appendChild(el('span', { clase: 'ce-sep' }));
+    B.appendChild(avanzada);
     const tapa = boton('Ver lo que tapa la red', { 'aria-pressed': String(ED.tapa) }, ev => {
       ED.tapa = !ED.tapa;
       ev.currentTarget.setAttribute('aria-pressed', String(ED.tapa));
@@ -765,7 +817,11 @@
       ED.iman = !ED.iman;
       ev.currentTarget.setAttribute('aria-pressed', String(ED.iman));
     });
-    B.append(tapa, iman);
+    avanzada.append(tapa, iman);
+    B.appendChild(boton(ED.sencillo ? 'Edición avanzada' : 'Modo sencillo', {
+      clase: 'ce-btn ce-cambiar-modo',
+      title: ED.sencillo ? 'Mover cada cosa a mano, las capas, el QR y el resto de opciones' : 'Solo lo de siempre: tocar para escribir, cambiar la foto y el estilo',
+    }, cambiarModo));
     if (ED.piezaId && !ED.nacida) {
       B.appendChild(boton('Ver la versión anterior', { title: 'La pieza tal como estaba antes de pasarla a capas' }, verVersionAnterior));
     }
@@ -796,6 +852,11 @@
     ED.bDeshacer.disabled = ED.pos <= 0;
     ED.bRehacer.disabled = ED.pos >= ED.hist.length - 1;
     ED.bGuardar.disabled = ED.guardando || (!!ED.piezaId && !sinGuardar());
+    // modo sencillo: descargar y la historia salen de lo guardado
+    const listo = !!ED.piezaId && !sinGuardar() && !ED.guardando;
+    for (const b of ED.sBotones || []) if (b.isConnected) b.disabled = !listo;
+    if (ED.bVolverCrear) ED.bVolverCrear.disabled = !!ED.guardando;
+    if (ED.sPista && ED.sPista.isConnected) ED.sPista.hidden = listo;
   }
 
   function avisoPantalla(texto, malo) {
@@ -828,6 +889,10 @@
       boton('＋ Botón', {}, () => anadir('boton')),
       sube, el('label', { clase: 'ce-btn', for: 'ce-subir-foto', tabindex: '0',
         onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); sube.click(); } } }, '＋ Foto'),
+      boton('＋ Icono', { title: 'Iconos sencillos con los colores de tu Kit' }, () => elegirIcono(null)),
+      boton('＋ Pegatina', { title: '«Nuevo», «Guárdalo», un globo o una flecha' }, ev => abrirPegatinas(ev.currentTarget)),
+      boton('＋ QR', { title: 'Tu WhatsApp o tu web en un código QR (gratis)' }, () => abrirQR()),
+      hayVideos() ? boton('＋ De un vídeo', { title: 'Foto de un vídeo: una imagen que ya pagaste en un vídeo de este proyecto (gratis)' }, () => elegirFotoDeVideo(null)) : null,
       boton('＋ Logo del Kit', { disabled: !(ED.logos.normal || ED.logos.oscuro), title: ED.logos.normal || ED.logos.oscuro ? '' : 'Este proyecto aún no tiene logo: súbelo en «Logo»' }, () => anadir('logo')),
       boton('＋ Rectángulo', {}, () => anadir('rect')),
       boton('＋ Círculo', {}, () => anadir('circulo')),
@@ -866,12 +931,14 @@
     if (c.tipo === 'texto') return 'T';
     if (c.tipo === 'imagen') return '▣';
     if (c.tipo === 'logo') return '◆';
+    if (c.tipo === 'icono') return '★';
     return c.figura === 'elipse' ? '●' : '■';
   }
 
   function nombreDe(c) {
     if (c.nombre) return c.nombre;
     if (c.tipo === 'texto') return (String(c.txt || '').trim().split('\n')[0] || 'Texto').slice(0, 28);
+    if (c.tipo === 'icono') return (ICONOS.porId[c.icono] || {}).nombre || 'Icono';
     return { imagen: 'Foto', logo: 'Logo', forma: c.figura === 'elipse' ? 'Círculo' : 'Forma' }[c.tipo];
   }
 
@@ -987,6 +1054,13 @@
     const P = ED.der;
     if (!P) return;
     const scroll = P.scrollTop;
+    if (ED.sencillo) {
+      // sin vaciar el panel: el botón que se está pulsando (Guardar, al tocarlo
+      // mientras se escribe un texto) no puede desaparecer bajo el dedo
+      panelSencillo(P);
+      P.scrollTop = scroll;
+      return;
+    }
     P.textContent = '';
     const elegidas = seleccion();
     if (!elegidas.length) panelPieza(P);
@@ -1091,7 +1165,7 @@
   function panelCapa(P, c) {
     const f = formato();
     const W = f.W, H = f.H, m = minLado();
-    const tipo = { texto: 'Texto', imagen: 'Foto', logo: 'Logo', forma: c.figura === 'elipse' ? 'Círculo' : 'Forma' }[c.tipo];
+    const tipo = { texto: 'Texto', imagen: 'Foto', logo: 'Logo', icono: 'Icono', forma: c.figura === 'elipse' ? 'Círculo' : 'Forma' }[c.tipo];
     P.appendChild(el('h2', {}, `${tipo}: ${nombreDe(c)}`));
     if (c.bloqueado) {
       P.appendChild(el('div', { clase: 'ce-nota' }, 'Bloqueada: no se mueve con el ratón. ',
@@ -1101,6 +1175,12 @@
     if (c.tipo === 'texto') panelTexto(P, c);
     if (c.tipo === 'forma') panelForma(P, c);
     if (c.tipo === 'imagen') panelFoto(P, c);
+    if (c.tipo === 'icono') {
+      P.appendChild(grupo('Icono',
+        boton('Cambiar el icono', { clase: 'ce-btn ce-ancho' }, () => elegirIcono(c.id)),
+        campoColor('Color', c.color, c.alfa, (ref, alfa) => { c.color = ref; c.alfa = alfa; }),
+        campoDeslizador('Grosor del trazo', c.grosor || 2, v => { c.grosor = v; }, 0.5, 4, 0.25, v => `${redondo(v, 2)}`)));
+    }
     if (c.tipo === 'logo') {
       P.appendChild(grupo('Logo',
         campoElegir('Qué logo', c.variante, [['auto', 'Según el fondo'], ['normal', 'El normal'], ['oscuro', 'El de fondo oscuro']], v => { c.variante = v; }),
@@ -1159,6 +1239,7 @@
       el('div', { clase: 'ce-botonera', role: 'group', 'aria-label': 'Estilo de letra' },
         el('button', { type: 'button', clase: 'ce-mini', 'aria-pressed': String(!!c.cursiva), title: 'Cursiva', onclick: () => { c.cursiva = !c.cursiva; refrescarElegidas(); commit(); pintarDerecha(); } }, el('i', {}, 'I')),
         el('button', { type: 'button', clase: 'ce-mini', 'aria-pressed': String(!!c.subrayado), title: 'Subrayado', onclick: () => { c.subrayado = !c.subrayado; refrescarElegidas(); commit(); pintarDerecha(); } }, el('u', {}, 'S')),
+        el('button', { type: 'button', clase: 'ce-mini', 'aria-pressed': String(!!c.tachado), title: 'Tachado', onclick: () => { if (c.tachado) delete c.tachado; else c.tachado = true; refrescarElegidas(); commit(); pintarDerecha(); } }, el('s', {}, 'T')),
         el('button', { type: 'button', clase: 'ce-mini', 'aria-pressed': String(!!c.mayus), title: 'Todo en mayúsculas', onclick: () => { c.mayus = !c.mayus; refrescarElegidas(); commit(); pintarDerecha(); } }, 'AA')),
       botonera('Alineación', c.alin, [['izq', '⇤', 'A la izquierda'], ['centro', '↔', 'Centrado'], ['der', '⇥', 'A la derecha']], v => { c.alin = v; }),
       botonera('En vertical', c.valign, [['arriba', '⤒', 'Arriba'], ['centro', '↕', 'En medio'], ['abajo', '⤓', 'Abajo']], v => { c.valign = v; }),
@@ -1224,6 +1305,7 @@
     P.appendChild(grupo('Foto',
       sube, el('label', { clase: 'ce-btn ce-ancho', for: 'ce-cambiar-foto', tabindex: '0',
         onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); sube.click(); } } }, c.src ? 'Cambiar la foto' : 'Poner una foto'),
+      hayVideos() ? boton('Usar una foto de un vídeo', { clase: 'ce-btn ce-ancho', title: 'Una imagen que ya pagaste en un vídeo de este proyecto (gratis)' }, () => elegirFotoDeVideo(c.id)) : null,
       foto && foto.falta ? el('small', { clase: 'ce-pista malo' }, 'Esa foto ya no está en el proyecto: pon otra.') : null,
       campoDeslizador('Encuadre horizontal', enc.x, v => { enc.x = v; }, 0, 100, 1, v => `${v} %`),
       campoDeslizador('Encuadre vertical', enc.y, v => { enc.y = v; }, 0, 100, 1, v => `${v} %`),
@@ -1397,6 +1479,127 @@
     pintarPaneles();
   }
 
+  /* ---------------------------------------------------------------- iconos y pegatinas (graficas-3c-extras, B4)
+   * Los iconos son de web/iconos/ (Lucide, ISC, y unos propios): el servidor da
+   * sus trazos (GET /api/graficas/iconos) y aquí se pintan con el color de la capa. */
+
+  function uriDeIcono(c, col) {
+    const ic = ICONOS.porId[c.icono];
+    if (!ic) return '';
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${resolver(c.color, col)}" `
+      + `stroke-opacity="${c.alfa === undefined ? 1 : c.alfa}" stroke-width="${c.grosor || 2}" stroke-linecap="round" stroke-linejoin="round">${ic.svg}</svg>`;
+    return `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
+  }
+
+  async function cargarIconos() {
+    if (ICONOS.lista) return ICONOS.lista;
+    if (!ICONOS.pidiendo) {
+      const o = ED.opc;
+      ICONOS.pidiendo = o.pedir(`${o.base}/api/graficas/iconos`).then(r => {
+        ICONOS.lista = r.iconos || [];
+        for (const ic of ICONOS.lista) ICONOS.porId[ic.id] = ic;
+        return ICONOS.lista;
+      }).catch(e => { ICONOS.pidiendo = null; throw e; });
+    }
+    return ICONOS.pidiendo;
+  }
+
+  /** «＋ Icono» (paraId null) o «Cambiar el icono» de la capa `paraId`. */
+  async function elegirIcono(paraId) {
+    if (!paraId && capas().length >= LIMITES.capas) { avisoPantalla(`Una pieza admite hasta ${LIMITES.capas} capas.`, true); return; }
+    const yo = ED;
+    let lista;
+    try { lista = await cargarIconos(); } catch (e) { avisoPantalla(`No se han podido cargar los iconos: ${e.message}`, true); return; }
+    if (ED !== yo) return;
+    const capaVista = el('div', { clase: 'ce-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Elegir un icono' });
+    const cerrarModal = () => capaVista.remove();
+    const col = colores();
+    // la muestra, con el color del texto del tema (las casillas van sobre el fondo del panel)
+    const tinta = (getComputedStyle(ED.raiz).getPropertyValue('--texto') || '').trim();
+    const muestra = { color: /^#[0-9a-f]{6}$/i.test(tinta) ? tinta : resolver('kit:oscuro', col), alfa: 1, grosor: 2 };
+    const rejilla = el('div', { clase: 'ce-iconos' }, ...lista.map(ic => {
+      const img = el('img', { alt: '' });
+      img.src = uriDeIcono(Object.assign({ icono: ic.id }, muestra), col);
+      return el('button', { clase: 'ce-icono', type: 'button', title: ic.nombre, 'aria-label': ic.nombre, onclick: () => {
+        cerrarModal();
+        const existente = paraId && capa(paraId);
+        if (existente) {
+          existente.icono = ic.id;
+          existente.nombre = ic.nombre;
+          ED.sel = [existente.id];
+        } else {
+          const f = formato();
+          const [cx, cy] = centroVisible();
+          const lado = 14;
+          const c = capaNueva('icono', { nombre: ic.nombre, icono: ic.id, color: 'kit:principal', alfa: 1, grosor: 2, w: lado, h: lado * f.W / f.H });
+          c.x = cx - c.w / 2;
+          c.y = cy - c.h / 2;
+          capas().push(c);
+          ED.sel = [c.id];
+        }
+        pintarTodo();
+        commit();
+        pintarPaneles();
+      } }, img, el('span', {}, ic.nombre));
+    }));
+    capaVista.appendChild(el('div', { clase: 'ce-modal-cuerpo ce-modal-iconos' },
+      el('h2', {}, paraId ? 'Cambiar el icono' : 'Poner un icono'),
+      el('p', { clase: 'ce-pista' }, 'Salen con el color que elijas de tu Kit. Iconos de Lucide (licencia ISC) y propios; ninguno de redes ni de marcas.'),
+      rejilla, el('div', { clase: 'ce-botonera' }, boton('Cancelar', {}, cerrarModal))));
+    capaVista.addEventListener('pointerdown', ev => { if (ev.target === capaVista) cerrarModal(); });
+    ED.raiz.appendChild(capaVista);
+    const primero = rejilla.querySelector('button');
+    if (primero) primero.focus();
+  }
+
+  /** Las pegatinas: capas de siempre ya montadas (un texto con su fondo, un globo, una flecha). */
+  function pegatina(cual) {
+    const f = formato();
+    const prop = f.W / f.H;
+    const [cx, cy] = centroVisible();
+    const nuevas = [];
+    if (cual === 'nuevo') {
+      nuevas.push(capaDeTexto({ nombre: 'Pegatina «Nuevo»', txt: 'NUEVO', tam: 4.2, peso: 800, w: 24, h: 8, alin: 'centro', valign: 'centro',
+        color: 'tinta:acento', fondo: { color: 'kit:acento', alfa: 1 }, relleno: [1.4, 3, 1.4, 3], radio: 99, espaciado: 0.08, giro: -8 }));
+    } else if (cual === 'guardalo') {
+      nuevas.push(capaDeTexto({ nombre: 'Pegatina «Guárdalo»', txt: 'Guárdalo para después', tam: 3.8, peso: 800, w: 44, h: 8, alin: 'centro', valign: 'centro',
+        color: 'tinta:secundario', fondo: { color: 'kit:secundario', alfa: 1 }, relleno: [1.4, 3, 1.4, 3], radio: 2 }));
+    } else if (cual === 'globo') {
+      nuevas.push(capaDeTexto({ nombre: 'Globo', txt: '¡Escríbenos!', tam: 4.2, peso: 700, w: 40, h: 12, alin: 'centro', valign: 'centro',
+        color: 'tinta:claro', fondo: { color: 'kit:claro', alfa: 1 }, relleno: [2, 3, 2, 3], radio: 4 }));
+      nuevas.push(capaNueva('forma', { nombre: 'Pico del globo', figura: 'poligono', puntos: [[0, 0], [100, 0], [20, 100]], w: 6, h: 6 * prop,
+        relleno: { color: 'kit:claro', alfa: 1 }, borde: null, radio: 0, sombra: [] }));
+    } else if (cual === 'flecha') {
+      nuevas.push(capaNueva('icono', { nombre: 'Flecha curva', icono: 'flecha-curva', color: 'kit:acento', alfa: 1, grosor: 2.5, w: 18, h: 18 * prop }));
+    }
+    if (!nuevas.length) return;
+    if (capas().length + nuevas.length > LIMITES.capas) { avisoPantalla(`Una pieza admite hasta ${LIMITES.capas} capas.`, true); return; }
+    // centradas, y el pico, pegado debajo del globo
+    const [a, b] = nuevas;
+    a.x = cx - a.w / 2;
+    a.y = cy - a.h / 2;
+    if (b) { b.x = a.x + a.w * 0.2; b.y = a.y + a.h - 0.1; }
+    for (const c of nuevas) capas().push(c);
+    if (a.tipo === 'texto') cargarLetra(familiaDe(a));
+    if (a.tipo === 'icono') cargarIconos().then(() => pintarTodo()).catch(() => {});
+    ED.sel = nuevas.map(c => c.id);
+    pintarTodo();
+    commit();
+    pintarPaneles();
+    avisoPantalla(b ? 'Globo listo: el texto y su pico van elegidos juntos para moverlos a la vez.' : 'Pegatina lista: muévela, gírala o cambia su texto.');
+  }
+
+  function abrirPegatinas(ancla) {
+    const ya = ED.raiz.querySelector('.ce-menu-pegatinas');
+    if (ya) { ya.remove(); return; }
+    const menu = el('div', { clase: 'ce-menu-pegatinas', role: 'menu' },
+      ...[['nuevo', '«Nuevo»'], ['guardalo', '«Guárdalo»'], ['globo', 'Globo de diálogo'], ['flecha', 'Flecha curva']].map(([id, texto]) =>
+        boton(texto, { role: 'menuitem' }, () => { menu.remove(); pegatina(id); })));
+    ancla.insertAdjacentElement('afterend', menu);
+    const primero = menu.querySelector('button');
+    if (primero) primero.focus();
+  }
+
   async function subirFoto(fichero, paraId) {
     if (!paraId && capas().filter(c => c.tipo === 'imagen' && c.src).length >= LIMITES.fotos) { avisoPantalla(`Una pieza admite hasta ${LIMITES.fotos} fotos.`, true); return; }
     avisoPantalla('Subiendo la foto…');
@@ -1404,30 +1607,176 @@
       const cuerpo = new FormData();
       cuerpo.append('imagen', fichero);
       const r = await ED.opc.pedir(ED.opc.api(ED.cid, '/imagen'), { method: 'POST', cuerpo });
-      const foto = await comoDataUrl(ED.opc.api(ED.cid, `/imagen/${encodeURIComponent(r.nombre)}`));
-      ED.fotos[r.nombre] = foto;
-      const f = formato();
-      const existente = paraId && capa(paraId);
-      if (existente) {
-        existente.src = r.nombre;
-        existente.encuadre = { x: 50, y: 50, zoom: 1 };
-        ED.sel = [existente.id];
-      } else {
-        const ratio = foto.iw && foto.ih ? foto.ih / foto.iw : 1;
-        const [cx, cy] = centroVisible();
-        let w = 60, h = 60 * f.W / f.H * ratio;
-        if (h > 80) { w = w * 80 / h; h = 80; }
-        const c = capaNueva('imagen', { nombre: 'Foto', src: r.nombre, encuadre: { x: 50, y: 50, zoom: 1 }, radio: 0, borde: null, sombra: [], w, h, x: cx - w / 2, y: cy - h / 2 });
-        capas().push(c);
-        ED.sel = [c.id];
-      }
-      pintarTodo();
-      commit();
-      pintarPaneles();
-      avisoPantalla('Foto lista.');
+      await ponerFoto(r.nombre, paraId);
     } catch (e) {
       avisoPantalla(`No se ha podido subir la foto: ${e.message}`, true);
     }
+  }
+
+  /** ¿Hay vídeos de este proyecto de los que sacar una foto ya pagada? */
+  function hayVideos() {
+    return typeof ED.opc.videos === 'function' && ED.opc.videos().length > 0;
+  }
+
+  /**
+   * «Foto de un vídeo» (graficas-3c-extras, B2): la imagen YA HECHA de un plano
+   * de un vídeo de este proyecto, copiada a Gráficas por
+   * POST /imagen/de-plano. Gratis: no se genera nada. `paraId`: la capa de foto
+   * que se cambia, o null para añadir una nueva a esta lámina.
+   */
+  function elegirFotoDeVideo(paraId) {
+    if (!hayVideos()) return;
+    if (!paraId && capas().filter(c => c.tipo === 'imagen' && c.src).length >= LIMITES.fotos) { avisoPantalla(`Una pieza admite hasta ${LIMITES.fotos} fotos.`, true); return; }
+    const yo = ED;
+    const laminaDeAntes = yo.doc.laminas[yo.lamina].id;
+    const videos = yo.opc.videos();
+    const capaVista = el('div', { clase: 'ce-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Foto de un vídeo' });
+    const cerrarModal = () => capaVista.remove();
+    const rejilla = el('div', { clase: 'ce-planos', 'aria-live': 'polite' });
+    const abrirVideo = async pid => {
+      rejilla.textContent = '';
+      if (!pid) return;
+      rejilla.appendChild(el('div', { clase: 'ce-pista' }, 'Buscando sus imágenes…'));
+      try {
+        const planos = await yo.opc.planos(pid);
+        if (ED !== yo || !capaVista.isConnected) return;
+        rejilla.textContent = '';
+        if (!planos.length) { rejilla.appendChild(el('div', { clase: 'ce-pista' }, 'Este vídeo aún no tiene imágenes.')); return; }
+        for (const pl of planos) {
+          const img = el('img', { alt: pl.texto || 'Plano' });
+          yo.opc.miniatura(img, pid, pl.sid);
+          rejilla.appendChild(el('button', { clase: 'ce-plano', type: 'button', title: pl.texto || '', onclick: async () => {
+            cerrarModal();
+            avisoPantalla('Copiando la imagen del vídeo…');
+            try {
+              const r = await yo.opc.pedir(yo.opc.api(yo.cid, '/imagen/de-plano'), { method: 'POST', cuerpo: { pid, sid: pl.sid } });
+              if (ED !== yo) return;
+              if (paraId === FONDO_TENUE) await ponerFotoFondo(r.nombre);
+              else await ponerFoto(r.nombre, paraId, { lamina: laminaDeAntes });
+            } catch (e) {
+              if (ED === yo) avisoPantalla(`No se ha podido usar esa imagen: ${e.message}`, true);
+            }
+          } }, img));
+        }
+      } catch (e) {
+        if (!capaVista.isConnected) return;
+        rejilla.textContent = '';
+        rejilla.appendChild(el('div', { clase: 'ce-pista malo' }, `No se han podido leer sus imágenes: ${e.message}`));
+      }
+    };
+    const selector = el('select', { 'aria-label': 'Vídeo', onchange: ev => abrirVideo(ev.target.value) },
+      el('option', { value: '' }, 'Elige un vídeo…'), ...videos.map(v => el('option', { value: v.id }, v.nombre || v.id)));
+    capaVista.appendChild(el('div', { clase: 'ce-modal-cuerpo ce-modal-planos' },
+      el('h2', {}, paraId ? 'Cambiar por una foto de un vídeo' : 'Foto de un vídeo'),
+      el('p', { clase: 'ce-pista' }, 'Las imágenes que ya pagaste en tus vídeos de este proyecto. Usarlas es gratis: no se genera nada.'),
+      selector, rejilla,
+      el('div', { clase: 'ce-botonera' }, boton('Cancelar', {}, cerrarModal))));
+    capaVista.addEventListener('pointerdown', ev => { if (ev.target === capaVista) cerrarModal(); });
+    ED.raiz.appendChild(capaVista);
+    if (videos.length === 1) { selector.value = videos[0].id; abrirVideo(videos[0].id); }
+    selector.focus();
+  }
+
+  /** Pone en la lámina una foto ya guardada en Gráficas (subida o sacada de un vídeo). */
+  async function ponerFoto(nombre, paraId, opciones) {
+    const o = opciones || {};
+    const yo = ED;
+    const foto = await comoDataUrl(yo.opc.api(yo.cid, `/imagen/${encodeURIComponent(nombre)}`));
+    if (ED !== yo) return;
+    ED.fotos[nombre] = foto;
+    const f = formato();
+    // la lámina en la que se pidió, por su id (si mientras tanto se pasó a otra
+    // o se reordenaron, va a la suya; si se borró, a la que está abierta)
+    const lam = (o.lamina && ED.doc.laminas.find(l => l.id === o.lamina)) || ED.doc.laminas[ED.lamina];
+    const otra = lam !== ED.doc.laminas[ED.lamina];
+    const existente = paraId && lam.capas.find(c => c.id === paraId);
+    if (!existente && lam.capas.filter(c => c.tipo === 'imagen' && c.src).length >= LIMITES.fotos) {
+      avisoPantalla(`Una lámina admite hasta ${LIMITES.fotos} fotos.`, true);
+      return;
+    }
+    if (existente) {
+      existente.src = nombre;
+      existente.encuadre = { x: 50, y: 50, zoom: 1 };
+      ED.sel = [existente.id];
+    } else {
+      const ratio = foto.iw && foto.ih ? foto.ih / foto.iw : 1;
+      const [cx, cy] = centroVisible();
+      const ancho = o.ancho || 60;
+      let w = ancho, h = ancho * f.W / f.H * ratio;
+      if (h > 80) { w = w * 80 / h; h = 80; }
+      const c = capaNueva('imagen', { nombre: o.nombre || 'Foto', rol: o.rol || '', src: nombre, encuadre: { x: 50, y: 50, zoom: 1 }, radio: 0, borde: null, sombra: [], w, h, x: cx - w / 2, y: cy - h / 2 });
+      lam.capas.push(c);
+      ED.sel = [c.id];
+    }
+    pintarTodo();
+    commit();
+    pintarPaneles();
+    if (otra) pintarTira();
+    avisoPantalla(otra ? `${o.aviso || 'Foto lista.'} Va en la lámina ${ED.doc.laminas.indexOf(lam) + 1}.` : (o.aviso || 'Foto lista.'));
+  }
+
+  /**
+   * «＋ QR» (graficas-3c-extras, B1): tu WhatsApp o tu web en un QR, hecho en el
+   * servidor sin salir a internet (POST /qr). Entra como una capa de foto
+   * cuadrada; negro sobre blanco a propósito (con colores, muchos móviles no lo leen).
+   */
+  function abrirQR() {
+    if (capas().filter(c => c.tipo === 'imagen' && c.src).length >= LIMITES.fotos) { avisoPantalla(`Una pieza admite hasta ${LIMITES.fotos} fotos.`, true); return; }
+    const yo = ED;
+    const capaVista = el('div', { clase: 'ce-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Poner un QR' });
+    const cerrarModal = () => capaVista.remove();
+    let tipo = 'whatsapp';
+    const valor = el('input', { type: 'text', clase: 'ce-qr-valor', maxlength: '300', 'aria-label': 'Número o web', autocomplete: 'off' });
+    const mensaje = el('input', { type: 'text', clase: 'ce-qr-valor', maxlength: '80', 'aria-label': 'Mensaje que ya sale escrito (opcional)',
+      placeholder: 'Mensaje que ya sale escrito (opcional)' });
+    const error = el('small', { clase: 'ce-pista malo', 'aria-live': 'polite' });
+    const pista = el('small', { clase: 'ce-pista' });
+    const pintarTipo = () => {
+      valor.placeholder = tipo === 'whatsapp' ? '999 999 999 (Perú) o con el código del país' : 'crearia.tech';
+      pista.textContent = tipo === 'whatsapp' ? 'Al escanearlo se abre un chat de WhatsApp contigo.' : 'Al escanearlo se abre tu web.';
+      mensaje.hidden = tipo !== 'whatsapp';
+      for (const b of elegirTipo.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.tipo === tipo));
+    };
+    const elegirTipo = el('div', { clase: 'ce-botonera', role: 'group', 'aria-label': 'Qué lleva el QR' },
+      ...[['whatsapp', 'WhatsApp'], ['web', 'Web']].map(([id, texto]) => boton(texto, { 'data-tipo': id },
+        () => { tipo = id; error.textContent = ''; pintarTipo(); valor.focus(); })));
+    let haciendo = false;
+    const hacer = async () => {
+      if (haciendo) return;                 // un doble clic o dos Intro: un solo QR
+      if (!valor.value.trim()) { valor.focus(); return; }
+      error.textContent = '';
+      haciendo = true;
+      botonHacer.disabled = true;
+      let r;
+      try {
+        r = await yo.opc.pedir(yo.opc.api(yo.cid, '/qr'), { method: 'POST', cuerpo: { tipo, valor: valor.value, mensaje: tipo === 'whatsapp' ? mensaje.value : '' } });
+      } catch (e) {
+        error.textContent = e.message;
+        haciendo = false;
+        botonHacer.disabled = false;
+        return;
+      }
+      // cancelado mientras se hacía, o el editor ya es otro: no se pone
+      if (ED !== yo || !capaVista.isConnected) return;
+      cerrarModal();
+      try {
+        await ponerFoto(r.nombre, null, { ancho: 26, nombre: 'QR', rol: 'qr', lamina: laminaDeAntes, aviso: `QR listo: lleva a ${r.destino}. Pruébalo con tu móvil antes de publicar.` });
+      } catch (e) {
+        if (ED === yo) avisoPantalla(`No se ha podido poner el QR: ${e.message}`, true);
+      }
+    };
+    const laminaDeAntes = yo.doc.laminas[yo.lamina].id;
+    const botonHacer = boton('Hacer el QR', { clase: 'ce-btn ce-primario' }, () => hacer());
+    valor.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); hacer(); } });
+    capaVista.appendChild(el('div', { clase: 'ce-modal-cuerpo ce-modal-qr' },
+      el('h2', {}, 'Poner un QR'),
+      el('p', { clase: 'ce-pista' }, 'Se hace aquí mismo, gratis y sin salir a internet. Va en negro sobre blanco para que lo lea cualquier móvil.'),
+      elegirTipo, valor, mensaje, pista, error,
+      el('div', { clase: 'ce-botonera' }, botonHacer, boton('Cancelar', {}, cerrarModal))));
+    capaVista.addEventListener('pointerdown', ev => { if (ev.target === capaVista) cerrarModal(); });
+    ED.raiz.appendChild(capaVista);
+    pintarTipo();
+    valor.focus();
   }
 
   function elegir(id, sumar) {
@@ -1545,7 +1894,7 @@
     const f = ED.cat.formatos.find(x => x.id === nuevo);
     if (!f || f.id === viejo.id) return;
     for (const c of ED.doc.laminas.flatMap(l => l.capas)) {
-      const redonda = (c.tipo === 'forma' && c.figura === 'elipse') || (c.tipo === 'imagen' && c.radio === 'elipse') || c.tipo === 'logo';
+      const redonda = (c.tipo === 'forma' && c.figura === 'elipse') || (c.tipo === 'imagen' && (c.radio === 'elipse' || c.rol === 'qr' || c.nombre === 'QR')) || c.tipo === 'logo' || c.tipo === 'icono';
       if (!redonda) continue;
       const wpx = c.w / 100 * viejo.W, hpx = c.h / 100 * viejo.H;
       // lo que era redondo (o un logo) conserva su forma: el alto se ajusta al ancho
@@ -1641,9 +1990,11 @@
     pintarEstado();
     const nueva = comoNueva || !ED.piezaId;
     if (!String(ED.doc.nombre || '').trim()) {
-      // sin nombre, el del titular: así se encuentra en la lista
-      const t = capas().find(c => c.tipo === 'texto' && c.rol === 'titulo' && String(c.txt || '').trim())
-        || capas().find(c => c.tipo === 'texto' && String(c.txt || '').trim());
+      // sin nombre, el del titular de la PORTADA (antes, el de la lámina que
+      // estuviera abierta: un carrusel guardado en la 3 se llamaba como la 3)
+      const portada = ED.doc.laminas[0].capas;
+      const t = portada.find(c => c.tipo === 'texto' && c.rol === 'titulo' && String(c.txt || '').trim())
+        || portada.find(c => c.tipo === 'texto' && !c.enlace && String(c.txt || '').trim());
       ED.doc.nombre = t ? String(t.txt).trim().split('\n')[0].slice(0, 80) : 'Pieza en capas';
       commit();
     }
@@ -1790,7 +2141,8 @@
 
   const MAX_LAMINAS = 20;
   const NOMBRE_TIPO = { portada: 'Portada', punto: 'Punto', lista: 'Lista', dato: 'Dato', antes_despues: 'Antes / después',
-    pasos: 'Pasos', cita: 'Cita', cierre: 'Cierre', blanco: 'En blanco' };
+    pasos: 'Pasos', cita: 'Cita', mito: 'Mito / Realidad', pregunta: 'Pregunta', ranking: 'Ranking',
+    checklist: 'Checklist', comparativa: 'Comparativa', precio: 'Precio / oferta', cierre: 'Cierre', blanco: 'En blanco' };
   const nuevoIdCorto = pre => pre + Math.random().toString(16).slice(2, 10).padEnd(8, '0');
 
   function asegurarIdsLaminas(doc) {
@@ -2115,7 +2467,7 @@
     ED.lamina = Math.min(i, ED.doc.laminas.length - 1);
     ED.sel = [];
     pintarTodo(); commit(); pintarPaneles(); pintarTira();
-    avisoPantalla('Lámina borrada. Ctrl+Z la recupera.');
+    avisoPantalla(ED.sencillo ? 'Imagen quitada. «↶» (arriba) la recupera.' : 'Lámina borrada. Ctrl+Z la recupera.');
   }
 
   function moverLamina(de, a) {
@@ -2163,13 +2515,16 @@
     const scroll = T.querySelector('.ce-tira-lista') ? T.querySelector('.ce-tira-lista').scrollLeft : 0;
     T.textContent = '';
     const L = ED.doc.laminas;
-    const lista = el('ol', { clase: 'ce-tira-lista', 'aria-label': `Láminas (${L.length})` });
+    const S = ED.sencillo;
+    const nombreL = S ? 'Imagen' : 'Lámina';
+    T.classList.toggle('ce-tira-una', S && L.length < 2);
+    const lista = el('ol', { clase: 'ce-tira-lista', 'aria-label': `${S ? 'Imágenes' : 'Láminas'} (${L.length})` });
     L.forEach((lam, i) => {
       const tipo = NOMBRE_TIPO[lam.tipo] || '';
       const b = el('button', { type: 'button', clase: 'ce-tira-lamina' + (i === ED.lamina ? ' actual' : ''), 'data-i': String(i),
         'aria-current': i === ED.lamina ? 'true' : 'false', draggable: 'true',
-        'aria-label': `Lámina ${i + 1} de ${L.length}${tipo ? `, ${tipo}` : ''}`,
-        title: `Lámina ${i + 1}${tipo ? ` · ${tipo}` : ''} (arrástrala para cambiar el orden)`,
+        'aria-label': `${nombreL} ${i + 1} de ${L.length}${tipo ? `, ${tipo}` : ''}`,
+        title: `${nombreL} ${i + 1}${tipo ? ` · ${tipo}` : ''} (arrástrala para cambiar el orden)`,
         onclick: () => irALamina(i) },
       miniLienzo(i), el('span', { clase: 'ce-tira-num' }, String(i + 1)));
       b.addEventListener('dragstart', ev => { ev.dataTransfer.setData('text/plain', String(i)); ev.dataTransfer.effectAllowed = 'move'; b.classList.add('arrastrando'); });
@@ -2195,14 +2550,14 @@
       tipos.length ? el('hr', {}) : null,
       boton('En blanco', { role: 'menuitem' }, () => { menu.hidden = true; anadirLamina(laminaEnBlanco()); }),
       boton('Copia de esta', { role: 'menuitem' }, () => { menu.hidden = true; duplicarLamina(); }));
-    const mas = boton('＋ Lámina', { disabled: lleno, 'aria-haspopup': 'menu', title: lleno ? `Como mucho ${MAX_LAMINAS} láminas` : 'Añadir una lámina después de esta' },
+    const mas = boton('＋ Lámina', { clase: 'ce-btn ce-solo-avanzado', disabled: lleno, 'aria-haspopup': 'menu', title: lleno ? `Como mucho ${MAX_LAMINAS} láminas` : 'Añadir una lámina después de esta' },
       () => { menu.hidden = !menu.hidden; });
     const acciones = el('div', { clase: 'ce-tira-acciones' },
-      el('span', { clase: 'ce-tira-cuenta' }, L.length > 1 ? `Lámina ${ED.lamina + 1} de ${L.length}` : 'Una lámina'),
+      el('span', { clase: 'ce-tira-cuenta' }, L.length > 1 ? `${nombreL} ${ED.lamina + 1} de ${L.length}` : (S ? 'Una imagen' : 'Una lámina')),
       el('span', { clase: 'ce-tira-mas' }, mas, menu),
       boton('← Mover', { disabled: ED.lamina === 0, title: 'Antes (Alt+←)' }, () => moverLamina(ED.lamina, ED.lamina - 1)),
       boton('Mover →', { disabled: ED.lamina >= L.length - 1, title: 'Después (Alt+→)' }, () => moverLamina(ED.lamina, ED.lamina + 1)),
-      boton('Borrar lámina', { disabled: L.length < 2, clase: 'ce-btn ce-peligro' }, borrarLamina),
+      boton(S ? 'Quitar esta imagen' : 'Borrar lámina', { disabled: L.length < 2, clase: 'ce-btn ce-peligro' }, borrarLamina),
       boton('Ver como en el móvil', { disabled: L.length < 1 }, verEnElMovil));
     T.append(lista, acciones);
     const nueva = T.querySelector('.ce-tira-lista');
@@ -2287,12 +2642,41 @@
       ['Pinterest', 'de 2 a 5', L.length >= 2 && L.length <= 5],
       ['X', '4', L.length <= 4],
     ];
+    const hacerHistorias = !vertical && L.some(l => l.familia)
+      ? boton('Hacer también las historias (9:16)', { clase: 'ce-btn ce-ancho', title: 'El mismo carrusel en 9:16, como pieza aparte (gratis)' }, () => historias())
+      : null;
     P.appendChild(grupo(L.length > 1 ? `Lámina ${ED.lamina + 1} de ${L.length}` : 'Carrusel',
       L.length > 1 ? el('label', { clase: 'ce-campo' }, el('span', {}, 'Texto alternativo de esta lámina'), alt) : null,
       L.length > 1 ? null : el('small', { clase: 'ce-pista' }, 'Para hacer un carrusel, añade láminas con «＋ Lámina», debajo del lienzo.'),
       L.length > 1 ? el('div', { clase: 'ce-campo' }, el('span', {}, `¿Dónde caben ${L.length} láminas?`),
         el('ul', { clase: 'ce-donde-cabe' }, ...filas.map(([red, cuantas, cabe]) =>
-          el('li', { clase: cabe ? 'si' : 'no' }, el('b', {}, `${cabe ? '✓' : '✗'} ${red}`), ` · ${cuantas}`)))) : null));
+          el('li', { clase: cabe ? 'si' : 'no' }, el('b', {}, `${cabe ? '✓' : '✗'} ${red}`), ` · ${cuantas}`)))) : null,
+      hacerHistorias));
+  }
+
+  /**
+   * «Hacer también las historias» (graficas-3c-extras, B3): el servidor monta
+   * el mismo carrusel en 9:16 y se abre como una pieza NUEVA sin guardar
+   * (la de ahora no se toca). Antes hay que guardar: abrir otra cierra esta.
+   */
+  async function historias() {
+    const yo = ED;
+    if (!yo.piezaId || firmaDoc() !== yo.guardado) {
+      avisoPantalla('Guarda primero este carrusel: las historias salen de lo guardado y se abren aparte.', true);
+      return;
+    }
+    avisoPantalla('Montando las historias en 9:16…');
+    try {
+      const r = await yo.opc.pedir(yo.opc.api(yo.cid, '/capas/historias'), { method: 'POST', cuerpo: { doc: docParaEnviar() } });
+      if (ED !== yo) return;
+      await abrir(Object.assign({}, yo.opc, { pieza: null, duplicar: false, docInicial: r.doc, avisoInicial: '', que: '', desdeCrear: null }));
+      // es nueva y no está guardada: al cerrar sin guardar, que lo pregunte
+      if (ED && ED !== yo) { ED.guardado = ''; pintarEstado(); }
+      if (ED && ED !== yo) avisoPantalla('Estas son las historias (9:16), aún sin guardar: revísalas y pulsa «Guardar». El carrusel de antes sigue igual.'
+        + ((r.avisos || []).length ? ` Ojo: ${r.avisos.join(' ')}` : ''), (r.avisos || []).length > 0);
+    } catch (e) {
+      if (ED === yo) avisoPantalla(`No se han podido hacer las historias: ${e.message}`, true);
+    }
   }
 
 
@@ -2359,7 +2743,8 @@
     if (!r) return;
     ED.lamina = donde;
     repintarTodoElCarrusel();
-    avisoPantalla(`Lámina «${NOMBRE_TIPO[tipo]}» añadida con el estilo de la familia. Cambia sus textos con doble clic.`);
+    avisoPantalla(ED.sencillo ? `Imagen «${NOMBRE_TIPO[tipo]}» añadida con el mismo estilo. Toca sus textos para escribirlos.`
+      : `Lámina «${NOMBRE_TIPO[tipo]}» añadida con el estilo de la familia. Cambia sus textos con doble clic.`);
   }
 
   async function montarEstaLamina(n, tipo) {
@@ -2484,6 +2869,12 @@
     if (ED.editando) {
       if (ev.target.closest && ev.target.closest(`[data-c="${ED.editando}"]`)) return;   // dentro del texto que se escribe
       terminarEdicionTexto(true);
+    }
+    if (ED.sencillo && !(ev.target.dataset && (ev.target.dataset.asa || ev.target.dataset.girar))) {
+      // modo sencillo: un toque escribe el texto o elige la foto; solo lo
+      // añadido a mano (adornos) se arrastra
+      const tocada = capaParaTocar(ev);
+      if (!tocada || !movibleSencillo(tocada)) { tocarSencillo(ev, tocada); return; }
     }
     const [px, py] = puntoEnLienzo(ev);
     const asa = ev.target.dataset && ev.target.dataset.asa;
@@ -2667,7 +3058,7 @@
     if (asa.includes('s')) h += ly;
     if (asa.includes('n')) h -= ly;
     const minimo = 4;
-    const proporcion = (c.tipo === 'texto' && esquina) || (esquina && (mantener !== (c.tipo === 'logo' || (c.tipo === 'forma' && c.figura === 'elipse') || (c.tipo === 'imagen' && c.radio === 'elipse'))));
+    const proporcion = (c.tipo === 'texto' && esquina) || (esquina && (mantener !== (c.tipo === 'logo' || c.tipo === 'icono' || (c.tipo === 'forma' && c.figura === 'elipse') || (c.tipo === 'imagen' && c.radio === 'elipse'))));
     if (proporcion) {
       const s = Math.max(Math.abs(w) / k0.w, 0.02);
       w = k0.w * s;
@@ -2776,6 +3167,7 @@
     n.addEventListener('input', () => {
       const txt = (n.innerText || '').replace(/\r\n/g, '\n').slice(0, LIMITES.texto);
       c.txt = txt;
+      if (ED.sTextoArea && ED.sTextoArea.isConnected) ED.sTextoArea.value = txt;
       pintarMarcas();
     });
     n.addEventListener('blur', () => { if (ED && ED.editando === id && n.isConnected) terminarEdicionTexto(true); });
@@ -2839,10 +3231,12 @@
     if (escribiendoEnCampo(ev)) return;
     if (ctrl && !ev.shiftKey && (tecla === 'z' || tecla === 'Z')) { ev.preventDefault(); irAHistoria(-1); return; }
     if (ctrl && (tecla === 'y' || tecla === 'Y' || (ev.shiftKey && (tecla === 'z' || tecla === 'Z')))) { ev.preventDefault(); irAHistoria(1); return; }
-    if (ctrl && (tecla === 'd' || tecla === 'D')) { ev.preventDefault(); duplicar(); return; }
+    // modo sencillo: el teclado tampoco mueve, duplica ni borra lo de la plantilla (salvo un texto)
+    const fijaEnSencillo = c => ED.sencillo && !movibleSencillo(c);
+    if (ctrl && (tecla === 'd' || tecla === 'D')) { ev.preventDefault(); if (!seleccion().some(fijaEnSencillo)) duplicar(); return; }
     if (ctrl && (tecla === 'a' || tecla === 'A')) {
       ev.preventDefault();
-      ED.sel = capas().filter(c => !c.oculto && !c.bloqueado).map(c => c.id);
+      ED.sel = capas().filter(c => !c.oculto && !c.bloqueado && !fijaEnSencillo(c)).map(c => c.id);
       pintarMarcas(); pintarPaneles();
       return;
     }
@@ -2866,7 +3260,12 @@
       if (ED.sel.length) { ED.sel = []; pintarMarcas(); pintarPaneles(); }
       return;
     }
-    if ((tecla === 'Delete' || tecla === 'Backspace') && ED.sel.length) { ev.preventDefault(); borrar(); return; }
+    if ((tecla === 'Delete' || tecla === 'Backspace') && ED.sel.length) {
+      ev.preventDefault();
+      if (seleccion().some(c => fijaEnSencillo(c) && c.tipo !== 'texto')) { avisoPantalla('La foto se cambia con «Cambiar foto»; para quitar partes del diseño, «Edición avanzada».'); return; }
+      borrar();
+      return;
+    }
     if (tecla === 'Enter' && ED.sel.length === 1 && seleccion()[0].tipo === 'texto') { ev.preventDefault(); empezarEdicionTexto(ED.sel[0], true); return; }
     if (ev.altKey && (tecla === 'ArrowLeft' || tecla === 'ArrowRight')) {
       // Alt+flechas: la lámina, antes o después
@@ -2879,7 +3278,7 @@
     if (flechas[tecla] && ED.sel.length) {
       ev.preventDefault();
       const paso = (ev.shiftKey ? 10 : 1) * ED.escala;     // 1 px de la pieza de verdad (10 con Mayús)
-      for (const c of seleccion()) if (!c.bloqueado) { moverPx(c, flechas[tecla][0] * paso, flechas[tecla][1] * paso); pintarCapa(c.id); }
+      for (const c of seleccion()) if (!c.bloqueado && !fijaEnSencillo(c)) { moverPx(c, flechas[tecla][0] * paso, flechas[tecla][1] * paso); pintarCapa(c.id); }
       pintarMarcas();
       clearTimeout(ED.flechas);
       // una ráfaga de flechas cuenta como UN cambio
@@ -2887,8 +3286,1118 @@
     }
   }
 
+  /* ================================================================ modo sencillo (graficas-facil, 26-11-2026)
+   * El mismo editor con menos a la vista: tocar un texto lo escribe, tocar la
+   * foto la elige, y a la derecha solo Cambiar foto, Adornos, Otro estilo,
+   * Añadir imagen, Guardar, Descargar y la historia. Lo de la plantilla no se
+   * arrastra (mover cosas es de «Edición avanzada»); lo añadido a mano sí.
+   * El modo se recuerda SOLO en el navegador: en el documento cambiaría su
+   * huella. Vocabulario: «estilo» (familia) e «imagen» (lámina). */
+
+  const CLAVE_MODO = 'crearia.graficas.modo';
+
+  function modoRecordado() {
+    try { return localStorage.getItem(CLAVE_MODO) || ''; } catch (_) { return ''; }
+  }
+
+  function recordarModo(modo) {
+    try { localStorage.setItem(CLAVE_MODO, modo); } catch (_) { /* sin almacenamiento: vale para esta vez */ }
+  }
+
+  function cambiarModo() {
+    terminarEdicionTexto(true);
+    ED.sencillo = !ED.sencillo;
+    recordarModo(ED.sencillo ? 'sencillo' : 'avanzado');
+    ED.raiz.classList.toggle('ce-sencillo', ED.sencillo);
+    ED.sel = [];
+    pintarBarra();
+    pintarPaneles();
+    pintarTira();
+    medirLienzo();
+    pintarTodo();
+    // el lienzo cambia de sitio al quitar o poner el panel de la izquierda
+    requestAnimationFrame(() => { if (ED) { medirLienzo(); pintarTodo(); } });
+    avisoPantalla(ED.sencillo ? 'Modo sencillo: toca un texto para escribirlo.' : 'Edición avanzada: arrastra, cambia el tamaño y gira cada cosa.');
+  }
+
+  /** En el modo sencillo solo se arrastra lo añadido a mano (sin papel en la plantilla). */
+  function movibleSencillo(c) {
+    return !!c && !c.bloqueado && !c.rol;
+  }
+
+  /** Del editor de una pieza recién creada al paso 2 de «+ Crear», con lo elegido. */
+  function volverACrear() {
+    if (ED.guardando || ED.piezaId) return;            // guardándose (o ya guardada): ya no es «recién creada»
+    terminarEdicionTexto(true);
+    if (firmaDoc() !== ED.firmaCreada
+        && !window.confirm('Vuelves al paso 2 con tu tema, tu foto y tu estilo. Todo lo que cambiaste aquí (textos, foto, estilo, adornos, imágenes añadidas) se pierde. ¿Seguir?')) return;
+    const opc = Object.assign({}, ED.opc, { retomar: ED.opc.desdeCrear });
+    cerrarYa(false);
+    crear(opc);
+  }
+
+  const esQr = c => c.tipo === 'imagen' && (c.rol === 'qr' || c.nombre === 'QR');
+
+  /** La capa que se toca: la primera de texto, foto, icono o logo bajo el dedo
+   * (una forma de la plantilla encima de un texto no lo tapa). */
+  function capaParaTocar(ev) {
+    let forma = null;
+    for (const n of document.elementsFromPoint(ev.clientX, ev.clientY)) {
+      let c = null;
+      if (n.dataset && n.dataset.mover) c = capa(n.dataset.mover);
+      else {
+        const capaN = n.closest && n.closest('[data-c]');
+        if (capaN && ED.lienzo.contains(capaN)) c = capa(capaN.dataset.c);
+      }
+      if (!c || c.oculto || c.rol === FONDO_ROL) continue;
+      if (c.tipo !== 'forma' || !c.rol) return c;
+      forma = forma || c;
+    }
+    return forma && !forma.rol ? forma : null;
+  }
+
+  function tocarSencillo(ev, c) {
+    if (!ED.marco.contains(ev.target) && ev.target !== ED.escenario) return;
+    ev.preventDefault();
+    const x0 = ev.clientX, y0 = ev.clientY;
+    const yo = ED;
+    const alSoltarToque = e2 => {
+      window.removeEventListener('pointerup', alSoltarToque, true);
+      window.removeEventListener('pointercancel', alSoltarToque, true);
+      if (ED !== yo || e2.type === 'pointercancel' || Math.hypot(e2.clientX - x0, e2.clientY - y0) > 10) return;
+      if (!c) {
+        if (ED.sel.length) { ED.sel = []; pintarMarcas(); pintarPaneles(); }
+        return;
+      }
+      if (c.tipo === 'texto') {
+        empezarEdicionTexto(c.id, false);
+        cursorDondeSeToca(c.id, e2.clientX, e2.clientY);
+        return;
+      }
+      ED.sel = [c.id];
+      pintarMarcas();
+      pintarPaneles();
+      if (c.tipo === 'imagen' && !esQr(c)) avisoPantalla('Foto elegida: «Cambiar foto», a la derecha (o debajo en el móvil).');
+    };
+    window.addEventListener('pointerup', alSoltarToque, true);
+    window.addEventListener('pointercancel', alSoltarToque, true);
+  }
+
+  /** El cursor donde se tocó el texto (si el navegador sabe decirlo), o al final. */
+  function cursorDondeSeToca(id, x, y) {
+    const n = nodoDe(id);
+    if (!n || ED.editando !== id) return;
+    const s = window.getSelection();
+    let r = null;
+    try {
+      if (document.caretRangeFromPoint) r = document.caretRangeFromPoint(x, y);
+      else if (document.caretPositionFromPoint) {
+        const pos = document.caretPositionFromPoint(x, y);
+        if (pos) { r = document.createRange(); r.setStart(pos.offsetNode, pos.offset); r.collapse(true); }
+      }
+    } catch (_) { r = null; }
+    if (!r || !n.contains(r.startContainer)) {
+      r = document.createRange();
+      r.selectNodeContents(n);
+      r.collapse(false);
+    }
+    s.removeAllRanges();
+    s.addRange(r);
+  }
+
+  /** ¿Qué es esta pieza? (para los nombres del panel) */
+  function queEs() {
+    const f = formato();
+    if (ED.doc.laminas.length > 1 || ED.opc.que === 'carrusel') return 'carrusel';
+    return f.H / f.W > 1.7 ? 'historia' : 'publicacion';
+  }
+
+  /** La foto de la plantilla en esta imagen (no un QR ni una foto añadida a mano). */
+  function fotoDeLaImagen() {
+    const lista = capas().filter(c => c.tipo === 'imagen' && !esQr(c));
+    return lista.find(c => c.rol) || lista[0] || null;
+  }
+
+  function panelSencillo(Panel) {
+    if (!ED.sArriba || ED.sArriba.parentElement !== Panel) {
+      Panel.textContent = '';
+      ED.sArriba = el('div', { clase: 'ce-s-arriba' });
+      ED.sAbajo = el('div', { clase: 'ce-s-abajo' });
+      ED.sClave = '';
+      Panel.append(ED.sArriba, ED.sAbajo);
+    }
+    const P = ED.sArriba;
+    P.textContent = '';
+    const que = queEs();
+    P.appendChild(el('h2', {}, { publicacion: 'Tu publicación', carrusel: 'Tu carrusel', historia: 'Tu historia' }[que]));
+    P.appendChild(el('p', { clase: 'ce-pista ce-s-ayuda' }, 'Toca un texto de la imagen para escribirlo. ',
+      'Para mover cada cosa a mano, «Edición avanzada» (arriba).'));
+    const c = seleccion()[0] || null;
+    if (c && c.tipo === 'texto') P.appendChild(grupoTextoSencillo(c));
+    else if (c && c.tipo !== 'imagen') {
+      P.appendChild(grupo(nombreDe(c),
+        el('small', { clase: 'ce-pista' }, movibleSencillo(c) ? 'Arrástralo para moverlo.' : ''),
+        boton('Quitar', { clase: 'ce-btn ce-peligro ce-ancho' }, borrar)));
+    }
+    P.appendChild(grupoFotoSencillo(c && c.tipo === 'imagen' && !esQr(c) ? c : null));
+    P.appendChild(grupo('Adornos (gratis)',
+      el('div', { clase: 'ce-anadir' },
+        boton('＋ Icono', { title: 'Iconos sencillos con los colores de tu Kit' }, () => elegirIcono(null)),
+        boton('＋ Pegatina', { title: '«Nuevo», «Guárdalo», un globo o una flecha' }, ev => abrirPegatinas(ev.currentTarget))),
+      el('small', { clase: 'ce-pista' }, 'Salen en el centro: arrástralos a su sitio.')));
+    P.appendChild(grupoEstiloSencillo());
+    if (que === 'carrusel') P.appendChild(grupoAnadirImagen());
+    // «Terminar» solo se rehace si cambia lo que ofrece (una o varias imágenes…)
+    const f = formato();
+    const clave = [que, ED.doc.laminas.length < 2, f.H / f.W > 1.7, ED.doc.laminas.some(l => l.familia)].join('|');
+    if (clave !== ED.sClave) {
+      ED.sAbajo.replaceChildren(grupoTerminar(que));
+      ED.sClave = clave;
+    }
+    pintarEstado();
+  }
+
+  function grupoTextoSencillo(c) {
+    // el mismo alto escribiendo en la imagen o no: que nada salte bajo el dedo
+    const escribiendo = ED.editando === c.id;
+    const area = el('textarea', { rows: '3', maxlength: String(LIMITES.texto), 'aria-label': 'Este texto', clase: 'ce-s-texto', readonly: escribiendo });
+    area.value = String(c.txt || '').trim();
+    ED.sTextoArea = escribiendo ? area : null;
+    area.addEventListener('input', () => { c.txt = area.value.slice(0, LIMITES.texto); pintarCapa(c.id); pintarMarcas(); });
+    area.addEventListener('change', () => { commit(); pintarTira(); });
+    return grupo('Este texto', area,
+      el('small', { clase: 'ce-pista' }, escribiendo ? 'Escribiendo en la imagen: toca fuera para terminar.' : 'Escríbelo aquí o tocándolo en la imagen.'),
+      c.enlace ? el('small', { clase: 'ce-pista' }, 'Sale igual en todas las imágenes del carrusel.') : null,
+      boton('Quitar este texto', { clase: 'ce-btn ce-peligro' }, borrar));
+  }
+
+  function grupoFotoSencillo(elegida) {
+    // la foto del hueco de la plantilla (la portada de un estilo «📷 foto grande»)
+    const hueco = (elegida && elegida.rol !== FONDO_ROL ? elegida : null)
+      || capas().find(c => c.tipo === 'imagen' && c.rol === 'foto' && !c.oculto) || null;
+    if (hueco) {
+      const sube = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', clase: 'ce-oculto', id: 'ce-s-foto',
+        onchange: ev => { const f = ev.target.files[0]; ev.target.value = ''; if (f) subirFoto(f, hueco.id); } });
+      const foto = hueco.src && ED.fotos[hueco.src];
+      return grupo('Foto',
+        sube, el('label', { clase: 'ce-btn ce-ancho ce-s-cambiar-foto', for: 'ce-s-foto', tabindex: '0',
+          onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); sube.click(); } } }, hueco.src ? 'Cambiar foto' : 'Poner una foto'),
+        hayVideos() ? boton('Una foto de mis vídeos', { clase: 'ce-btn ce-ancho', title: 'Una imagen que ya pagaste en un vídeo de este proyecto (gratis)' }, () => elegirFotoDeVideo(hueco.id)) : null,
+        foto && foto.falta ? el('small', { clase: 'ce-pista malo' }, 'Esa foto ya no está en el proyecto: pon otra.') : null,
+        hueco.src ? campoDeslizador('Acercar la foto', (hueco.encuadre || {}).zoom || 1, v => {
+          hueco.encuadre = Object.assign({ x: 50, y: 50, zoom: 1 }, hueco.encuadre, { zoom: v });
+        }, 1, 4, 0.05, v => `${redondo(v, 2)}×`) : null,
+        el('small', { clase: 'ce-pista' }, 'Pronto: crear la imagen con IA.'));
+    }
+    // sin hueco: una foto tenue de fondo (graficas-desde-video), en cualquier imagen
+    const fondo = capas().find(c => c.rol === FONDO_ROL) || null;
+    const sube = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', clase: 'ce-oculto', id: 'ce-s-foto',
+      onchange: ev => { const f = ev.target.files[0]; ev.target.value = ''; if (f) subirFotoFondo(f); } });
+    const foto = fondo && fondo.src && ED.fotos[fondo.src];
+    return grupo('Foto',
+      el('small', { clase: 'ce-pista ce-s-foto-tenue' }, fondo
+        ? 'Va tenue, detrás de esta imagen: se calcula para que los textos se sigan leyendo.'
+        : 'Pon una foto tenue detrás de esta imagen; los textos se seguirán leyendo.'),
+      sube, el('label', { clase: 'ce-btn ce-ancho ce-s-cambiar-foto', for: 'ce-s-foto', tabindex: '0',
+        onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); sube.click(); } } }, fondo ? 'Cambiar foto' : 'Poner una foto'),
+      hayVideos() ? boton('Una foto de mis vídeos', { clase: 'ce-btn ce-ancho ce-s-foto-video', title: 'Una imagen que ya pagaste en un vídeo de este proyecto (gratis)' }, () => elegirFotoDeVideo(FONDO_TENUE)) : null,
+      foto && foto.falta ? el('small', { clase: 'ce-pista malo' }, 'Esa foto ya no está en el proyecto: pon otra.') : null,
+      fondo ? boton('Quitar la foto', { clase: 'ce-btn ce-ancho ce-s-quitar-foto' }, quitarFotoFondo) : null,
+      el('small', { clase: 'ce-pista' }, 'Pronto: crear la imagen con IA.'));
+  }
+
+  /* ---------------------------------------------------------------- la foto de fondo (graficas-desde-video)
+   * Una capa «foto_fondo» con su opacidad calculada en el servidor
+   * (POST /capas/foto-fondo): la pantalla nunca la inventa. */
+
+  const FONDO_ROL = 'foto_fondo';
+  const FONDO_TENUE = '__fondo__';
+
+  async function ponerFotoFondo(nombre) {
+    const yo = ED;
+    const r = await docDelServidor('/capas/foto-fondo', { lamina: ED.lamina, src: nombre }, 'Poniendo la foto…');
+    if (!r || ED !== yo) return;
+    repintarTodoElCarrusel();
+    const avisos = r.avisos || [];
+    avisoPantalla(avisos.length ? avisos.join(' ') : 'Foto puesta: va tenue para que los textos se sigan leyendo.', avisos.length > 0);
+  }
+
+  async function subirFotoFondo(fichero) {
+    avisoPantalla('Subiendo la foto…');
+    try {
+      const cuerpo = new FormData();
+      cuerpo.append('imagen', fichero);
+      const r = await ED.opc.pedir(ED.opc.api(ED.cid, '/imagen'), { method: 'POST', cuerpo });
+      await ponerFotoFondo(r.nombre);
+    } catch (e) {
+      avisoPantalla(`No se ha podido subir la foto: ${e.message}`, true);
+    }
+  }
+
+  function quitarFotoFondo() {
+    const lam = ED.doc.laminas[ED.lamina];
+    lam.capas = lam.capas.filter(c => c.rol !== FONDO_ROL);
+    ED.sel = [];
+    pintarTodo(); commit(); pintarPaneles(); pintarTira();
+    avisoPantalla('Foto quitada. «↶» (arriba) la recupera.');
+  }
+
+  function grupoEstiloSencillo() {
+    const cat = ED.carCat;
+    const n = familiaActual();
+    const nombre = cat ? ((cat.familias.find(f => f.n === n) || {}).nombre || `Estilo ${n}`) : '';
+    const puedeVolver = !!ED.estiloDespues && firmaDoc() === ED.estiloDespues;
+    if (!ED.doc.laminas.some(l => l.familia)) {
+      // una pieza de antes o empezada en blanco no tiene estilo: cambiarlo
+      // rellenaría sus huecos con textos de muestra (una cita, un descuento)
+      // que nadie ha escrito. Se dice, en vez de ofrecerlo.
+      return grupo('Estilo',
+        el('small', { clase: 'ce-pista ce-s-sin-estilo' }, 'Esta pieza no tiene estilo (es de antes o empezada en blanco), así que no hay estilos para elegir. ',
+          'Para recolocarla, «Edición avanzada» → «Volver a montar».'));
+    }
+    return grupo('Estilo',
+      nombre ? el('p', { clase: 'ce-s-estilo' }, 'Ahora: ', el('b', {}, nombre)) : null,
+      boton('Otro estilo…', { clase: 'ce-btn ce-ancho ce-s-otro-estilo', title: 'Cambia la colocación, la letra y los adornos; tus textos y tu foto se quedan' }, () => abrirEstilos(false)),
+      puedeVolver ? boton('↶ Volver al estilo de antes', { clase: 'ce-btn ce-ancho ce-s-volver-estilo' }, volverAlEstiloDeAntes) : null);
+  }
+
+  function grupoAnadirImagen() {
+    const cat = ED.carCat;
+    const lleno = ED.doc.laminas.length >= MAX_LAMINAS;
+    if (!cat) return grupo('Añadir una imagen', el('small', { clase: 'ce-pista' }, 'Cargando…'));
+    const f = formato();
+    const horiz = f.W / f.H > 1.3;
+    // la Cita no: sería la opinión de un cliente que nadie ha dicho
+    const tipos = cat.tipos.filter(t => t.id !== 'portada' && t.id !== 'cita' && (!horiz || t.horizontal));
+    const sel = el('select', { 'aria-label': 'Qué imagen añadir', clase: 'ce-s-tipo' },
+      ...tipos.map(t => el('option', { value: t.id }, t.nombre)));
+    sel.value = 'punto';
+    return grupo('Añadir una imagen al carrusel',
+      el('label', { clase: 'ce-campo' }, el('span', {}, 'Qué imagen'), sel),
+      boton(lleno ? `Ya tiene ${MAX_LAMINAS} imágenes` : '＋ Añadir después de esta', { clase: 'ce-btn ce-ancho ce-s-anadir', disabled: lleno },
+        () => anadirLaminaDeTipo(sel.value)));
+  }
+
+  function grupoTerminar(que) {
+    const vertical = formato().H / formato().W > 1.7;
+    const una = ED.doc.laminas.length < 2;
+    ED.sBotones = [];
+    const pide = b => { ED.sBotones.push(b); return b; };
+    const bajar = como => {
+      if (typeof ED.opc.descargar !== 'function') return;
+      ED.opc.descargar({ id: ED.piezaId, laminas: ED.doc.laminas.length, nombre: ED.doc.nombre || '' }, como);
+    };
+    ED.sPista = el('small', { clase: 'ce-pista ce-s-guarda-antes' }, 'Guarda primero para descargarla.');
+    const g = grupo('Terminar',
+      boton('Guardar', { clase: 'ce-btn ce-primario ce-ancho ce-s-guardar' }, () => guardar()),
+      ED.sPista,
+      el('div', { clase: 'ce-botonera ce-s-descargas' },
+        una ? pide(boton('Descargar PNG', { clase: 'ce-btn ce-s-png' }, () => bajar('png'))) : pide(boton('Descargar las imágenes (ZIP)', { clase: 'ce-btn ce-s-zip' }, () => bajar('zip'))),
+        una ? pide(boton('JPG', { clase: 'ce-btn ce-s-jpg', title: 'Pesa menos' }, () => bajar('jpg'))) : pide(boton('PDF para LinkedIn', { clase: 'ce-btn ce-s-pdf' }, () => bajar('pdf')))),
+      !vertical && ED.doc.laminas.some(l => l.familia)
+        ? pide(boton(que === 'carrusel' ? 'Hacer también las historias' : 'Hacer también la historia', {
+          clase: 'ce-btn ce-ancho ce-s-historia', title: 'La misma pieza en 9:16; se crea aparte y esta no cambia (gratis)' }, () => historias()))
+        : null);
+    return g;
+  }
+
+  /* ---------------------------------------------------------------- «Otro estilo»
+   * Las portadas de los 16 estilos pintadas pequeñas con TUS textos, tu foto y
+   * tu Kit (POST /capas/miniaturas, de 4 en 4); elegir una vuelve a montar todo
+   * con ese estilo (como «… y todas con esta familia») y deja «Volver al estilo
+   * de antes» a la vista. */
+
+  function datosDeLaPortada(doc) {
+    const portada = doc.laminas[0].capas;
+    const texto = rol => {
+      const c = portada.find(x => x.tipo === 'texto' && x.rol === rol && !x.oculto && String(x.txt || '').trim());
+      return c ? String(c.txt).trim() : '';
+    };
+    const foto = portada.find(x => x.tipo === 'imagen' && !esQr(x) && x.src);
+    return { titulo: (texto('titulo') || texto('cita')).slice(0, 90), apoyo: texto('apoyo').slice(0, 140), foto: foto ? foto.src : '' };
+  }
+
+  /** Los estilos que llevan foto en la portada (lo dice el servidor con las miniaturas). */
+  const conFotoConocidos = [];
+  const marcaFoto = n => (conFotoConocidos.includes(n) ? el('span', { clase: 'gc-con-foto' }, '📷 foto grande') : null);
+
+  /** Pinta las miniaturas en una rejilla: `turno()` dice si siguen valiendo. */
+  async function pedirMiniaturas(opc, cid, cuerpo, todas, alLlegar, sigue, senal) {
+    let orden = todas.slice();
+    const hechas = new Set();
+    for (let vuelta = 0; vuelta < 8; vuelta++) {
+      const tanda = orden.filter(n => !hechas.has(n)).slice(0, 4);
+      if (!tanda.length) return orden;
+      const r = await opc.pedir(opc.api(cid, '/capas/miniaturas'), { method: 'POST', cuerpo: Object.assign({}, cuerpo, { familias: tanda }), signal: senal });
+      if (!sigue()) return orden;
+      if (vuelta === 0 && Array.isArray(r.orden) && r.orden.length) orden = r.orden.filter(n => todas.includes(n));
+      if (Array.isArray(r.con_foto)) conFotoConocidos.splice(0, conFotoConocidos.length, ...r.con_foto);
+      for (const m of r.miniaturas || []) { hechas.add(m.n); alLlegar(m, orden); }
+    }
+    return orden;
+  }
+
+  async function abrirEstilos(conFotoPrimero) {
+    const yo = ED;
+    let cat;
+    try { cat = await catalogoCarrusel(); } catch (e) { avisoPantalla(`No se han podido leer los estilos: ${e.message}`, true); return; }
+    if (ED !== yo) return;
+    terminarEdicionTexto(true);
+    const capaVista = el('div', { clase: 'ce-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Otro estilo' });
+    const parar = new AbortController();
+    const cerrarModal = () => { parar.abort(); capaVista.remove(); };
+    const rejilla = el('div', { clase: 'gc-estilos', 'aria-live': 'polite' });
+    const estado = el('p', { clase: 'ce-pista' }, 'Pintando los estilos con tus textos…');
+    const actual = familiaActual();
+    const celdas = {};
+    const celda = (n, nombre) => {
+      if (celdas[n]) return celdas[n];
+      const b = el('button', { type: 'button', clase: 'gc-estilo', 'data-n': String(n), 'aria-pressed': String(n === actual),
+        onclick: () => { cerrarModal(); ponerEstilo(n, nombre); } },
+      el('span', { clase: 'gc-estilo-img' }, el('span', { clase: 'gc-estilo-espera' }, '…')), el('span', { clase: 'gc-estilo-nombre' }, nombre),
+      el('span', { clase: 'gc-estilo-marca' }));
+      celdas[n] = b;
+      return b;
+    };
+    for (const f of cat.familias) rejilla.appendChild(celda(f.n, f.nombre));
+    capaVista.appendChild(el('div', { clase: 'ce-modal-cuerpo ce-modal-estilos' },
+      el('h2', {}, 'Elige otro estilo'),
+      el('p', { clase: 'ce-pista' }, 'Cambia la colocación, la letra y los adornos de todas las imágenes. Tus textos y tu foto se quedan. Si no te gusta, «Volver al estilo de antes».'),
+      estado, rejilla,
+      el('div', { clase: 'ce-botonera' }, boton('Cancelar', {}, cerrarModal))));
+    capaVista.addEventListener('pointerdown', ev => { if (ev.target === capaVista) cerrarModal(); });
+    capaVista.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.preventDefault(); cerrarModal(); } });
+    ED.raiz.appendChild(capaVista);
+    const p = datosDeLaPortada(ED.doc);
+    const cuerpo = { que: queEs(), formato: ED.doc.formato, titulo: p.titulo, apoyo: p.apoyo, foto: p.foto, con_foto_primero: conFotoPrimero === true };
+    let cuantas = 0;
+    try {
+      await pedirMiniaturas(yo.opc, yo.cid, cuerpo, cat.familias.map(f => f.n), (m, orden) => {
+        const b = celdas[m.n];
+        if (!b) return;
+        b.firstChild.replaceChildren(el('img', { src: m.jpg, alt: `Estilo ${m.nombre}` }));
+        b.lastChild.replaceChildren(...[marcaFoto(m.n)].filter(Boolean));
+        cuantas += 1;
+        estado.textContent = cuantas < cat.familias.length ? `Pintando los estilos (${cuantas} de ${cat.familias.length})…` : 'Toca el que más te guste.';
+        // los primeros, los que mejor van con lo que llevas (con foto, los de foto)
+        orden.forEach(n => celdas[n] && rejilla.appendChild(celdas[n]));
+      }, () => ED === yo && capaVista.isConnected, parar.signal);
+    } catch (e) {
+      if (capaVista.isConnected && e.name !== 'AbortError') estado.textContent = `No se han podido pintar: ${e.message}. Puedes elegir por el nombre.`;
+    }
+  }
+
+  async function ponerEstilo(n, nombre) {
+    terminarEdicionTexto(true);
+    const yo = ED;
+    const antes = firmaDoc();
+    if (!ED.doc.laminas.some(l => l.familia)) return;     // sin estilo no se ofrece (grupoEstiloSencillo)
+    const r = await docDelServidor('/capas/montar-todas', { familia: n }, `Poniendo el estilo «${nombre}»…`);
+    if (!r || ED !== yo) return;
+    repintarTodoElCarrusel();
+    const despues = firmaDoc();
+    if (despues === antes) {
+      avisoPantalla('Esta pieza no ha cambiado con ese estilo. Prueba otro, o «Edición avanzada».', true);
+      return;
+    }
+    // «Volver al estilo de antes» solo mientras no se toque nada más (por la
+    // firma del documento: la posición del historial deja de crecer en su tope)
+    ED.estiloAntes = antes;
+    ED.estiloDespues = despues;
+    pintarDerecha();
+    const avisos = r.avisos || [];
+    avisoPantalla(`Estilo «${nombre}». ¿No te gusta? «Volver al estilo de antes», a la derecha.${avisos.length ? ` Ojo: ${avisos.join(' ')}` : ''}`, avisos.length > 0);
+  }
+
+  function volverAlEstiloDeAntes() {
+    terminarEdicionTexto(true);
+    if (!ED.estiloDespues || firmaDoc() !== ED.estiloDespues) {
+      ED.estiloDespues = '';
+      pintarDerecha();
+      avisoPantalla('Ya cambiaste algo después del estilo: usa «↶» (arriba) para deshacer paso a paso.', true);
+      return;
+    }
+    ED.doc = JSON.parse(ED.estiloAntes);
+    ED.estiloAntes = ED.estiloDespues = '';
+    ED.lamina = Math.min(ED.lamina, ED.doc.laminas.length - 1);
+    ED.sel = [];
+    cargarFotosDelDoc();
+    cargarLetrasDelDoc();
+    pintarTodo(); commit(); pintarPaneles(); pintarTira();
+    avisoPantalla('Vuelve a estar como antes.');
+  }
+
+  /* ================================================================ «+ Crear» (graficas-facil)
+   * Tres pasos: qué (publicación, carrusel o historia), de qué trata (el
+   * texto, «Escríbelo por mí», la foto y el estilo con miniaturas) y el
+   * resultado, que es este editor en el modo sencillo. Nada se guarda hasta
+   * pulsar «Guardar» en el editor. Gratis: los textos van por el cupo de
+   * Claude y lo demás solo pinta. */
+
+  const QUE_CREAR = [
+    { id: 'publicacion', nombre: 'Publicación', detalle: 'Una imagen para el feed', formato: 'v45', icono: '▢' },
+    { id: 'carrusel', nombre: 'Carrusel', detalle: 'Varias imágenes que se deslizan', formato: 'v45', icono: '▤' },
+    { id: 'historia', nombre: 'Historia', detalle: 'Vertical, a pantalla completa', formato: 'h916', icono: '▯' },
+  ];
+  const EJEMPLO_TEMA = '5 errores al alquilar una consola para tu fiesta';
+  let ASISTENTE = null;
+
+  /**
+   * Abre «+ Crear». opc: lo mismo que `abrir`, y además
+   * lote(), enBlanco() y clasico(): las puertas avanzadas de siempre.
+   */
+  async function crear(opc) {
+    if (ASISTENTE) ASISTENTE.cerrar();
+    if (ED) return;                                   // con el editor abierto, primero se cierra
+    const raiz = el('div', { clase: 'gc', id: 'crear-grafica', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Crear una gráfica' });
+    const S = {
+      opc, cid: opc.cid, raiz, paso: 1, que: '', formato: '', titulo: '', apoyo: '', tema: '', texto: '', modo: 'tema',
+      cuantas: 7, piezas: null, piezasDe: '', avisosIA: [], escribiendo: false, creando: false, foto: '', fotoUrl: '', subiendo: false,
+      familia: 0, elegidaAMano: false, minis: {}, orden: [], turno: 0, parar: null, espera: null, familias: [], cerrado: false,
+    };
+    ASISTENTE = S;
+    S.cerrar = () => {
+      // cerrar mientras Claude escribe lo cancela (el proyecto queda libre)
+      if (S.escribiendo && S.trabajo) {
+        S.opc.pedir(S.opc.api(S.cid, `/escribir/${S.trabajo}`), { method: 'DELETE' }).catch(() => {});
+      }
+      S.cerrado = true;
+      if (S.parar) S.parar.abort();
+      clearTimeout(S.espera);
+      document.removeEventListener('keydown', S.teclas, true);
+      raiz.remove();
+      document.body.classList.remove('ce-abierto');
+      if (ASISTENTE === S) ASISTENTE = null;
+    };
+    S.salir = () => {
+      const escrito = S.titulo || S.tema || S.texto || S.piezas;
+      if (escrito && !window.confirm('¿Salir sin crear? Se pierde lo que has escrito.')) return;
+      S.cerrar();
+    };
+    // Esc, esté donde esté el foco; y las teclas no llegan a los atajos del Studio
+    S.teclas = ev => {
+      if (ev.key === 'Escape' && !raiz.querySelector('.ce-modal')) { ev.preventDefault(); ev.stopPropagation(); S.salir(); }
+    };
+    document.addEventListener('keydown', S.teclas, true);
+    for (const tipo of ['keydown', 'keyup', 'keypress']) raiz.addEventListener(tipo, ev => ev.stopPropagation());
+    document.body.appendChild(raiz);
+    document.body.classList.add('ce-abierto');
+    try {
+      const r = await opc.pedir(`${opc.base}/api/graficas/carrusel/catalogo`);
+      S.familias = r.familias || [];
+      S.tipos = r.tipos || [];
+    } catch (e) {
+      S.cerrar();
+      opc.toast(`No se ha podido abrir «Crear»: ${e.message}`, true);
+      return;
+    }
+    if (S.cerrado) return;
+    // «← Cambiar tema, foto o estilo» desde el editor: se vuelve al paso 2 con lo elegido
+    if (opc.retomar) Object.assign(S, opc.retomar, { paso: 2 });
+    pintarAsistente(S);
+  }
+
+  function cabeceraAsistente(S) {
+    const pasos = ['Qué', 'De qué trata', 'Ajusta y guarda'];
+    return el('header', { clase: 'gc-cab' },
+      el('h2', {}, 'Crear'),
+      el('ol', { clase: 'gc-pasos', 'aria-label': 'Pasos' }, ...pasos.map((p, i) =>
+        el('li', { clase: i + 1 === S.paso ? 'actual' : (i + 1 < S.paso ? 'hecho' : ''), 'aria-current': i + 1 === S.paso ? 'step' : null },
+          el('b', {}, String(i + 1)), ' ', p))),
+      el('span', { clase: 'ce-crece' }),
+      el('button', { type: 'button', clase: 'ce-btn gc-cerrar', 'aria-label': 'Cerrar', title: 'Cerrar (Esc)', onclick: () => S.salir() }, '✕'));
+  }
+
+  function pintarAsistente(S) {
+    const R = S.raiz;
+    R.textContent = '';
+    const caja = el('div', { clase: 'gc-caja' }, cabeceraAsistente(S));
+    R.appendChild(caja);
+    if (S.paso === 1) pasoQue(S, caja); else pasoTema(S, caja);
+  }
+
+  /* ---------------------------------------------------------------- paso 1 */
+
+  function pasoQue(S, caja) {
+    const elegir = q => {
+      S.que = q.id;
+      S.formato = q.formato;
+      S.paso = 2;
+      pintarAsistente(S);
+    };
+    const avanzado = (que, clase, texto, ayuda) => (typeof S.opc[que] === 'function'
+      ? el('button', { type: 'button', clase: `gc-enlace ${clase}`, title: ayuda, onclick: () => { S.cerrar(); S.opc[que](); } }, texto) : null);
+    caja.appendChild(el('div', { clase: 'gc-cuerpo' },
+      el('h3', { clase: 'gc-pregunta' }, '¿Qué quieres crear?'),
+      el('div', { clase: 'gc-ques' }, ...QUE_CREAR.map(q =>
+        el('button', { type: 'button', clase: `gc-que gc-que-${q.id}`, 'data-que': q.id, onclick: () => elegir(q) },
+          el('span', { clase: `gc-que-dibujo gc-dibujo-${q.id}`, 'aria-hidden': 'true' }),
+          el('b', {}, q.nombre), el('span', {}, q.detalle)))),
+      el('p', { clase: 'ce-pista gc-que-pista' }, 'Con los colores, la letra y el logo del Kit de este proyecto. Gratis.'),
+      el('div', { clase: 'gc-avanzado' }, el('span', { clase: 'ce-pista' }, 'Avanzado:'),
+        avanzado('lote', 'lote-en-capas', 'Varios carruseles de una vez (pegando una lista)', 'Para hacer muchos a la vez: pegas sus textos separados por ---, o un CSV de Excel (sin IA, gratis)'),
+        avanzado('enBlanco', 'nueva-en-capas', 'Empezar en blanco', 'Un diseño libre: textos, fotos, logo y formas donde quieras'),
+        avanzado('clasico', 'nueva-grafica', 'Editor clásico de una imagen', 'El editor de siempre, con sus 16 plantillas'))));
+    const primera = caja.querySelector('.gc-que');
+    if (primera) primera.focus();
+  }
+
+  /* ---------------------------------------------------------------- paso 2 */
+
+  function pasoTema(S, caja) {
+    const q = QUE_CREAR.find(x => x.id === S.que);
+    const cuerpo = el('div', { clase: 'gc-cuerpo gc-dos' });
+    const izq = el('div', { clase: 'gc-col' });
+    const der = el('div', { clase: 'gc-col' });
+    cuerpo.append(izq, der);
+    caja.appendChild(cuerpo);
+    // el tamaño, en pequeño y se puede cambiar
+    const tam = el('select', { 'aria-label': 'Tamaño', clase: 'gc-tamano' },
+      ...S.opc.catalogo.formatos.map(f => el('option', { value: f.id }, `${f.nombre} · ${f.W}×${f.H}`)));
+    tam.value = S.formato;
+    tam.addEventListener('change', () => { S.formato = tam.value; pedirEstilos(S, true); });
+    izq.appendChild(el('h3', { clase: 'gc-pregunta' }, `${q.nombre}: ¿de qué trata?`));
+    const videos = typeof S.opc.videos === 'function' ? S.opc.videos() : [];
+    S.cajaVideo = videos.length ? el('section', { clase: 'gc-desde-video' }) : null;
+    if (S.cajaVideo) { izq.appendChild(S.cajaVideo); pintarVideo(S); }
+    S.cajaTextos = el('div', { clase: 'gc-textos' });
+    izq.appendChild(S.cajaTextos);
+    pintarTextos(S);
+    izq.appendChild(campoNegocio(S));
+    izq.appendChild(el('label', { clase: 'ce-campo gc-campo-tamano' }, el('span', {}, 'Tamaño'), tam));
+    S.cajaFoto = el('section', { clase: 'gc-foto' });
+    izq.appendChild(S.cajaFoto);
+    pintarFoto(S);
+    S.cajaEstilos = el('section', { clase: 'gc-estilos-caja' });
+    der.appendChild(S.cajaEstilos);
+    S.bCrear = el('button', { type: 'button', clase: 'ce-btn ce-primario gc-crear', onclick: () => crearYa(S) }, 'Crear');
+    S.pistaCrear = el('span', { clase: 'ce-pista gc-pista-crear', role: 'status' });
+    S.bAtras = el('button', { type: 'button', clase: 'ce-btn gc-atras', disabled: S.escribiendo, onclick: () => { S.paso = 1; S.turno += 1; clearTimeout(S.espera); if (S.parar) S.parar.abort(); pintarAsistente(S); } }, '← Atrás');
+    caja.appendChild(el('footer', { clase: 'gc-pie' },
+      S.bAtras,
+      el('span', { clase: 'ce-crece' }), S.pistaCrear, S.bCrear));
+    pedirEstilos(S, true);
+    revisarCrear(S);
+    const primero = S.cajaTextos.querySelector('input, textarea');
+    if (primero) primero.focus();
+  }
+
+  /* «Sobre tu negocio»: qué vendes y cómo hablas, para «Escríbelo por mí».
+   * La ficha del proyecto solo trae su nombre y las reglas de imagen; esto se
+   * recuerda en el navegador por proyecto (no toca ningún vídeo ni param). */
+  const claveNegocio = cid => `crearia.graficas.negocio.${cid}`;
+
+  function negocioRecordado(cid) {
+    try { return localStorage.getItem(claveNegocio(cid)) || ''; } catch (_) { return ''; }
+  }
+
+  function campoNegocio(S) {
+    if (S.sobre === undefined) S.sobre = negocioRecordado(S.cid);
+    const area = el('textarea', { rows: '3', maxlength: '600', clase: 'gc-sobre', 'aria-label': 'Sobre tu negocio',
+      placeholder: 'Ej.: alquilamos consolas con juegos para fiestas y eventos en Lima; te la llevamos e instalamos. Hablamos cercano y con humor.' });
+    area.value = S.sobre;
+    area.addEventListener('input', () => {
+      S.sobre = area.value.slice(0, 600);
+      try { localStorage.setItem(claveNegocio(S.cid), S.sobre); } catch (_) { /* vale para esta vez */ }
+    });
+    return el('details', { clase: 'gc-negocio', open: !S.sobre },
+      el('summary', {}, S.sobre ? 'Sobre tu negocio ✓ (para la IA)' : 'Sobre tu negocio (para que la IA escriba mejor)'),
+      area,
+      el('small', { clase: 'ce-pista' }, 'Qué vendes, dónde y cómo hablas. Los precios o cifras que pongas aquí la IA los puede usar; los que no, nunca. Se recuerda en este navegador.'));
+  }
+
+  /** El titular con el que se pintan las miniaturas. */
+  function tituloDeMuestra(S) {
+    if (S.pid && !S.piezas) return S.videoTitulo || '';
+    if (S.que !== 'carrusel') return S.titulo;
+    if (S.pid) return String((S.piezas[0][1] || {}).titulo || '');
+    if (S.modo === 'tema') return S.piezas ? String((S.piezas[0][1] || {}).titulo || '') : S.tema;
+    return (S.texto.trim().split('\n')[0] || '').slice(0, 90);
+  }
+
+  function apoyoDeMuestra(S) {
+    if (S.que !== 'carrusel') return S.apoyo;
+    if (S.pid) return S.piezas ? String((S.piezas[0][1] || {}).apoyo || '') : '';
+    return S.modo === 'tema' && S.piezas ? String((S.piezas[0][1] || {}).apoyo || '') : '';
+  }
+
+  function campoTexto(etiqueta, valor, props, alCambiar) {
+    const entrada = el(props.filas ? 'textarea' : 'input', Object.assign({ type: props.filas ? null : 'text', 'aria-label': etiqueta }, props.attrs));
+    if (props.filas) entrada.rows = props.filas;
+    entrada.value = valor;
+    entrada.addEventListener('input', () => alCambiar(entrada.value));
+    return el('label', { clase: 'ce-campo gc-campo' }, el('span', {}, etiqueta), entrada);
+  }
+
+  function pintarTextos(S) {
+    const C = S.cajaTextos;
+    C.textContent = '';
+    const cambioTitular = () => { S.mensaje = ''; revisarCrear(S); programarEstilos(S); };
+    if (S.pid) { textosDesdeVideo(S, C, cambioTitular); return; }
+    if (S.que !== 'carrusel') {
+      C.appendChild(campoTexto('El titular', S.titulo, { attrs: { maxlength: '90', placeholder: EJEMPLO_TEMA, clase: 'gc-titular' } },
+        v => { S.titulo = v; cambioTitular(); }));
+      C.appendChild(campoTexto('Una frase de apoyo (si quieres)', S.apoyo, { attrs: { maxlength: '140', placeholder: 'Te contamos cómo evitarlos', clase: 'gc-apoyo' } },
+        v => { S.apoyo = v; cambioTitular(); }));
+      C.appendChild(botonEscribir(S, 'Escribe el tema arriba y la IA te propone el titular y la frase.'));
+      return;
+    }
+    C.appendChild(el('div', { clase: 'ce-botonera gc-modo', role: 'group', 'aria-label': '¿Cómo quieres escribirlo?' },
+      el('button', { type: 'button', clase: 'ce-mini gc-modo-tema', 'aria-pressed': String(S.modo === 'tema'),
+        onclick: () => { S.modo = 'tema'; pintarTextos(S); revisarCrear(S); programarEstilos(S, true); } }, 'Te lo escribo desde un tema'),
+      el('button', { type: 'button', clase: 'ce-mini gc-modo-texto', 'aria-pressed': String(S.modo === 'texto'),
+        onclick: () => { S.modo = 'texto'; pintarTextos(S); revisarCrear(S); programarEstilos(S, true); } }, 'Ya tengo el texto')));
+    if (S.modo === 'texto') {
+      C.appendChild(campoTexto('Tu texto', S.texto, { filas: 9, attrs: { maxlength: '12000', clase: 'gc-texto',
+        placeholder: `${EJEMPLO_TEMA}\n\nNo probar los mandos\nPruébalos todos antes de la fiesta.\n\nPedirla tarde\nReserva con una semana.` } },
+      v => { S.texto = v; cambioTitular(); }));
+      C.appendChild(el('small', { clase: 'ce-pista' }, 'Cada párrafo (separado por una línea en blanco) es una imagen; el primero es la portada y al final va el cierre. Sin IA.'));
+      return;
+    }
+    C.appendChild(campoTexto('El tema, en una frase', S.tema, { attrs: { maxlength: '200', placeholder: EJEMPLO_TEMA, clase: 'gc-tema' } },
+      v => { S.tema = v; S.mensaje = ''; revisarCrear(S); if (!S.piezas) programarEstilos(S); }));
+    const cuantas = el('select', { 'aria-label': '¿Cuántas imágenes?', clase: 'gc-cuantas' },
+      ...[3, 4, 5, 6, 7, 8, 9, 10].map(n => el('option', { value: String(n) }, `${n} imágenes`)));
+    cuantas.value = String(S.cuantas);
+    cuantas.addEventListener('change', () => { S.cuantas = parseInt(cuantas.value, 10); });
+    C.appendChild(el('label', { clase: 'ce-campo gc-campo' }, el('span', {}, '¿Cuántas imágenes?'), cuantas));
+    C.appendChild(botonEscribir(S, ''));
+    if (S.piezas) {
+      const nombres = {};
+      for (const t of S.tipos || []) nombres[t.id] = t.nombre;
+      C.appendChild(el('div', { clase: 'gc-propuesta' },
+        el('b', {}, `Textos listos: ${S.piezas.length} imágenes`),
+        S.piezasDe !== S.tema.trim() ? el('small', { clase: 'ce-pista' }, `Escritos para «${S.piezasDe}». Pulsa «Escríbelo por mí» otra vez si cambiaste el tema.`) : null,
+        el('ol', {}, ...S.piezas.map(([tipo, t]) => el('li', {}, el('i', {}, nombres[tipo] || tipo), ' · ',
+          String(t.titulo || t.pregunta || t.mito || t.cifra || '').slice(0, 70)))),
+        el('small', { clase: 'ce-pista' }, 'Los cambias en el paso siguiente, tocando cada texto.')));
+    }
+  }
+
+  function botonEscribir(S, pista) {
+    const b = el('button', { type: 'button', clase: 'ce-btn gc-escribir', disabled: S.escribiendo || (S.pid && !S.videoVale),
+      title: 'Claude escribe los textos con la ficha de tu negocio (usa el cupo de tu membresía, no cuesta dinero)',
+      onclick: () => escribirPorMi(S) }, S.escribiendo ? 'Escribiendo…' : (S.pid ? '✍️ Escríbelo por mí desde el vídeo' : '✍️ Escríbelo por mí'));
+    const avisos = S.avisosIA.length ? el('ul', { clase: 'gc-avisos' }, ...S.avisosIA.map(a => el('li', {}, a))) : null;
+    return el('div', { clase: 'gc-escribir-fila' }, b,
+      el('small', { clase: 'ce-pista' }, S.escribiendo ? 'Tarda entre 20 segundos y un minuto. Puedes ir eligiendo la foto.' : (pista || 'Sin dinero: usa el cupo de Claude de tu membresía.')),
+      avisos);
+  }
+
+  async function escribirPorMi(S) {
+    const tema = S.pid ? (S.videoTitulo || 'el vídeo') : (S.que === 'carrusel' ? S.tema : S.titulo).trim();
+    if (!S.pid && tema.length < 3) {
+      const campo = S.cajaTextos.querySelector(S.que === 'carrusel' ? '.gc-tema' : '.gc-titular');
+      decir(S, 'Escribe de qué trata (una frase basta) y vuelve a pulsar.');
+      if (campo) campo.focus();
+      return;
+    }
+    if (S.que !== 'carrusel' && (S.apoyo.trim() || (S.pid && S.titulo.trim())) && !window.confirm('La IA va a cambiar el titular y la frase que has escrito. ¿Seguir?')) return;
+    const pedido = S.que;
+    S.escribiendo = true;
+    S.avisosIA = [];
+    pintarVideo(S);
+    pintarTextos(S);
+    revisarCrear(S);
+    const o = S.opc;
+    try {
+      const cuerpo = { que: S.que, tema, cuantas: S.cuantas, formato: S.formato, sobre: S.sobre || '' };
+      if (S.pid) cuerpo.pid = S.pid;
+      const pidPedido = S.pid;
+      const inicio = await o.pedir(o.api(S.cid, '/escribir'), { method: 'POST', cuerpo });
+      S.trabajo = inicio.trabajo;
+      if (S.cerrado) {
+        // se cerró «+ Crear» antes de saber el número del trabajo: se cancela ahora
+        o.pedir(o.api(S.cid, `/escribir/${inicio.trabajo}`), { method: 'DELETE' }).catch(() => {});
+        return;
+      }
+      let r = null;
+      // el servidor da hasta 2 intentos de 4 minutos: se espera un poco más
+      for (let i = 0; i < 450 && !S.cerrado; i++) {
+        await new Promise(ok => setTimeout(ok, 1200));
+        let t;
+        try {
+          t = await o.pedir(o.api(S.cid, `/capas/trabajo/${inicio.trabajo}`));
+        } catch (e) {
+          if (e.status === 404) throw new Error('se ha perdido (¿se reinició el servicio?). Vuelve a pulsar «Escríbelo por mí»');
+          continue;                                       // un corte de red: se vuelve a preguntar
+        }
+        if (t.estado === 'listo') { r = t.resultado; break; }
+        if (t.estado === 'error') throw new Error(t.error || 'no se ha podido escribir');
+      }
+      if (S.cerrado) return;
+      if (!r) throw new Error('tarda demasiado. Vuelve a probar en un rato o escríbelo tú');
+      if (S.que !== pedido || S.pid !== pidPedido) throw new Error('cambiaste lo que vas a crear (o el vídeo) mientras escribía. Vuelve a pulsar «Escríbelo por mí»');
+      const piezas = (r.piezas || []).filter(p => Array.isArray(p) && p.length === 2);
+      if (!piezas.length) throw new Error('no ha devuelto textos');
+      S.avisosIA = r.avisos || [];
+      if (S.que === 'carrusel') {
+        S.piezas = piezas;
+        S.piezasDe = tema;
+      } else {
+        S.titulo = String(piezas[0][1].titulo || S.titulo).slice(0, 90);
+        S.apoyo = String(piezas[0][1].apoyo || '').slice(0, 140);
+        if (S.pid) { S.piezas = piezas.slice(0, 1); S.piezasDe = tema; }
+      }
+      // desde un vídeo: la foto de la portada (y de las miniaturas) es la de su plano
+      if (S.pid && S.piezas && S.piezas[0][1].plano) fotoDePlano(S, S.piezas[0][1].plano);
+      decir(S, 'Textos escritos: revísalos antes de publicar.');
+    } catch (e) {
+      if (!S.cerrado) decir(S, `No se ha podido escribir: ${e.message}. Lo que escribiste sigue aquí.`);
+    } finally {
+      S.escribiendo = false;
+      S.trabajo = '';
+      if (!S.cerrado) { pintarVideo(S); pintarTextos(S); revisarCrear(S); programarEstilos(S, true); }
+    }
+  }
+
+  /* ---------------------------------------------------------------- «Crear desde un vídeo» (graficas-desde-video) */
+
+  function pintarVideo(S) {
+    const C = S.cajaVideo;
+    if (!C) return;
+    C.textContent = '';
+    const videos = S.opc.videos();
+    // mientras Claude escribe no se cambia de vídeo (la pantalla enseñaría uno y los textos de otro)
+    const sel = el('select', { 'aria-label': 'Desde un vídeo', clase: 'gc-video-base', disabled: S.escribiendo },
+      el('option', { value: '' }, '— No: lo escribo yo (o la IA desde un tema) —'),
+      ...videos.map(v => el('option', { value: v.id }, v.nombre || v.id)));
+    sel.value = S.pid || '';
+    sel.addEventListener('change', () => elegirVideo(S, sel.value));
+    let estado = null;
+    if (S.pid) {
+      if (!S.planosVideo) estado = el('small', { clase: 'ce-pista' }, 'Mirando sus imágenes…');
+      else if (!S.videoVale) estado = el('small', { clase: 'ce-pista malo' }, 'Este vídeo no tiene imágenes con narración suficientes: elige otro.');
+      else estado = el('small', { clase: 'ce-pista' }, `${S.planosVideo.length} imágenes con voz. Claude lee lo que dice el vídeo y elige una imagen para cada parte. `,
+        'La narración se manda a Claude con tu cupo (sin dinero). Los textos van siempre en español.');
+    }
+    C.append(el('label', { clase: 'ce-campo gc-campo' }, el('span', {}, 'O créalo desde uno de tus vídeos'), sel), estado);
+  }
+
+  async function elegirVideo(S, pid) {
+    if (S.escribiendo) return;
+    S.pid = pid || '';
+    S.piezas = null;
+    S.piezasDe = '';
+    S.avisosIA = [];
+    S.planosVideo = null;
+    S.videoVale = false;
+    S.videoTitulo = '';
+    if (S.pid) { S.foto = ''; S.fotoUrl = ''; }
+    pintarVideo(S); pintarTextos(S); pintarFoto(S); revisarCrear(S);
+    if (!S.pid) { pedirEstilos(S, true); return; }
+    try {
+      const r = await S.opc.pedir(S.opc.api(S.cid, `/videos/${encodeURIComponent(pid)}/planos`));
+      if (S.cerrado || S.pid !== pid) return;
+      S.planosVideo = r.planos || [];
+      S.videoVale = !!r.vale;
+      S.videoTitulo = r.titulo || '';
+    } catch (e) {
+      if (S.cerrado || S.pid !== pid) return;
+      S.planosVideo = [];
+      S.videoVale = false;
+      decir(S, `No se ha podido leer ese vídeo: ${e.message}`);
+    }
+    pintarVideo(S); pintarTextos(S); revisarCrear(S); pedirEstilos(S, true);
+  }
+
+  /** La miniatura de un plano del vídeo elegido (o «sin foto»). */
+  function miniPlano(S, sid) {
+    if (!sid) return el('span', { clase: 'gc-plano-vacio' }, 'sin foto');
+    const img = el('img', { alt: `Imagen del vídeo (${sid})` });
+    S.opc.miniatura(img, S.pid, sid);
+    return img;
+  }
+
+  async function fotoDePlano(S, sid) {
+    const pid = S.pid;
+    S.fotoPedida = sid;
+    try {
+      const r = await S.opc.pedir(S.opc.api(S.cid, '/imagen/de-plano'), { method: 'POST', cuerpo: { pid, sid } });
+      // dos toques seguidos: vale el último
+      if (S.cerrado || S.pid !== pid || S.fotoPedida !== sid) return;
+      await ponerFotoAsistente(S, r.nombre);
+    } catch (_) { /* la miniatura sale sin foto; al crear, el servidor la pone igual */ }
+  }
+
+  function textosDesdeVideo(S, C, cambioTitular) {
+    if (S.que === 'carrusel') {
+      const cuantas = el('select', { 'aria-label': '¿Cuántas imágenes?', clase: 'gc-cuantas' },
+        ...[3, 4, 5, 6, 7, 8, 9, 10].map(n => el('option', { value: String(n) }, `${n} imágenes`)));
+      cuantas.value = String(S.cuantas);
+      cuantas.addEventListener('change', () => { S.cuantas = parseInt(cuantas.value, 10); });
+      C.appendChild(el('label', { clase: 'ce-campo gc-campo' }, el('span', {}, '¿Cuántas imágenes?'), cuantas));
+    } else if (S.piezas) {
+      C.appendChild(campoTexto('El titular', S.titulo, { attrs: { maxlength: '90', clase: 'gc-titular' } }, v => { S.titulo = v; cambioTitular(); }));
+      C.appendChild(campoTexto('Una frase de apoyo (si quieres)', S.apoyo, { attrs: { maxlength: '140', clase: 'gc-apoyo' } }, v => { S.apoyo = v; cambioTitular(); }));
+    }
+    C.appendChild(botonEscribir(S, ''));
+    if (!S.piezas) return;
+    const nombres = {};
+    for (const t of S.tipos || []) nombres[t.id] = t.nombre;
+    C.appendChild(el('div', { clase: 'gc-propuesta gc-propuesta-video' },
+      el('b', {}, S.que === 'carrusel' ? `Textos listos: ${S.piezas.length} imágenes, cada una con su imagen del vídeo` : 'La imagen del vídeo para tu portada'),
+      el('ol', { clase: 'gc-lista-video' }, ...S.piezas.map(([tipo, t], i) => el('li', {},
+        el('button', { type: 'button', clase: 'gc-cambiar-plano', 'data-i': String(i), title: 'Elegir otra imagen del vídeo (o ninguna)',
+          onclick: () => elegirPlano(S, i) }, miniPlano(S, t.plano)),
+        el('span', {}, el('i', {}, nombres[tipo] || tipo), ' · ', String(t.titulo || t.pregunta || t.mito || t.cifra || '').slice(0, 70))))),
+      el('small', { clase: 'ce-pista' }, 'Toca una imagen para elegir otra del vídeo. Los textos los cambias en el paso siguiente, tocándolos.')));
+  }
+
+  function elegirPlano(S, i) {
+    const capa = el('div', { clase: 'ce-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Otra imagen del vídeo' });
+    const cerrarla = () => capa.remove();
+    const elegir = sid => {
+      cerrarla();
+      S.piezas[i][1].plano = sid;
+      if (i === 0) {
+        if (sid) fotoDePlano(S, sid);
+        else { S.fotoPedida = ''; S.foto = ''; S.fotoUrl = ''; pintarFoto(S); pedirEstilos(S, true); }
+      }
+      pintarTextos(S);
+    };
+    const usados = new Set(S.piezas.map(([, t], j) => (j !== i ? t.plano : '')).filter(Boolean));
+    capa.appendChild(el('div', { clase: 'ce-modal-cuerpo ce-modal-planos' },
+      el('h2', {}, 'Otra imagen del vídeo'),
+      el('p', { clase: 'ce-pista' }, 'Las de este vídeo que llevan voz (sin las que tienen letras). Gratis.'),
+      el('div', { clase: 'ce-planos gc-planos-video' },
+        el('button', { type: 'button', clase: 'ce-plano gc-sin-foto', onclick: () => elegir('') }, 'Sin foto'),
+        ...(S.planosVideo || []).map(p => el('button', { type: 'button', clase: 'ce-plano gc-plano-video', 'data-sid': p.sid,
+          title: p.texto, disabled: usados.has(p.sid), onclick: () => elegir(p.sid) }, miniPlano(S, p.sid)))),
+      el('div', { clase: 'ce-botonera' }, el('button', { type: 'button', clase: 'ce-btn', onclick: cerrarla }, 'Cancelar'))));
+    capa.addEventListener('pointerdown', ev => { if (ev.target === capa) cerrarla(); });
+    S.raiz.appendChild(capa);
+  }
+
+  /* la foto: subir o una de mis vídeos */
+
+  async function fotoComoDataUrl(S, nombre) {
+    const pases = S.opc.pases ? S.opc.pases() : '';
+    const r = await fetch(S.opc.api(S.cid, `/imagen/${encodeURIComponent(nombre)}`), { headers: pases ? { 'X-Estudio-Abiertos': pases } : {} });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const blob = await r.blob();
+    return new Promise((ok, mal) => { const l = new FileReader(); l.onload = () => ok(l.result); l.onerror = () => mal(l.error); l.readAsDataURL(blob); });
+  }
+
+  async function ponerFotoAsistente(S, nombre) {
+    S.foto = nombre;
+    S.fotoUrl = '';
+    pintarFoto(S);
+    try { S.fotoUrl = await fotoComoDataUrl(S, nombre); } catch (_) { S.fotoUrl = ''; }
+    if (S.cerrado || S.foto !== nombre) return;
+    pintarFoto(S);
+    pedirEstilos(S, true);
+  }
+
+  function pintarFoto(S) {
+    const C = S.cajaFoto;
+    if (!C) return;
+    C.textContent = '';
+    if (S.pid) {
+      C.appendChild(el('h3', {}, 'Las imágenes'));
+      C.appendChild(el('p', { clase: 'ce-pista gc-fotos-video' }, 'Salen de tu vídeo: cada imagen lleva la de su parte (en la portada, grande o de fondo según el estilo; en las demás, tenue detrás de los textos). Tócalas en la lista para cambiarlas.'));
+      if (S.fotoUrl) C.appendChild(el('div', { clase: 'gc-foto-elegida' }, el('img', { src: S.fotoUrl, alt: 'La foto de la portada' })));
+      return;
+    }
+    const o = S.opc;
+    C.appendChild(el('h3', {}, 'La imagen (si quieres)'));
+    if (S.foto) {
+      C.appendChild(el('div', { clase: 'gc-foto-elegida' },
+        S.fotoUrl ? el('img', { src: S.fotoUrl, alt: 'Tu foto' }) : el('span', { clase: 'ce-pista' }, 'Cargando la foto…'),
+        el('button', { type: 'button', clase: 'ce-btn gc-quitar-foto', onclick: () => { S.foto = ''; S.fotoUrl = ''; pintarFoto(S); pedirEstilos(S, true); } }, 'Quitar la foto')));
+    }
+    const sube = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', clase: 'ce-oculto', id: 'gc-subir-foto',
+      onchange: async ev => {
+        const f = ev.target.files[0];
+        ev.target.value = '';
+        if (!f) return;
+        S.subiendo = true;
+        decir(S, 'Subiendo la foto…');
+        try {
+          const cuerpo = new FormData();
+          cuerpo.append('imagen', f);
+          const r = await o.pedir(o.api(S.cid, '/imagen'), { method: 'POST', cuerpo });
+          if (S.cerrado) return;
+          decir(S, '');
+          await ponerFotoAsistente(S, r.nombre);
+        } catch (e) {
+          if (!S.cerrado) decir(S, `No se ha podido subir la foto: ${e.message}`);
+        } finally { S.subiendo = false; if (!S.cerrado) revisarCrear(S); }
+      } });
+    C.appendChild(el('div', { clase: 'ce-botonera' }, sube,
+      el('label', { clase: 'ce-btn gc-subir', for: 'gc-subir-foto', tabindex: '0',
+        onkeydown: ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); sube.click(); } } }, S.foto ? 'Subir otra foto' : 'Subir una foto')));
+    const videos = typeof o.videos === 'function' ? o.videos() : [];
+    if (videos.length) {
+      const rejilla = el('div', { clase: 'ce-planos gc-planos', 'aria-live': 'polite' });
+      const sel = el('select', { 'aria-label': 'De qué vídeo', clase: 'gc-video' }, ...videos.map(v => el('option', { value: v.id }, v.nombre || v.id)));
+      sel.value = S.video || videos[0].id;
+      const verPlanos = async (todos) => {
+        const pid = sel.value;
+        S.video = pid;
+        rejilla.replaceChildren(el('span', { clase: 'ce-pista' }, 'Buscando sus imágenes…'));
+        let planos;
+        try { planos = await o.planos(pid); } catch (e) { rejilla.replaceChildren(el('span', { clase: 'ce-pista malo' }, `No se han podido leer: ${e.message}`)); return; }
+        if (S.cerrado || sel.value !== pid) return;
+        rejilla.textContent = '';
+        if (!planos.length) { rejilla.appendChild(el('span', { clase: 'ce-pista' }, 'Este vídeo aún no tiene imágenes.')); return; }
+        for (const pl of (todos ? planos : planos.slice(0, 8))) {
+          const img = el('img', { alt: pl.texto || 'Plano' });
+          o.miniatura(img, pid, pl.sid);
+          rejilla.appendChild(el('button', { type: 'button', clase: 'ce-plano gc-plano', title: pl.texto || '', onclick: async () => {
+            decir(S, 'Copiando la imagen del vídeo…');
+            try {
+              const r = await o.pedir(o.api(S.cid, '/imagen/de-plano'), { method: 'POST', cuerpo: { pid, sid: pl.sid } });
+              if (S.cerrado) return;
+              decir(S, '');
+              await ponerFotoAsistente(S, r.nombre);
+            } catch (e) { if (!S.cerrado) decir(S, `No se ha podido usar esa imagen: ${e.message}`); }
+          } }, img));
+        }
+        if (!todos && planos.length > 8) {
+          rejilla.appendChild(el('button', { type: 'button', clase: 'ce-btn gc-ver-mas', onclick: () => verPlanos(true) }, `Ver las ${planos.length}`));
+        }
+      };
+      sel.addEventListener('change', () => verPlanos(false));
+      C.appendChild(el('div', { clase: 'gc-de-videos' },
+        el('b', {}, 'O una de tus vídeos'), el('small', { clase: 'ce-pista' }, ' (ya pagada: gratis)'),
+        videos.length > 1 ? sel : null, rejilla));
+      verPlanos(false);
+    }
+    C.appendChild(el('small', { clase: 'ce-pista gc-pronto' }, 'Pronto: crear la imagen con IA.'));
+  }
+
+  /* el estilo, con miniaturas reales */
+
+  /** Repinta las miniaturas tras 1,5 s sin escribir (o al momento con `ya`). */
+  function programarEstilos(S, ya) {
+    clearTimeout(S.espera);
+    if (ya) { pedirEstilos(S, true); return; }
+    if (S.cajaEstilos) {
+      const ver = S.cajaEstilos.querySelector('.gc-ver-titular');
+      if (ver) ver.hidden = false;
+    }
+    S.espera = setTimeout(() => pedirEstilos(S, true), 1500);
+  }
+
+  function pintarEstilos(S) {
+    const C = S.cajaEstilos;
+    if (!C) return;
+    C.textContent = '';
+    const hechas = Object.keys(S.minis).length;
+    const orden = S.orden.length ? S.orden : S.familias.map(f => f.n);
+    const nombre = n => (S.familias.find(f => f.n === n) || {}).nombre || `Estilo ${n}`;
+    C.appendChild(el('div', { clase: 'gc-estilos-cab' },
+      el('h3', {}, 'El estilo'),
+      el('span', { clase: 'ce-pista', role: 'status' }, S.falloMinis ? `No se han podido pintar: ${S.falloMinis}` : (hechas < orden.length ? `Pintando con tu titular (${hechas} de ${orden.length})…` : 'Con tu titular, tu foto y tus colores.')),
+      el('button', { type: 'button', clase: 'ce-mini gc-ver-titular', hidden: true, onclick: () => programarEstilos(S, true) }, 'Ver con mi titular')));
+    C.appendChild(el('div', { clase: 'gc-estilos' }, ...orden.map(n => {
+      const m = S.minis[n];
+      return el('button', { type: 'button', clase: 'gc-estilo', 'data-n': String(n), 'aria-pressed': String(n === S.familia),
+        onclick: () => { S.familia = n; S.elegidaAMano = true; pintarEstilos(S); revisarCrear(S); } },
+      el('span', { clase: 'gc-estilo-img' }, m ? el('img', { src: m.jpg, alt: `Estilo ${nombre(n)}` }) : el('span', { clase: 'gc-estilo-espera' }, '…')),
+      el('span', { clase: 'gc-estilo-nombre' }, nombre(n)), marcaFoto(n));
+    })));
+    if (S.foto && conFotoConocidos.length && S.familia && !conFotoConocidos.includes(S.familia)) {
+      C.appendChild(el('p', { clase: 'ce-pista gc-sin-hueco' }, 'Con este estilo tu foto va tenue, de fondo. Los marcados «📷 foto grande» la ponen grande.'));
+    }
+  }
+
+  async function pedirEstilos(S) {
+    if (S.cerrado || !S.cajaEstilos) return;
+    clearTimeout(S.espera);
+    if (S.parar) S.parar.abort();
+    const parar = new AbortController();
+    S.parar = parar;
+    const turno = ++S.turno;
+    S.minis = {};
+    S.falloMinis = '';
+    pintarEstilos(S);
+    const cuerpo = { que: S.que, formato: S.formato, titulo: tituloDeMuestra(S).trim(), apoyo: apoyoDeMuestra(S).trim(), foto: S.foto };
+    const sigue = () => !S.cerrado && turno === S.turno;
+    try {
+      await pedirMiniaturas(S.opc, S.cid, cuerpo, S.familias.map(f => f.n), (m, orden) => {
+        S.minis[m.n] = m;
+        S.orden = orden;
+        // sin elegir a mano, el primero del orden (con foto, uno que la lleva)
+        if (!S.elegidaAMano || !orden.includes(S.familia)) S.familia = orden[0];
+        pintarEstilos(S);
+        revisarCrear(S);
+      }, sigue, parar.signal);
+    } catch (e) {
+      if (sigue() && e.name !== 'AbortError') { S.falloMinis = e.message; pintarEstilos(S); }
+    }
+  }
+
+  /* crear */
+
+  function faltaParaCrear(S) {
+    if (S.escribiendo) return 'Esperando a la IA…';
+    if (S.subiendo) return 'Subiendo la foto…';
+    if (!S.familia) return 'Elige un estilo.';
+    if (S.pid) {
+      if (!S.planosVideo) return 'Mirando el vídeo…';
+      if (!S.videoVale) return 'Elige un vídeo con imágenes con voz (o «No: lo escribo yo»).';
+      if (!S.piezas) return 'Pulsa «Escríbelo por mí desde el vídeo».';
+      if (S.que !== 'carrusel' && !S.titulo.trim()) return 'Escribe el titular.';
+      return '';
+    }
+    if (S.que !== 'carrusel') return S.titulo.trim() ? '' : 'Escribe el titular (o el tema y «Escríbelo por mí»).';
+    if (S.modo === 'tema') return S.piezas ? '' : 'Escribe el tema y pulsa «Escríbelo por mí» (o «Ya tengo el texto»).';
+    return S.texto.trim() ? '' : 'Pega o escribe tu texto.';
+  }
+
+  /** Un mensaje junto a «Crear» (un fallo, «textos escritos»…); se va al escribir. */
+  function decir(S, texto) {
+    S.mensaje = texto || '';
+    revisarCrear(S);
+  }
+
+  function revisarCrear(S) {
+    if (!S.bCrear) return;
+    const falta = faltaParaCrear(S);
+    S.bCrear.disabled = !!falta || S.creando;
+    if (S.bAtras) S.bAtras.disabled = S.escribiendo || S.creando;
+    S.pistaCrear.textContent = S.creando ? 'Creando…' : (S.mensaje || falta);
+  }
+
+  async function crearYa(S) {
+    if (faltaParaCrear(S) || S.creando) return;
+    S.creando = true;
+    revisarCrear(S);
+    const cuerpo = { que: S.que, familia: S.familia, formato: S.formato, foto: S.foto };
+    if (S.pid) {
+      cuerpo.pid = S.pid;
+      cuerpo.piezas = S.que === 'carrusel' ? S.piezas
+        : [['portada', Object.assign({}, S.piezas[0][1], { titulo: S.titulo.trim(), apoyo: S.apoyo.trim() })]];
+    } else if (S.que !== 'carrusel') cuerpo.piezas = [['portada', { titulo: S.titulo.trim(), apoyo: S.apoyo.trim() }]];
+    else if (S.modo === 'tema') cuerpo.piezas = S.piezas;
+    else cuerpo.texto = S.texto;
+    let r;
+    try {
+      r = await S.opc.pedir(S.opc.api(S.cid, '/capas/crear'), { method: 'POST', cuerpo });
+    } catch (e) {
+      S.creando = false;
+      if (!S.cerrado) { revisarCrear(S); decir(S, `No se ha podido crear: ${e.message}`); }
+      return;
+    }
+    if (S.cerrado) return;
+    const avisos = (r.avisos || []).concat(S.avisosIA || []);
+    // lo elegido, para «← Cambiar tema, foto o estilo»
+    const desdeCrear = {};
+    for (const k of ['que', 'formato', 'titulo', 'apoyo', 'tema', 'texto', 'modo', 'cuantas', 'piezas', 'piezasDe', 'avisosIA',
+      'foto', 'fotoUrl', 'familia', 'elegidaAMano', 'sobre', 'video', 'pid', 'planosVideo', 'videoVale', 'videoTitulo']) desdeCrear[k] = S[k];
+    S.cerrar();
+    await abrir(Object.assign({}, S.opc, {
+      pieza: null, duplicar: false, docInicial: r.doc, sencillo: true, nueva: true, que: S.que, retomar: null, desdeCrear,
+      avisoInicial: avisos.length ? avisos.join(' ') : '',
+    }));
+    if (ED && !avisos.length) avisoPantalla('¡Listo! Toca un texto para cambiarlo y pulsa «Guardar».');
+  }
+
+
   window.EditorCapas = {
-    abrir, version: 1, _estado: () => ED,
+    abrir, crear, version: 1, _estado: () => ED, _asistente: () => ASISTENTE,
     // para pasos/prueba_graficas_editor.py: que la pantalla haga las mismas cuentas que el servidor
     _cuentas: { fueraDeLamina, textoDeLamina, fondoTapado, avisoFondoATodas, nombrarLaminas, f6, luz, tintaPara, coloresFinales, resolver, cssColor, cssRelleno, cssBorde, cssRadio, cssSombras, cssCaja,
       LIMITES, CAMPOS_DE_MUESTRA },

@@ -10221,14 +10221,14 @@ def portada_del_guion(navegador, datos):
 @escenario
 def graficas(navegador, datos):
     """graficas-1 (05-11-2026): el Kit de marca en los Ajustes del proyecto,
-    «+ Nueva gráfica» con las 14 plantillas, guardar, descargar, y en el móvil."""
+    «+ Nueva gráfica» con todas las plantillas, guardar, descargar, y en el móvil."""
     api = datos["api"]
     r, d = api.post("/api/clientes", {"nombre": "Cliente Gráficas"})
     ok(r.status_code in (200, 201), "un proyecto para probar")
     cid = d.get("id") or (d.get("cliente") or {}).get("id")
     pg = Pagina(navegador, datos)
     pg.js(f"elegirCliente({json.dumps(cid)});")
-    ok(pg.esperar(".nueva-grafica", segundos=15), "el proyecto ofrece «+ Nueva gráfica»")
+    ok(pg.esperar(".crear-grafica", segundos=15), "el proyecto ofrece «+ Crear gráfica»")
     ok(pg.esperar(".seccion-graficas", "Todavía no hay gráficas", 15), "y dice que aún no hay piezas")
     pg.js(f"abrirAjustesProyecto({json.dumps(cid)});")
     ok(pg.esperar(".ajustes-kit-marca .guardar-kit", segundos=15), "el Kit de marca está en los Ajustes")
@@ -10242,9 +10242,13 @@ def graficas(navegador, datos):
     ok(((kit.get("kit") or {}).get("colores") or {}).get("principal") == "#FF5A00", "«Guardar el kit» lo guarda")
     pg.captura("kit_de_marca")
     pg.js("cerrarAjustesProyecto();")
-    pg.pulsar(".nueva-grafica", "+ Nueva gráfica")
+    pg.pulsar(".crear-grafica", "+ Crear gráfica")
+    pg.pulsar("#crear-grafica .gc-avanzado .nueva-grafica", "Editor clásico")
     ok(pg.esperar(".dialogo-grafica .elige-diseno", segundos=15), "se abre el editor")
-    ok(pg.p.locator(".elige-diseno").count() == 14, "con las 14 plantillas")
+    # tantas como el catálogo (eran 14; graficas-3c-extras trae la 15 y la 16)
+    _r, cat_graf = datos["api"].get("/api/graficas/catalogo")
+    n_plantillas = len(cat_graf.get("plantillas", []))
+    ok(n_plantillas >= 16 and pg.p.locator(".elige-diseno").count() == n_plantillas, f"con las {n_plantillas} plantillas")
     ok(pg.p.locator(".form-graf select[aria-label='Red y tamaño'] option").count() == 8, "y los 8 tamaños")
     ok(pg.p.input_value("[data-campo-graf=marca]") == "Cliente Gráficas", "la marca sale del proyecto")
     pg.p.wait_for_function("() => { const i = document.querySelector('.vista-graf'); return i && i.complete && i.naturalWidth > 0; }", timeout=40000)
@@ -10327,8 +10331,9 @@ def graficas(navegador, datos):
     pg = Pagina(navegador, datos, ancho=390, alto=844, nombre="movil")
     pg.js("document.documentElement.dataset.tema = 'claro';")
     pg.js(f"elegirCliente({json.dumps(cid)});")
-    ok(pg.esperar(".nueva-grafica", segundos=15), "en el móvil")
-    pg.pulsar(".nueva-grafica", "+ Nueva gráfica")
+    ok(pg.esperar(".crear-grafica", segundos=15), "en el móvil")
+    pg.pulsar(".crear-grafica", "+ Crear gráfica")
+    pg.pulsar("#crear-grafica .gc-avanzado .nueva-grafica", "Editor clásico")
     ok(pg.esperar(".dialogo-grafica .elige-diseno", segundos=15), "el editor abre")
     pg.p.wait_for_function("() => { const i = document.querySelector('.vista-graf'); return i && i.complete && i.naturalWidth > 0; }", timeout=40000)
     ancho = pg.p.evaluate("() => document.querySelector('.dialogo-grafica').scrollWidth")

@@ -26650,6 +26650,12 @@ def _contexto_carrusel(cid, peticion):
     return G, GRAFICAS_CARRUSEL, kit, logo, oscuro, marca
 
 
+def _imagen_de_graficas(cid):
+    """src -> ruta de una imagen de Gráficas de este proyecto (para medir la foto de fondo)."""
+    G = _graficas()
+    return lambda nombre: G.ruta_imagen(raiz_proyectos(), cid, nombre)
+
+
 def _entero(valor, que):
     if type(valor) is not int:
         raise ErrorApi(400, f"{que} no vale")
@@ -26676,8 +26682,10 @@ def graficas_lamina_carrusel(cid: str, peticion: Request, cuerpo: dict = Body(de
         doc = _por_capas(G._con_turno, lambda p: K.nueva_lamina(p, cuerpo.get("doc"), donde, n, tipo, kit, logo, oscuro, marca))
     else:
         i = _entero(cuerpo.get("lamina", 0), "esa lámina")
+        avisos = []
         doc = _por_capas(G._con_turno, lambda p: K.montar_lamina(p, cuerpo.get("doc"), i, n, tipo, kit, logo, oscuro,
-                                                                 cuerpo.get("textos"), marca))
+                                                                 cuerpo.get("textos"), marca, avisos, _imagen_de_graficas(cid)))
+        return {"doc": doc, "avisos": avisos}
     return {"doc": doc}
 
 
@@ -26687,7 +26695,10 @@ def graficas_montar_todas(cid: str, peticion: Request, cuerpo: dict = Body(defau
     G, K, kit, logo, oscuro, marca = _contexto_carrusel(cid, peticion)
     cuerpo = cuerpo or {}
     n = _entero(cuerpo.get("familia"), "esa familia")
-    return {"doc": _por_capas(G._con_turno, lambda p: K.montar_todas(p, cuerpo.get("doc"), n, kit, logo, oscuro, marca))}
+    avisos = []
+    doc = _por_capas(G._con_turno, lambda p: K.montar_todas(p, cuerpo.get("doc"), n, kit, logo, oscuro, marca, avisos,
+                                                            _imagen_de_graficas(cid)))
+    return {"doc": doc, "avisos": avisos}
 
 
 @app.post("/api/graficas/{cid}/capas/partir")
@@ -26701,12 +26712,416 @@ def graficas_partir_texto(cid: str, peticion: Request, cuerpo: dict = Body(defau
     return {"doc": doc, "avisos": avisos}
 
 
+@app.post("/api/graficas/{cid}/capas/lote", status_code=202)
+def graficas_lote(cid: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """Carruseles en lote (graficas-3c-extras): una lista (separada por ---) o
+    un CSV, y cada uno se guarda como pieza nueva. Sin IA y gratis. Es un
+    trabajo con barra (se sigue en `.../capas/trabajo/{id}`, como un guardado)."""
+    G, K, kit, logo, oscuro, marca = _contexto_carrusel(cid, peticion)
+    _G, _C, raiz, _kit, _logo, _oscuro = _contexto_capas(cid, peticion)
+    import graficas_lote as LOTE_GRAF  # noqa: E402,PLC0415
+    cuerpo = cuerpo or {}
+    n = _entero(cuerpo.get("familia"), "esa familia")
+    formato = str(cuerpo.get("formato") or G.FORMATO_DEFECTO)
+    entradas = _por_graficas(LOTE_GRAF.leer, cuerpo.get("texto"))
+    _por_graficas(K.familia, n)
+    _por_graficas(G.formato, formato)
+    ahora = time.time()
+    with _CERROJO_TRABAJOS_CAPAS:
+        # los trabajos acabados hace más de una hora se olvidan (como en _guardar_capas)
+        for viejo in [t for t, v in _TRABAJOS_CAPAS.items() if v["fin"] and ahora - v["fin"] > _VIDA_TRABAJO_CAPAS]:
+            del _TRABAJOS_CAPAS[viejo]
+        if any(v["cid"] == cid and v.get("lote") and not v["fin"] for v in _TRABAJOS_CAPAS.values()):
+            raise ErrorApi(409, "ya se está haciendo una tanda de carruseles en este proyecto: espera a que termine")
+        tid = secrets.token_hex(8)
+        trabajo = {"id": tid, "cid": cid, "pieza": "", "lote": True, "estado": "pintando", "hechas": 0,
+                   "total": len(entradas), "resultado": None, "error": "", "codigo": 0, "fin": 0}
+        _TRABAJOS_CAPAS[tid] = trabajo
+    hechos = []
+
+    def avisar(hechas, total):
+        trabajo.update(hechas=hechas, total=total)
+
+    def correr():
+        try:
+            LOTE_GRAF.hacer(raiz, cid, entradas, n, formato, G._con_turno, kit, logo, oscuro, marca, avisar, hechos)
+            trabajo.update(estado="listo", resultado={"piezas": hechos})
+        except Exception as fallo:                          # noqa: BLE001
+            # lo hecho se queda guardado: se dice cuántos salieron
+            trabajo.update(estado="error", resultado={"piezas": hechos}, codigo=400 if isinstance(fallo, G.ErrorGraficas) else 500,
+                           error=f"{fallo} ({len(hechos)} de {len(entradas)} carruseles ya están guardados)")
+        finally:
+            trabajo["fin"] = time.time()
+    threading.Thread(target=correr, name=f"lote-{tid}", daemon=True).start()
+    return JSONResponse({"trabajo": tid, "total": len(entradas)}, status_code=202)
+
+
+@app.post("/api/graficas/{cid}/capas/foto-fondo")
+def graficas_foto_fondo(cid: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """La foto de fondo de una imagen del carrusel (graficas-desde-video): `src`
+    pone o cambia la foto (tenue, con la opacidad que deja leer los textos);
+    sin `src`, la quita. No guarda nada. -> {doc, avisos}"""
+    G, K, kit, _logo, _oscuro, _marca = _contexto_carrusel(cid, peticion)
+    cuerpo = cuerpo or {}
+    i = _entero(cuerpo.get("lamina", 0), "esa lámina")
+    src = str(cuerpo.get("src") or "")
+    if not src:
+        return {"doc": _por_graficas(K.quitar_foto_fondo, cuerpo.get("doc"), i), "avisos": []}
+    if not G.ruta_imagen(raiz_proyectos(), cid, src):
+        raise ErrorApi(404, "esa foto no está en este proyecto")
+    doc, avisos = _por_graficas(K.poner_foto_fondo, cuerpo.get("doc"), i, src, kit, _imagen_de_graficas(cid))
+    return {"doc": doc, "avisos": avisos}
+
+
+@app.post("/api/graficas/{cid}/capas/historias")
+def graficas_historias(cid: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """«Hacer también las historias»: el mismo carrusel en 9:16 (no se guarda:
+    la pantalla lo abre como pieza nueva). Gratis, sin IA."""
+    G, K, kit, logo, oscuro, marca = _contexto_carrusel(cid, peticion)
+    avisos = []
+    doc = _por_capas(G._con_turno, lambda p: K.historias(p, (cuerpo or {}).get("doc"), kit, logo, oscuro, marca, avisos,
+                                                         _imagen_de_graficas(cid)))
+    return {"doc": doc, "avisos": avisos}
+
+
 @app.post("/api/graficas/{cid}/capas/nota")
 def graficas_nota_carrusel(cid: str, peticion: Request, cuerpo: dict = Body(default=None)):
     """La nota del carrusel (sin IA): portada, segunda portada, una idea por
     lámina, número, cierre, textos alternativos y textos de muestra."""
-    _G, K, _kit, _logo, _oscuro, _marca = _contexto_carrusel(cid, peticion)
-    return {"nota": _por_capas(K.avisos_del_carrusel, (cuerpo or {}).get("doc"))}
+    _G, K, kit, _logo, _oscuro, _marca = _contexto_carrusel(cid, peticion)
+    return {"nota": _por_capas(K.avisos_del_carrusel, (cuerpo or {}).get("doc"), kit, _imagen_de_graficas(cid))}
+
+
+# --- «+ Crear» y «Escríbelo por mí» (rama graficas-facil, 26-11-2026;
+# pasos/graficas_crear.py y pasos/graficas_escribir.py). Nada gasta dinero:
+# los textos van por el cupo de Claude (CLI) y lo demás solo pinta.
+
+#: Miniaturas de estilo ya pintadas: (cid, que, formato, titulo, apoyo, foto, kit, n) -> JPG.
+_MINIATURAS_GRAF = {}
+_MINIATURAS_GRAF_TOPE = 400
+_CERROJO_MINIATURAS_GRAF = threading.Lock()
+
+
+def _formato_de_crear(valor):
+    """El tamaño de «+ Crear»: None (el de cada tipo) o uno del catálogo; otra cosa, 400."""
+    if valor in (None, ""):
+        return None
+    if not isinstance(valor, str):
+        raise ErrorApi(400, "ese tamaño no existe")
+    _por_graficas(_graficas().formato, valor)
+    return valor
+
+
+def _negocio_para_escribir(cid):
+    """La ficha del negocio en texto (nombre y reglas) para «Escríbelo por mí», o ""."""
+    try:
+        crudo = PASOS_MODULOS.dominios.de_cliente(cid) if PASOS_MODULOS is not None else None
+    except Exception:                                       # noqa: BLE001
+        crudo = None
+    if not crudo:
+        return ""
+    reglas = [str(r.get("texto") or r.get("regla") or "") for r in crudo.get("reglas") or [] if isinstance(r, dict)]
+    return "\n".join([f"Negocio: {crudo.get('nombre') or ''}"] + [f"- {r}" for r in reglas if r.strip()])[:2500]
+
+
+@app.post("/api/graficas/{cid}/escribir", status_code=202)
+def graficas_escribir(cid: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """«Escríbelo por mí»: Claude (cupo de la membresía, sin dinero) escribe los
+    textos de una publicación, historia o carrusel desde un tema y la ficha del
+    negocio; el servidor aplica sus reglas (tipos, cifras, precios). Siempre
+    como trabajo con barra (`.../capas/trabajo/{id}`): el CLI puede pasar de
+    los 60 s del proxy. Uno a la vez por proyecto."""
+    _ficha_de_graficas(cid, peticion)
+    import graficas_escribir as ESCRIBIR_GRAF  # noqa: E402,PLC0415
+    cuerpo = cuerpo or {}
+    que, tema, cuantas = str(cuerpo.get("que") or ""), str(cuerpo.get("tema") or ""), cuerpo.get("cuantas")
+    # lo que se puede comprobar ya, sin esperar a Claude
+    if que not in ESCRIBIR_GRAF.QUE:
+        raise ErrorApi(400, "¿una publicación, un carrusel o una historia?")
+    # «Crear desde un vídeo» (graficas-desde-video): el tema es el vídeo
+    pid = str(cuerpo.get("pid") or "")
+    video = _planos_de_video_graficas(cid, pid, peticion) if pid else None
+    if video is not None and len(video["planos"]) < _desde_video().MIN_PLANOS:
+        raise ErrorApi(400, "este vídeo no tiene imágenes con narración suficientes: elige otro")
+    if video is None and len(" ".join(tema.split())) < 3:
+        raise ErrorApi(400, "escribe de qué trata (una frase basta)")
+    negocio = _negocio_para_escribir(cid)
+    # lo que el dueño cuenta en «Sobre tu negocio» (qué vende y cómo habla): fuente como la ficha
+    sobre = " ".join(str(cuerpo.get("sobre") or "").split())[:600]
+    if sobre:
+        negocio = f"{negocio}\nLo que cuenta el dueño: {sobre}".strip()
+    ahora = time.time()
+    with _CERROJO_TRABAJOS_CAPAS:
+        for viejo in [t for t, v in _TRABAJOS_CAPAS.items() if v["fin"] and ahora - v["fin"] > _VIDA_TRABAJO_CAPAS]:
+            del _TRABAJOS_CAPAS[viejo]
+        if any(v["cid"] == cid and v.get("escribir") and not v["fin"] for v in _TRABAJOS_CAPAS.values()):
+            raise ErrorApi(409, "ya se están escribiendo unos textos en este proyecto: espera a que terminen")
+        tid = secrets.token_hex(8)
+        # el «avance» que el CLI mira para cancelar en el acto (cerrar «+ Crear»)
+        avance = _AvanceEscribir()
+        trabajo = {"id": tid, "cid": cid, "pieza": "", "escribir": True, "estado": "pintando", "hechas": 0,
+                   "total": 1, "resultado": None, "error": "", "codigo": 0, "fin": 0, "avance": avance}
+        _TRABAJOS_CAPAS[tid] = trabajo
+
+    def llamar(instruccion):
+        if avance.cancelado:
+            raise RuntimeError("cancelado")
+        if str(os.environ.get("ESTUDIO_SIMULAR", "")).strip().lower() in ("1", "si", "true"):
+            if os.environ.get("ESTUDIO_SIMULAR_ESPERA"):
+                # para probar «cerrar cancela» (solo en pruebas)
+                time.sleep(float(os.environ["ESTUDIO_SIMULAR_ESPERA"]))
+                if avance.cancelado:
+                    raise RuntimeError("cancelado")
+            return (_desde_video().simulado(instruccion) if video is not None else ESCRIBIR_GRAF.simulado(instruccion))
+        import cli_claude  # noqa: PLC0415
+        respuesta, _sobre = cli_claude.ejecutar(
+            instruccion, modelo=os.environ.get("ESTUDIO_GRAFICAS_MODELO") or "sonnet",
+            esfuerzo=os.environ.get("ESTUDIO_GRAFICAS_ESFUERZO") or "low", cwd=str(raiz_proyectos()),
+            base_tiempo_s=120, tiempo_max_s=240, extra=["--no-session-persistence"], para="Gráficas: escribir",
+            avance=avance,
+            sistema="Eres un redactor de redes sociales de un negocio peruano. Escribes claro y corto, "
+                    "y nunca inventas datos, cifras, precios ni opiniones de clientes.")
+        return respuesta
+
+    def correr():
+        try:
+            if video is not None:
+                piezas, avisos = _desde_video().escribir(que, video["titulo"], video["planos"], negocio, cuantas, llamar)
+                extra = {"pid": pid}
+            else:
+                piezas, avisos = ESCRIBIR_GRAF.escribir(que, tema, negocio, cuantas, llamar)
+                extra = {}
+            if not trabajo["fin"]:
+                trabajo.update(estado="listo", hechas=1,
+                               resultado=dict({"piezas": [[t, x] for t, x in piezas], "avisos": avisos}, **extra))
+        except Exception as fallo:                          # noqa: BLE001
+            texto = str(fallo)
+            if "limit" in texto.lower() or "cupo" in texto.lower():
+                texto = f"Se ha agotado el cupo de Claude: escribe los textos tú o prueba más tarde ({texto[:160]})"
+            if not trabajo["fin"]:
+                trabajo.update(estado="error", error=texto[:400], codigo=400)
+        finally:
+            trabajo["fin"] = trabajo["fin"] or time.time()
+    threading.Thread(target=correr, name=f"escribir-{tid}", daemon=True).start()
+    return JSONResponse({"trabajo": tid, "total": 1}, status_code=202)
+
+
+class _AvanceEscribir:
+    """Lo que el CLI mira para cortar en el acto (`cli_claude`: `cancelado` y `al_cancelar`)."""
+
+    def __init__(self):
+        self.cancelado = False
+        self.al_cancelar = None
+
+    def cortar(self):
+        self.cancelado = True
+        if callable(self.al_cancelar):
+            try:
+                self.al_cancelar()
+            except Exception:                               # noqa: BLE001
+                pass
+
+
+@app.delete("/api/graficas/{cid}/escribir/{tid}")
+def graficas_escribir_cancelar(cid: str, tid: str, peticion: Request):
+    """Cerrar «+ Crear» mientras Claude escribe: se corta el CLI y el proyecto
+    queda libre para otro «Escríbelo por mí»."""
+    _ficha_de_graficas(cid, peticion)
+    trabajo = _TRABAJOS_CAPAS.get(str(tid))
+    if not trabajo or trabajo["cid"] != cid or not trabajo.get("escribir"):
+        raise ErrorApi(404, "ese trabajo no está")
+    if not trabajo["fin"]:
+        trabajo.update(estado="error", error="cancelado", codigo=499, fin=time.time())
+        trabajo["avance"].cortar()
+    return {"ok": True}
+
+
+def _desde_video():
+    import graficas_desde_video as DESDE_VIDEO  # noqa: E402,PLC0415
+    return DESDE_VIDEO
+
+
+#: Los planos permitidos de cada vídeo: (pid, fecha del estado) -> {titulo, planos}.
+_PLANOS_VIDEO_GRAF = {}
+
+
+def _planos_de_video_graficas(cid, pid, peticion):
+    """Los planos de un vídeo DE ESTE proyecto que «Crear desde un vídeo» puede
+    usar (con imagen y narración; sin cartelas ni repetidas). Solo lee: nada de
+    params ni firmas (regla 1). 404 si es de un proyecto con clave cerrado; 403
+    si es de otro proyecto."""
+    _ficha_de_graficas(cid, peticion)
+    if PASOS_MODULOS is None:
+        raise ErrorApi(503, "los vídeos no se pueden leer ahora")
+    ctx = _ctx_publicable(pid, peticion)
+    if _cliente_del_video(ctx.proyecto) != cid:
+        raise ErrorApi(403, "ese vídeo es de otro proyecto")
+    try:
+        sello = os.path.getmtime(os.path.join(ctx.proyecto.raiz, "estado.json"))
+    except OSError:
+        sello = 0
+    clave = (pid, sello)
+    hecho = _PLANOS_VIDEO_GRAF.get(clave)
+    if hecho is None:
+        plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+        planos = _desde_video().planos_permitidos(plan, _imagenes_de_planos(ctx, plan))
+        titulo = str((ctx.proyecto.config or {}).get("nombre") or plan.get("titulo") or pid)
+        hecho = {"titulo": " ".join(titulo.split())[:120], "planos": planos}
+        if len(_PLANOS_VIDEO_GRAF) > 60:
+            _PLANOS_VIDEO_GRAF.clear()
+        _PLANOS_VIDEO_GRAF[clave] = hecho
+    return hecho
+
+
+@app.get("/api/graficas/{cid}/videos/{pid}/planos")
+def graficas_planos_de_video(cid: str, pid: str, peticion: Request):
+    """Lo que «Crear desde un vídeo» puede usar de ese vídeo: sus planos con
+    imagen y narración (id y la frase), y si llegan al mínimo."""
+    video = _planos_de_video_graficas(cid, pid, peticion)
+    minimo = _desde_video().MIN_PLANOS
+    return {"titulo": video["titulo"], "minimo": minimo, "vale": len(video["planos"]) >= minimo,
+            "planos": [{"sid": p["sid"], "texto": p["narracion"][:140]} for p in video["planos"]]}
+
+
+@app.post("/api/graficas/{cid}/capas/miniaturas")
+def graficas_miniaturas(cid: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """Las miniaturas de «Estilo» del «+ Crear»: la portada de hasta 4 familias
+    pintada pequeña con tu titular, tu foto y tu Kit (un turno del navegador
+    por tanda, y en cache). {que, formato?, titulo, apoyo?, foto?, familias}"""
+    G, K, kit, logo, oscuro, marca = _contexto_carrusel(cid, peticion)
+    _G, _C, raiz, _kit, _logo, _oscuro = _contexto_capas(cid, peticion)
+    import base64  # noqa: PLC0415
+    import graficas_crear as CREAR_GRAF  # noqa: E402,PLC0415
+    cuerpo = cuerpo or {}
+    que, formato = str(cuerpo.get("que") or ""), _formato_de_crear(cuerpo.get("formato"))
+    titulo = " ".join(str(cuerpo.get("titulo") or "").split())[:90]
+    apoyo = " ".join(str(cuerpo.get("apoyo") or "").split())[:140]
+    foto = str(cuerpo.get("foto") or "")
+    familias = cuerpo.get("familias")
+    if not isinstance(familias, list) or not familias or len(familias) > CREAR_GRAF.MAX_POR_TANDA:
+        raise ErrorApi(400, f"pide de 1 a {CREAR_GRAF.MAX_POR_TANDA} estilos por tanda")
+    for n in familias:
+        _por_graficas(K.familia, n if type(n) is int else -1)
+    if foto and not G._RE_IMAGEN.fullmatch(foto):
+        raise ErrorApi(400, "esa foto no está")
+    clave_kit = json.dumps(kit or {}, sort_keys=True, ensure_ascii=False)
+    salida, faltan = [], []
+    for n in familias:
+        clave = (cid, que, formato, titulo, apoyo, foto, clave_kit, marca, n)
+        with _CERROJO_MINIATURAS_GRAF:
+            jpg = _MINIATURAS_GRAF.get(clave)
+        if jpg is None:
+            faltan.append((n, clave))
+        salida.append([n, clave, jpg])
+
+    def pintar(p):
+        hechas = {}
+        for n, clave in faltan:
+            hechas[clave] = CREAR_GRAF.miniatura(p, n, que, formato, titulo, apoyo, foto, kit, logo, oscuro, marca,
+                                                 lambda nombre: G.ruta_imagen(raiz, cid, nombre))
+        return hechas
+    if faltan:
+        hechas = _por_graficas(G._con_turno, pintar)
+        with _CERROJO_MINIATURAS_GRAF:
+            for clave, jpg in hechas.items():
+                _MINIATURAS_GRAF[clave] = jpg
+            while len(_MINIATURAS_GRAF) > _MINIATURAS_GRAF_TOPE:
+                _MINIATURAS_GRAF.pop(next(iter(_MINIATURAS_GRAF)))
+        salida = [[n, clave, jpg or hechas.get(clave)] for n, clave, jpg in salida]
+    nombres = {f["n"]: f["nombre"] for f in K.catalogo()["familias"]}
+    return {"miniaturas": [{"n": n, "nombre": nombres.get(n, f"Estilo {n}"),
+                            "jpg": "data:image/jpeg;base64," + base64.b64encode(jpg).decode("ascii")}
+                           for n, _clave, jpg in salida],
+            "orden": CREAR_GRAF.orden_de_familias(bool(foto) or cuerpo.get("con_foto_primero") is True),
+            "con_foto": list(CREAR_GRAF.CON_FOTO_GRANDE)}
+
+
+@app.post("/api/graficas/{cid}/capas/crear")
+def graficas_crear(cid: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """La pieza del «+ Crear», sin guardar (el editor la abre en el modo
+    sencillo): {que, familia, formato?, piezas? | texto?, foto?}. Con `piezas`,
+    las de «Escríbelo por mí»; con `texto`, como «Partir un texto»."""
+    G, K, kit, logo, oscuro, marca = _contexto_carrusel(cid, peticion)
+    import graficas_crear as CREAR_GRAF  # noqa: E402,PLC0415
+    cuerpo = cuerpo or {}
+    que = str(cuerpo.get("que") or "")
+    n = _entero(cuerpo.get("familia"), "esa familia")
+    piezas = cuerpo.get("piezas")
+    if not isinstance(piezas, list) or not piezas:
+        texto = str(cuerpo.get("texto") or "")
+        if not texto.strip():
+            raise ErrorApi(400, "escribe de qué trata (o pulsa «Escríbelo por mí»)")
+        piezas, _avisos = _por_graficas(K.partir, texto)
+    else:
+        piezas = [(str(p[0]), dict(p[1])) for p in piezas if isinstance(p, list) and len(p) == 2 and isinstance(p[1], dict)]
+    # «Crear desde un vídeo»: el plano y el texto alternativo de cada imagen
+    planos = [str(t.pop("plano", "") or "") for _tipo, t in piezas]
+    alts = [" ".join(str(t.pop("alt", "") or "").split())[:400] for _tipo, t in piezas]
+    for _tipo, t in piezas:
+        for k in [k for k in t if k.startswith("_")]:
+            t.pop(k)
+    foto = str(cuerpo.get("foto") or "")
+    formato = _formato_de_crear(cuerpo.get("formato"))
+    copias = {}
+    pid = str(cuerpo.get("pid") or "")
+    if pid:
+        # las mismas comprobaciones que «imagen/de-plano»: vídeo de ESTE proyecto
+        # (y abierto), y solo planos de su lista permitida (plan v3, punto 1)
+        video = _planos_de_video_graficas(cid, pid, peticion)
+        permitidos = {p["sid"]: p["ruta"] for p in video["planos"]}
+        for sid in {s for s in planos if s}:
+            if sid not in permitidos:
+                raise ErrorApi(400, "ese plano no se puede usar (no tiene imagen, o lleva sus propias letras)")
+        medidas = _por_graficas(G.formato, formato or CREAR_GRAF.FORMATO_DE.get(que, "v45"))
+        lado = max(medidas["W"], medidas["H"])
+        for sid in {s for s in planos if s}:
+            try:
+                with open(permitidos[sid], "rb") as fh:
+                    contenido = fh.read()
+            except OSError:
+                raise ErrorApi(409, "una imagen de ese vídeo ya no está (¿se rehízo?): vuelve a pulsar «Escríbelo por mí»")
+            copias[sid] = _por_graficas(G.guardar_imagen, raiz_proyectos(), cid, contenido, lado)
+        if planos and planos[0]:
+            foto = copias[planos[0]]
+    elif any(planos):
+        planos = [""] * len(planos)                         # sin vídeo, un «plano» no vale nada
+    imagen_de = _imagen_de_graficas(cid)
+    import graficas_capas as _CAPAS  # noqa: PLC0415
+    alt_de_textos = _CAPAS.alt_de_textos
+
+    def hacer(p):
+        doc, avisos = CREAR_GRAF.crear(p, que, n, formato, piezas, foto, kit, logo, oscuro, marca, "", imagen_de)
+        for i, lam in enumerate(doc["laminas"]):
+            if i < len(alts) and alts[i]:
+                lam["alt"] = alts[i]
+            elif pid and not lam.get("alt"):
+                # desde un vídeo, ninguna imagen sin su texto alternativo: el de sus textos
+                lam["alt"] = alt_de_textos(doc, i)
+            if i > 0 and i < len(planos) and planos[i] in copias:
+                doc, mas = K.poner_foto_fondo(doc, i, copias[planos[i]], kit, imagen_de)
+                avisos += mas
+        return doc, avisos
+    doc, avisos = _por_capas(G._con_turno, hacer)
+    return {"doc": doc, "avisos": avisos}
+
+
+@app.get("/api/graficas/iconos")
+def graficas_iconos():
+    """Los iconos que se pueden poner en una lámina (graficas-3c-extras): id,
+    nombre y sus trazos. Iconos de Lucide (ISC) y unos propios; sin marcas."""
+    import graficas_iconos as ICONOS_GRAF  # noqa: E402,PLC0415
+    return {"iconos": ICONOS_GRAF.catalogo()}
+
+
+@app.post("/api/graficas/{cid}/qr", status_code=201)
+def graficas_qr(cid: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """Un QR con tu WhatsApp o tu web (graficas-3c-extras), hecho aquí con
+    segno, sin salir a internet. Se guarda como una imagen más. Gratis."""
+    _ficha_de_graficas(cid, peticion)
+    import graficas_qr as QR_GRAF  # noqa: E402,PLC0415
+    cuerpo = cuerpo or {}
+    return _por_graficas(QR_GRAF.hacer, raiz_proyectos(), cid, str(cuerpo.get("tipo") or ""), cuerpo.get("valor"),
+                         cuerpo.get("mensaje") or "")
 
 
 @app.get("/api/graficas/{cid}/logo/{variante}")

@@ -386,15 +386,23 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `GET` | `/api/dominios` | El negocio general y las fichas de los clientes (Etapa Foto C). |
 | `GET` | `/api/graficas/carrusel/catalogo` | Las familias (una por plantilla) y los tipos de lámina. |
 | `GET` | `/api/graficas/catalogo` | — |
+| `GET` | `/api/graficas/iconos` | Los iconos que se pueden poner en una lámina (graficas-3c-extras): id, |
 | `GET` | `/api/graficas/tipografia/{fichero}` | Una letra de la lista, para que el editor escriba con la misma que el PNG. |
 | `POST` | `/api/graficas/{cid}/capas` | Una pieza nueva que nace en capas (un carrusel, como trabajo: 202). |
+| `POST` | `/api/graficas/{cid}/capas/crear` | La pieza del «+ Crear», sin guardar (el editor la abre en el modo |
+| `POST` | `/api/graficas/{cid}/capas/foto-fondo` | La foto de fondo de una imagen del carrusel (graficas-desde-video): `src` |
+| `POST` | `/api/graficas/{cid}/capas/historias` | «Hacer también las historias»: el mismo carrusel en 9:16 (no se guarda: |
 | `POST` | `/api/graficas/{cid}/capas/lamina` | Una lámina de un carrusel: `donde` (posición) añade una nueva del `tipo` |
+| `POST` | `/api/graficas/{cid}/capas/lote` | Carruseles en lote (graficas-3c-extras): una lista (separada por ---) o |
+| `POST` | `/api/graficas/{cid}/capas/miniaturas` | Las miniaturas de «Estilo» del «+ Crear»: la portada de hasta 4 familias |
 | `POST` | `/api/graficas/{cid}/capas/montar` | «Volver a montar» y «Empezar de»: la plantilla en el tamaño pedido, en |
 | `POST` | `/api/graficas/{cid}/capas/montar-todas` | «Volver a montar a todas» con una familia (las «En blanco» no se tocan). |
 | `POST` | `/api/graficas/{cid}/capas/nota` | La nota del carrusel (sin IA): portada, segunda portada, una idea por |
 | `POST` | `/api/graficas/{cid}/capas/partir` | «Partir un texto en láminas», sin IA: cada párrafo, una lámina. |
 | `GET` | `/api/graficas/{cid}/capas/trabajo/{tid}` | Cómo va el guardado de un carrusel: láminas hechas, y al acabar lo que |
 | `POST` | `/api/graficas/{cid}/capas/vista` | La vista de una pieza en capas tal como saldría. No guarda nada. |
+| `POST` | `/api/graficas/{cid}/escribir` | «Escríbelo por mí»: Claude (cupo de la membresía, sin dinero) escribe los |
+| `DELETE` | `/api/graficas/{cid}/escribir/{tid}` | Cerrar «+ Crear» mientras Claude escribe: se corta el CLI y el proyecto |
 | `POST` | `/api/graficas/{cid}/imagen` | — |
 | `POST` | `/api/graficas/{cid}/imagen/de-plano` | Copia la imagen ya hecha de un plano de un vídeo DE ESTE proyecto. Gratis. |
 | `GET` | `/api/graficas/{cid}/imagen/{nombre}` | — |
@@ -413,6 +421,8 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `GET` | `/api/graficas/{cid}/piezas/{pieza_id}/laminas.pdf` | El carrusel en PDF para LinkedIn: los JPG tal cual, sin «Desliza →». |
 | `GET` | `/api/graficas/{cid}/piezas/{pieza_id}/laminas.zip` | Todas las láminas en un ZIP (JPG o PNG), con sus textos alternativos. |
 | `POST` | `/api/graficas/{cid}/piezas/{pieza_id}/laminas/preparar` | «Preparar las láminas»: vuelve a guardar lo último guardado, como trabajo |
+| `POST` | `/api/graficas/{cid}/qr` | Un QR con tu WhatsApp o tu web (graficas-3c-extras), hecho aquí con |
+| `GET` | `/api/graficas/{cid}/videos/{pid}/planos` | Lo que «Crear desde un vídeo» puede usar de ese vídeo: sus planos con |
 | `POST` | `/api/graficas/{cid}/vista` | Las miniaturas de los diseños con estos datos. No guarda nada. |
 | `GET` | `/api/inicio/panel` | El panel guardado de ese usuario, o {panel: null} si no tiene. |
 | `PUT` | `/api/inicio/panel` | Guarda el panel de un usuario: {usuario, panel} (panel null lo borra). |
@@ -610,4 +620,4 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 
 ---
 
-**496 endpoints.** Escrito por `generar_api.py` desde `app.py`.
+**506 endpoints.** Escrito por `generar_api.py` desde `app.py`.

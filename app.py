@@ -23265,6 +23265,26 @@ def vidiq_mejorar_titulo(pid: str, peticion: Request):
     vista = _por_vidiq(_vidiq().lanzar_titulo, raiz_proyectos(), ctx.id, datos, proyecto=ctx.proyecto)
     anotar_global("vidiq_titulo", {"proyecto": ctx.id})
     return vista
+
+
+@app.post("/api/vidiq/videos/{pid}/portada", status_code=202)
+def vidiq_puntuar_portada(pid: str, peticion: Request):
+    """«Puntuar la portada con vidIQ» (rama vidiq-portada): la nota de 0 a 100
+    de la portada que tiene el vídeo en YouTube, con lo que funciona y lo que
+    cambiar. Solo con el vídeo ya publicado en YouTube. Gasta 5 créditos de
+    vidIQ y uso de la membresía; no cambia nada del vídeo."""
+    ctx = _ctx_publicable(pid, peticion)
+    ficha = publicar_ficha(pid, peticion)
+    textos = ficha.get("textos") or {}
+    titulo = str((textos.get("youtube") or {}).get("titulo") or "")
+    P = _publicar()
+    video_id = P.video_de_youtube(P._leer_video(raiz_proyectos(), ctx.id))
+    info = _info_para_publicar(ctx)
+    _pais, idioma = P.SR.publico_de(P.ajustes_de(raiz_proyectos(), info.get("cliente") or P.SIN_PROYECTO))
+    datos = {"video_id": video_id, "titulo": titulo, "idioma": idioma}
+    vista = _por_vidiq(_vidiq().lanzar_portada, raiz_proyectos(), ctx.id, datos, proyecto=ctx.proyecto)
+    anotar_global("vidiq_portada", {"proyecto": ctx.id})
+    return vista
 # ====================================================================== PILOTO
 #
 # «HACER EL VÍDEO COMPLETO» (rama video-completo, 28-10-2026). El nivel 1 del

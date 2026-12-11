@@ -7430,8 +7430,47 @@ def probar_vidiq(cliente, pid):
     r, _d = cliente.get("/api/vidiq/videos/noexiste")
     igual(r.status_code, 404, "un vídeo que no existe: 404")
     cliente.put(f"/api/publicar/videos/{pid}", {"palabra_clave": palabra_antes})
+    # rama vidiq-portada: puntuar la portada de un vídeo ya publicado en YouTube
+    ruta_p = f"/api/vidiq/videos/{pid}/portada"
+    r, d = cliente.post(ruta_p)
+    igual(r.status_code, 409, f"POST {ruta_p} sin estar en YouTube: 409 (no se gasta nada)")
+    # el servidor de prueba corre aparte: su ficha se toca en el disco, con el
+    # mismo módulo de Publicar, en la carpeta de proyectos de esta prueba
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "pasos"))
+    import publicar as P                                      # noqa: PLC0415
+    raiz = cliente.carpeta
+    original = P._leer_video(raiz, pid)
+    ficha_yt = json.loads(json.dumps(original))
+    ficha_yt.setdefault("envios", []).append({"red": "youtube", "estado": "publicado",
+                                              "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"})
+    P._escribir(P._ruta_video(raiz, pid), ficha_yt)
+    try:
+        r, f = cliente.get(f"/api/publicar/videos/{pid}")
+        ok(((f or {}).get("seo") or {}).get("en_youtube"), "la ficha sabe que está en YouTube")
+        titulo_yt = (((f or {}).get("textos") or {}).get("youtube") or {}).get("titulo") or ""
+        if not titulo_yt.strip():
+            cliente.put(f"/api/publicar/videos/{pid}", {"textos": {"youtube": {"titulo": "Cumple con consolas"}}})
+            r, f = cliente.get(f"/api/publicar/videos/{pid}")
+        textos_antes = (f or {}).get("textos")
+        r, d = cliente.post(ruta_p)
+        igual(r.status_code, 202, f"POST {ruta_p}: 202, en un hilo")
+        vista = d or {}
+        for _ in range(50):
+            r, vista = cliente.get(f"/api/vidiq/videos/{pid}")
+            if not ((vista or {}).get("portada") or {}).get("trabajando"):
+                break
+            time.sleep(0.2)
+        portada = (vista or {}).get("portada") or {}
+        ok(isinstance((portada.get("resultado") or {}).get("nota"), (int, float)), "la portada tiene su nota")
+        igual(portada.get("video_id"), "dQw4w9WgXcQ", "del vídeo de YouTube de su envío")
+        r, f = cliente.get(f"/api/publicar/videos/{pid}")
+        igual((f or {}).get("textos"), textos_antes, "puntuar la portada no cambia ningún texto")
+    finally:
+        P._escribir(P._ruta_video(raiz, pid), original)
     r, d = cliente.put("/api/claves", {"vidiq": {"clave": ""}})
     igual(((d or {}).get("vidiq") or {}).get("puesta"), False, "«Quitar» la borra")
+    r, _d = cliente.post(ruta_p)
+    igual(r.status_code, 409, f"POST {ruta_p} sin clave: 409")
 
 
 def probar_espacio_fijo():

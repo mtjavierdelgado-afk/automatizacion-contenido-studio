@@ -610,6 +610,7 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `GET` | `/api/vidiq/estado` | {puesta, simulado, saldo, saldo_al, creditos_aprox, trabajando}. Sin la clave. |
 | `POST` | `/api/vidiq/probar` | Prueba la clave contra vidIQ (`vidiq_balance`): {estado, mensaje, saldo}. |
 | `GET` | `/api/vidiq/videos/{pid}` | El último «Mejorar con vidIQ» de un vídeo y si sigue consultando. |
+| `POST` | `/api/vidiq/videos/{pid}/portada` | «Puntuar la portada con vidIQ» (rama vidiq-portada): la nota de 0 a 100 |
 | `POST` | `/api/vidiq/videos/{pid}/titulo` | «Mejorar con vidIQ»: la palabra clave del vídeo, la nota de su título de |
 | `GET` | `/cliente/_/{nombre}` | El JS y el CSS de la página del cliente (pasan por la `location` |
 | `GET` | `/cliente/{token}` | La página del cliente. Sale siempre (con un token que no vale, la propia |
@@ -620,4 +621,4 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 
 ---
 
-**506 endpoints.** Escrito por `generar_api.py` desde `app.py`.
+**507 endpoints.** Escrito por `generar_api.py` desde `app.py`.

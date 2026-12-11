@@ -87,6 +87,8 @@ def preparar_entorno(base):
         "ESTUDIO_SIMULAR": "1",
         # cuatro segundos por imagen: da tiempo a ver «Dibujando» y a recargar
         "ESTUDIO_IMAGEN_FALSA": "lento:4",
+        # vidiq-portada: la portada simulada tarda 3 s, para ver «está mirando…» al volver
+        "ESTUDIO_VIDIQ_SIMULADO_S": "3",
         "OPENAI_API_KEY": "sk-falsa-para-el-recorrido",
         "PYTHONIOENCODING": "utf-8",
         "ESTUDIO_PRESETS": os.path.join(base, "presets.json"),

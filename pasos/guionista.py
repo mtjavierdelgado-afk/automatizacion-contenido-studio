@@ -304,7 +304,8 @@ def _vetos_de_secretos():
         return asistente.vetos_de_lectura()
     except Exception:                                    # noqa: BLE001
         return ["Read(//proc/**)", "Read(//**/.env)", "Read(//**/claves.json)",
-                "Read(//**/.credentials.json)"]
+                "Read(//**/.credentials.json)",
+                "Read(//etc/claude-code-studio/**)"]
 
 
 def dominios_propios():

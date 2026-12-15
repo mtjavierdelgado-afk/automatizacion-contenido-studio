@@ -24051,12 +24051,12 @@ def _piloto_portadas(avisar, ctx, raiz, vid, aj, tope_usd=None):
             try:
                 rutas_p = _rutas_fondo_portada(ctx, info, diseno)
                 # UNA PLANTILLA PARTIDA CON UNA SOLA FOTO (portadas-una-imagen,
-                # 15-12): las dos mitades salían con la misma imagen y sus
-                # etiquetas («CHICO → AMPLIO») sin nada que comparar. Pasa a
-                # una plantilla de una imagen.
+                # 15-12): las dos mitades salían con la misma imagen. Un
+                # antes/después pasa a «Antes / ¿Después?» (el después borroso,
+                # como incógnita); las demás partidas, a «Titular».
                 if (PO.disposicion_de(diseno["plantilla"], diseno["formato"]) != "uno"
                         and len({os.path.realpath(r) for r in rutas_p if r and os.path.isfile(r)}) < 2):
-                    diseno = PO.a_una_imagen(diseno)
+                    diseno = PO.para_una_imagen(diseno)
                     rutas_p = _rutas_fondo_portada(ctx, info, diseno)
                 _piloto_render_portada(diseno, rutas_p, os.path.join(carpeta_p, nombre))
             except Exception as fallo:                      # noqa: BLE001
@@ -24083,8 +24083,9 @@ def _piloto_portadas(avisar, ctx, raiz, vid, aj, tope_usd=None):
             avisar(0.5, "dibujando la portada con IA (se paga una imagen)", "Dibujando la portada")
             if del_guion:
                 # EL GUION DESCRIBE UNA SOLA IMAGEN (portadas-una-imagen, 15-12):
-                # nada de plantillas partidas, que la repetían en las dos mitades
-                diseno = PO.a_una_imagen(diseno)
+                # un antes/después queda con el después borroso; las demás
+                # partidas, que la repetían en las dos mitades, pasan a «Titular»
+                diseno = PO.para_una_imagen(diseno)
                 if del_guion.get("texto"):
                     # el texto del guion al titulo; una plantilla sin titulo pasa a «Titular»
                     campos = (PO.PLANTILLAS.get(diseno["plantilla"]) or ("", "", []))[2]

@@ -15,6 +15,7 @@ las plantillas, sin red, sin CLI de verdad y sin gastar nada.
 """
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -338,19 +339,34 @@ def prueba_una_imagen():
     ok(cat.get("antes_despues") != "uno" and cat.get("titular") == "uno" and cat.get("error") == "uno",
        "el catálogo dice qué plantillas parten el fondo (para «Crear esta portada»)")
     fondo = os.path.join(CARPETA, "una.png")
-    try:
-        from PIL import Image
-        Image.new("RGB", (64, 48), (10, 20, 30)).save(fondo)
-    except Exception:                                       # noqa: BLE001
-        open(fondo, "wb").write(b"")
-    svg_uno = portadas._fondo_svg(ad, [fondo], 1080, 1920, "u")
-    svg_dos = portadas._fondo_svg(ad, [fondo, fondo], 1080, 1920, "d")
-    ok(svg_uno.count("<image") == 1 and svg_dos.count("<image") == 1 and "<rect" not in svg_dos,
-       f"con una foto (o la misma dos veces) el fondo no se parte ({svg_uno.count('<image')}, {svg_dos.count('<image')})")
+    from PIL import Image
+    Image.new("RGB", (64, 48), (10, 20, 30)).save(fondo)
+    vs1 = portadas._fondo_svg(vs, [fondo], 1080, 1920, "u")
+    vs2 = portadas._fondo_svg(vs, [fondo, fondo], 1080, 1920, "d")
+    ok(vs1.count("<image") == 1 and vs2.count("<image") == 1 and "<rect" not in vs2,
+       f"«Versus» con una foto (o la misma dos veces) no se parte ({vs1.count('<image')}, {vs2.count('<image')})")
+    # antes/después con UNA foto: el antes nítido y el después, esa foto borrosa
+    ad1 = portadas._fondo_svg(ad, [fondo], 1080, 1920, "a")
+    uris = re.findall(r'href="(data:[^"]+)"', ad1)
+    ok(len(uris) == 2 and uris[0] != uris[1] and uris[1].startswith("data:image/jpeg"),
+       f"antes/después con una foto: dos mitades, la segunda borrosa ({len(uris)})")
     otro = os.path.join(CARPETA, "otra.png")
-    shutil.copy(fondo, otro)
-    ok(portadas._fondo_svg(ad, [fondo, otro], 1080, 1920, "t").count("<image") == 2,
-       "con dos fotos distintas sigue partida")
+    Image.new("RGB", (64, 48), (200, 150, 90)).save(otro)
+    dos = re.findall(r'href="(data:[^"]+)"', portadas._fondo_svg(ad, [fondo, otro], 1080, 1920, "t"))
+    ok(len(dos) == 2 and dos[1] == grafismo.data_uri(otro), "con dos fotos distintas, partida y sin desenfocar")
+    sor = portadas.de_plantilla("antes_sorpresa", {"titulo": "MIRA EL CAMBIO"}, "calido", "anton", "9:16")
+    dos_s = re.findall(r'href="(data:[^"]+)"', portadas._fondo_svg(sor, [fondo, otro], 1080, 1920, "s"))
+    ok(len(dos_s) == 2 and dos_s[1] != grafismo.data_uri(otro), "«Antes / ¿Después?» desenfoca el después también con dos fotos")
+    # el piloto: antes/después -> «Antes / ¿Después?»; versus -> Titular
+    p1 = portadas.para_una_imagen(ad)
+    t1 = [e.get("texto") for e in p1["elementos"]]
+    ok(p1["plantilla"] == "antes_sorpresa" and "¿AMPLIO?" in t1 and "LA PUERTA TE ROBA ESPACIO" in t1,
+       f"para_una_imagen: antes/después pasa a «Antes / ¿Después?» con su título ({t1})")
+    ok(any(e.get("tipo") == "icono" and e.get("icono") == "pregunta" for e in p1["elementos"]),
+       "«Antes / ¿Después?» lleva la interrogación")
+    ok(portadas.para_una_imagen(vs)["plantilla"] == "titular", "para_una_imagen: «Versus» pasa a Titular")
+    ok(portadas.para_una_imagen(err) == portadas.normalizar(err), "para_una_imagen: una de una imagen no cambia")
+    ok(portadas.para_una_imagen(p1) == portadas.normalizar(p1), "para_una_imagen: «Antes / ¿Después?» no cambia")
 
 
 def main():

@@ -28525,14 +28525,19 @@ async function crearPortadaDelGuion(f) {
   if (PORT.pid !== pid || !PORT.abierto || !PORT.diseno) return;
   const texto = String(copia.texto || '').trim();
   const actual = ((PORT.catalogo || {}).plantillas || []).find(x => x.id === PORT.diseno.plantilla);
-  /* el guion describe UNA imagen: una plantilla partida (antes/después,
-     versus, mito…) pasa a «Titular», o sus etiquetas quedarían sobre una
-     foto entera sin nada que comparar (portadas-una-imagen, 15-12) */
+  /* el guion describe UNA imagen (portadas-una-imagen, 15-12): un
+     antes/después pasa a «Antes / ¿Después?» (el después, esa foto borrosa,
+     como incógnita); las demás partidas (versus, mito…) pasan a «Titular»,
+     o sus etiquetas quedarían sobre una foto entera sin nada que comparar */
   const partida = !!(actual && actual.disposicion && actual.disposicion !== 'uno');
+  const sorpresa = !!(actual && (actual.id === 'antes_despues' || actual.id === 'antes_sorpresa'));
   if (texto || partida) {
     /* el texto del guion va al título; una plantilla sin título pasa a «Titular» */
-    const plantilla = actual && !partida && (actual.campos || []).includes('titulo') ? actual.id : 'titular';
-    await cambiarPlantillaPortada({ plantilla, textos: texto ? { titulo: texto } : {} });
+    const plantilla = sorpresa ? 'antes_sorpresa'
+      : (actual && !partida && (actual.campos || []).includes('titulo') ? actual.id : 'titular');
+    const textos = texto ? { titulo: texto } : {};
+    if (sorpresa && actual.id === 'antes_despues') textos.derecha = '¿DESPUÉS?';
+    await cambiarPlantillaPortada({ plantilla, textos });
     if (PORT.pid !== pid || !PORT.abierto) return;
   }
   PORT.diseno.fondo = Object.assign({}, PORT.diseno.fondo, { tipo: 'ia' });

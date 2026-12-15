@@ -168,6 +168,24 @@ def _antes_despues(t, pal, f, fmt):
     return ("horizontal" if v else "vertical"), els, {"contraste": 1.1, "saturacion": 1.15, "oscurecer": 0.3}
 
 
+def _antes_sorpresa(t, pal, f, fmt):
+    """«Antes / ¿Después?» (portadas-una-imagen, 15-12, idea del dueño): el
+    antes a la vista y el después BORROSO, con una interrogación, para que
+    quieran ver el vídeo. Con una sola foto, el después es esa misma foto
+    desenfocada (`_fondo_svg`)."""
+    v = fmt == "9:16"
+    els = [
+        {"tipo": "etiqueta", "rol": "izquierda", "texto": _texto(t, "izquierda", "ANTES"),
+         "x": 0.5 if v else 0.25, "y": 0.18 if v else 0.14, "tam": 0.06, "color": "#555555"},
+        {"tipo": "etiqueta", "rol": "derecha", "texto": _texto(t, "derecha", "¿DESPUÉS?"),
+         "x": 0.5 if v else 0.75, "y": 0.56 if v else 0.14, "tam": 0.06, "color": pal["acento"]},
+        {"tipo": "icono", "icono": "pregunta", "x": 0.5 if v else 0.75, "y": 0.76 if v else 0.45,
+         "tam": 0.16 if v else 0.2, "color": pal["acento"]},
+        _titulo(t, pal, f, 0.5, 0.38 if v else 0.84, tam=0.1, lineas=2),
+    ]
+    return ("horizontal" if v else "vertical"), els, {"contraste": 1.1, "saturacion": 1.15, "oscurecer": 0.3}
+
+
 def _top(t, pal, f, fmt):
     v = fmt == "9:16"
     els = [
@@ -230,7 +248,9 @@ def _error(t, pal, f, fmt):
                 resaltar=["NO"]),
         {"tipo": "icono", "icono": "cruz", "x": 0.72 if v else 0.78, "y": 0.42 if v else 0.55,
          "tam": 0.13},
-        {"tipo": "circulo", "x": 0.5 if v else 0.6, "y": 0.45 if v else 0.6, "tam": 0.22, "color": "#ff1f1f"},
+        # SIN EL CÍRCULO ROJO (portadas-una-imagen, 15-12): con la X ya se
+        # entiende que es un error; el círculo encima de la foto sobraba y
+        # tapaba justo lo que había que ver (lo pidió el dueño)
     ]
     return "uno", els, {"contraste": 1.12, "vineta": 0.35}
 
@@ -415,6 +435,8 @@ PLANTILLAS = {
                ["izquierda", "derecha", "insignia", "antetitulo"], _versus),
     "antes_despues": ("Antes / Después", "Una transformación o el resultado de un servicio",
                       ["izquierda", "derecha", "titulo"], _antes_despues),
+    "antes_sorpresa": ("Antes / ¿Después?", "Intriga: el antes a la vista y el después borroso (vale con una sola foto)",
+                       ["izquierda", "derecha", "titulo"], _antes_sorpresa),
     "top": ("Top N", "Listas: un número enorme y lo que cuentas", ["numero", "titulo"], _top),
     "pregunta": ("Pregunta", "Las dudas del cliente («¿Cuánto cuesta?»)", ["titulo"], _pregunta),
     "oferta": ("Precio / Oferta", "Promociones con el precio en una pegatina", ["titulo", "etiqueta", "pie"], _oferta),
@@ -439,10 +461,56 @@ FONDOS = ("fotograma", "plano", "subida", "ia")
 DISPOSICIONES = ("uno", "diagonal", "vertical", "horizontal")
 
 
+def disposicion_de(plantilla, formato="9:16"):
+    """«uno» o la manera de partir el fondo («diagonal», «vertical», «horizontal»)."""
+    plantilla = plantilla if plantilla in PLANTILLAS else "titular"
+    return PLANTILLAS[plantilla][3]({}, PALETAS["gamer"], "anton", formato if formato in FORMATOS else "9:16")[0]
+
+
+def a_una_imagen(diseno):
+    """El mismo diseño con una plantilla de UNA imagen (portadas-una-imagen,
+    15-12). Para cuando solo hay una foto de fondo: la de IA del guion (el
+    guion describe una sola imagen) o un único plano. Una plantilla partida
+    (antes/después, versus, mito) pasa a «Titular» con el título que tenía
+    (o, sin título, sus dos textos juntos); las de una imagen no cambian."""
+    d = normalizar(diseno)
+    if disposicion_de(d["plantilla"], d["formato"]) == "uno":
+        return d
+    t = d.get("textos") or {}
+    # «Versus» no tiene título: «DISEÑO VS FUNCIÓN», con su insignia si la tenía
+    union = f' {t.get("insignia") or "VS"} ' if d["plantilla"] == "versus" else " "
+    titulo = (t.get("titulo") or union.join(x for x in (t.get("izquierda"), t.get("derecha")) if x)).strip()
+    return de_plantilla("titular", {"titulo": titulo[:80]}, d["paleta"], d["fuente"], d["formato"],
+                        fondo=dict(d["fondo"], disposicion="uno"), base=d)
+
+
+#: las plantillas partidas que con UNA foto siguen teniendo sentido: antes nítido
+#: y después borroso (la misma foto desenfocada)
+CON_SORPRESA = ("antes_despues", "antes_sorpresa")
+
+
+def para_una_imagen(diseno):
+    """Lo que hace el piloto (y «Crear esta portada») cuando solo hay UNA foto
+    de fondo (portadas-una-imagen, 15-12). Un antes/después pasa a «Antes /
+    ¿Después?»: el antes con la foto y el después borroso, como incógnita (lo
+    pidió el dueño: no quitar los antes/después). Las demás partidas (versus,
+    mito, precios) pasan a «Titular». Las de una imagen no cambian."""
+    d = normalizar(diseno)
+    if d["plantilla"] == "antes_sorpresa":
+        return d
+    if d["plantilla"] == "antes_despues":
+        t = dict(d.get("textos") or {})
+        der = (t.get("derecha") or "DESPUÉS").strip().strip("¿?").strip() or "DESPUÉS"
+        return de_plantilla("antes_sorpresa", {"derecha": "¿" + der[:78] + "?"}, d["paleta"], d["fuente"],
+                            d["formato"], base=d)
+    return a_una_imagen(d)
+
+
 def catalogo():
     """Todo lo que la pantalla necesita para ofrecer opciones."""
     return {
-        "plantillas": [{"id": k, "nombre": v[0], "cuando": v[1], "campos": v[2]} for k, v in PLANTILLAS.items()],
+        "plantillas": [{"id": k, "nombre": v[0], "cuando": v[1], "campos": v[2], "disposicion": disposicion_de(k)}
+                       for k, v in PLANTILLAS.items()],
         "campos": CAMPOS_TEXTO,
         "paletas": [dict(v, id=k) for k, v in PALETAS.items()],
         "fuentes": grafismo.fuentes_estado(),
@@ -700,6 +768,27 @@ def ruta_fondo(raiz_publicar, nombre):
 
 # ------------------------------------------------------------------ componer
 
+def _data_uri_borroso(ruta):
+    """La foto desenfocada y algo más oscura, para el «después» sorpresa.
+    Con PIL y no con un filtro SVG: los bordes no se deshilachan y sale igual
+    en cualquier pintor. Sin PIL, la foto tal cual."""
+    try:
+        import io                                            # noqa: PLC0415
+        from PIL import Image, ImageEnhance, ImageFilter     # noqa: PLC0415
+        with Image.open(ruta) as im:
+            im.draft("RGB", (720, 720))      # un JPEG grande se lee ya reducido
+            im.thumbnail((720, 720))
+            im = im.convert("RGB")
+            im = im.filter(ImageFilter.GaussianBlur(max(8, int(max(im.size) * 0.045))))
+            im = ImageEnhance.Brightness(im).enhance(0.7)
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=88)
+        import base64                                        # noqa: PLC0415
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:                                        # noqa: BLE001
+        return grafismo.data_uri(ruta)
+
+
 def _fondo_svg(diseno, rutas, W, H, uid):
     """El fondo: una imagen o dos partidas. `rutas` son 1 o 2 ficheros."""
     filtro_def, filtro = grafismo.efectos_de_imagen(uid, diseno.get("efectos"))
@@ -708,10 +797,22 @@ def _fondo_svg(diseno, rutas, W, H, uid):
         return f"<defs>{filtro_def}</defs>" if filtro_def else ""
     foco = (diseno.get("fondo") or {}).get("foco") or "xMidYMid"
     disposicion = (diseno.get("fondo") or {}).get("disposicion") or "uno"
+    # UNA SOLA IMAGEN NO SE REPITE (portadas-una-imagen, 15-12): con un solo
+    # fichero (o el mismo dos veces) la plantilla partida ponía la MISMA foto
+    # en las dos mitades. En un antes/después el después pasa a ser esa foto
+    # BORROSA (incógnita); en las demás partidas la foto se ve entera.
+    plantilla = diseno.get("plantilla")
+    una = len({os.path.realpath(r) for r in rutas}) < 2
+    sorpresa = disposicion != "uno" and (plantilla == "antes_sorpresa" or (una and plantilla in CON_SORPRESA))
+    if una and not sorpresa:
+        disposicion = "uno"
     a = grafismo.data_uri(rutas[0])
-    b = grafismo.data_uri(rutas[1]) if len(rutas) > 1 else a
+    if sorpresa:
+        b = _data_uri_borroso(rutas[1] if len(rutas) > 1 and not una else rutas[0])
+    else:
+        b = grafismo.data_uri(rutas[1]) if len(rutas) > 1 else a
     piezas = [f"<defs>{filtro_def}"]
-    if disposicion == "uno" or len(rutas) == 1 and disposicion == "uno":
+    if disposicion == "uno":
         piezas.append("</defs>")
         piezas.append(grafismo.imagen_cubre(a, 0, 0, W, H, filtro, foco))
         return "".join(piezas)

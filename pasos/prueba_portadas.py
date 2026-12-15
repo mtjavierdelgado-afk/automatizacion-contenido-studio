@@ -15,6 +15,7 @@ las plantillas, sin red, sin CLI de verdad y sin gastar nada.
 """
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -307,6 +308,67 @@ def prueba_capas_limpias():
        "«Restablecer» no vuelve a esconder los rayos que se enseñaron")
 
 
+def prueba_una_imagen():
+    """portadas-una-imagen (15-12): lo que vio el dueño en el piloto con A31-2 y
+    A123 — la portada partida con la MISMA foto en las dos mitades y el círculo
+    rojo encima de la X en «Error común»."""
+    seccion("7] una sola foto no se parte y la X va sin círculo")
+    err = portadas.de_plantilla("error", {"titulo": "NO PINTES ASÍ"}, "impacto", "anton", "9:16")
+    tipos = [e.get("tipo") for e in err["elementos"]]
+    ok("icono" in tipos and "circulo" not in tipos, f"«Error común»: la X sin el círculo rojo ({tipos})")
+    for fmt in ("9:16", "16:9"):
+        ok(portadas.disposicion_de("antes_despues", fmt) != "uno" and portadas.disposicion_de("error", fmt) == "uno",
+           f"disposicion_de distingue partidas y de una imagen ({fmt})")
+    ad = portadas.de_plantilla("antes_despues", {"titulo": "LA PUERTA TE ROBA ESPACIO", "izquierda": "CHICO",
+                                                 "derecha": "AMPLIO"}, "calido", "anton", "9:16",
+                               fondo={"tipo": "ia", "imagen": "x.png"})
+    una = portadas.a_una_imagen(ad)
+    textos = [e.get("texto") for e in una["elementos"] if e.get("tipo") in ("texto", "etiqueta")]
+    ok(una["plantilla"] == "titular" and una["fondo"]["disposicion"] == "uno",
+       f"una partida pasa a Titular de una imagen ({una['plantilla']}, {una['fondo']['disposicion']})")
+    ok("LA PUERTA TE ROBA ESPACIO" in textos and "CHICO" not in textos and "AMPLIO" not in textos,
+       f"conserva el título y quita las etiquetas de las mitades ({textos})")
+    ok(una["fondo"].get("imagen") == "x.png" and una["paleta"] == "calido", "conserva el fondo y la paleta")
+    ok(portadas.a_una_imagen(err) == portadas.normalizar(err), "una plantilla de una imagen no cambia")
+    mito = portadas.de_plantilla("mito", {"izquierda": "MITO", "derecha": "REALIDAD"}, "gamer", "anton", "9:16")
+    ok(portadas.normalizar(portadas.a_una_imagen(mito))["textos"].get("titulo") == "MITO REALIDAD",
+       "sin título, junta los dos textos")
+    vs = portadas.de_plantilla("versus", {"izquierda": "DISEÑO", "derecha": "FUNCIÓN"}, "gamer", "anton", "9:16")
+    ok(portadas.a_una_imagen(vs)["textos"].get("titulo") == "DISEÑO VS FUNCIÓN", "«Versus» pasa a «DISEÑO VS FUNCIÓN»")
+    cat = {p["id"]: p.get("disposicion") for p in portadas.catalogo()["plantillas"]}
+    ok(cat.get("antes_despues") != "uno" and cat.get("titular") == "uno" and cat.get("error") == "uno",
+       "el catálogo dice qué plantillas parten el fondo (para «Crear esta portada»)")
+    fondo = os.path.join(CARPETA, "una.png")
+    from PIL import Image
+    Image.new("RGB", (64, 48), (10, 20, 30)).save(fondo)
+    vs1 = portadas._fondo_svg(vs, [fondo], 1080, 1920, "u")
+    vs2 = portadas._fondo_svg(vs, [fondo, fondo], 1080, 1920, "d")
+    ok(vs1.count("<image") == 1 and vs2.count("<image") == 1 and "<rect" not in vs2,
+       f"«Versus» con una foto (o la misma dos veces) no se parte ({vs1.count('<image')}, {vs2.count('<image')})")
+    # antes/después con UNA foto: el antes nítido y el después, esa foto borrosa
+    ad1 = portadas._fondo_svg(ad, [fondo], 1080, 1920, "a")
+    uris = re.findall(r'href="(data:[^"]+)"', ad1)
+    ok(len(uris) == 2 and uris[0] != uris[1] and uris[1].startswith("data:image/jpeg"),
+       f"antes/después con una foto: dos mitades, la segunda borrosa ({len(uris)})")
+    otro = os.path.join(CARPETA, "otra.png")
+    Image.new("RGB", (64, 48), (200, 150, 90)).save(otro)
+    dos = re.findall(r'href="(data:[^"]+)"', portadas._fondo_svg(ad, [fondo, otro], 1080, 1920, "t"))
+    ok(len(dos) == 2 and dos[1] == grafismo.data_uri(otro), "con dos fotos distintas, partida y sin desenfocar")
+    sor = portadas.de_plantilla("antes_sorpresa", {"titulo": "MIRA EL CAMBIO"}, "calido", "anton", "9:16")
+    dos_s = re.findall(r'href="(data:[^"]+)"', portadas._fondo_svg(sor, [fondo, otro], 1080, 1920, "s"))
+    ok(len(dos_s) == 2 and dos_s[1] != grafismo.data_uri(otro), "«Antes / ¿Después?» desenfoca el después también con dos fotos")
+    # el piloto: antes/después -> «Antes / ¿Después?»; versus -> Titular
+    p1 = portadas.para_una_imagen(ad)
+    t1 = [e.get("texto") for e in p1["elementos"]]
+    ok(p1["plantilla"] == "antes_sorpresa" and "¿AMPLIO?" in t1 and "LA PUERTA TE ROBA ESPACIO" in t1,
+       f"para_una_imagen: antes/después pasa a «Antes / ¿Después?» con su título ({t1})")
+    ok(any(e.get("tipo") == "icono" and e.get("icono") == "pregunta" for e in p1["elementos"]),
+       "«Antes / ¿Después?» lleva la interrogación")
+    ok(portadas.para_una_imagen(vs)["plantilla"] == "titular", "para_una_imagen: «Versus» pasa a Titular")
+    ok(portadas.para_una_imagen(err) == portadas.normalizar(err), "para_una_imagen: una de una imagen no cambia")
+    ok(portadas.para_una_imagen(p1) == portadas.normalizar(p1), "para_una_imagen: «Antes / ¿Después?» no cambia")
+
+
 def main():
     try:
         prueba_grafismo()
@@ -315,6 +377,7 @@ def main():
         prueba_render()
         prueba_ia()
         prueba_capas_limpias()
+        prueba_una_imagen()
     finally:
         shutil.rmtree(CARPETA, ignore_errors=True)
     print()

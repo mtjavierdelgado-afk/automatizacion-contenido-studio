@@ -24049,8 +24049,16 @@ def _piloto_portadas(avisar, ctx, raiz, vid, aj, tope_usd=None):
             diseno = PO.normalizar(prop.get("diseno"))
             nombre = f"plano{i}.png"
             try:
-                _piloto_render_portada(diseno, _rutas_fondo_portada(ctx, info, diseno),
-                                       os.path.join(carpeta_p, nombre))
+                rutas_p = _rutas_fondo_portada(ctx, info, diseno)
+                # UNA PLANTILLA PARTIDA CON UNA SOLA FOTO (portadas-una-imagen,
+                # 15-12): las dos mitades salían con la misma imagen. Un
+                # antes/después pasa a «Antes / ¿Después?» (el después borroso,
+                # como incógnita); las demás partidas, a «Titular».
+                if (PO.disposicion_de(diseno["plantilla"], diseno["formato"]) != "uno"
+                        and len({os.path.realpath(r) for r in rutas_p if r and os.path.isfile(r)}) < 2):
+                    diseno = PO.para_una_imagen(diseno)
+                    rutas_p = _rutas_fondo_portada(ctx, info, diseno)
+                _piloto_render_portada(diseno, rutas_p, os.path.join(carpeta_p, nombre))
             except Exception as fallo:                      # noqa: BLE001
                 P.apuntar_revision(raiz, vid, f"No se pudo pintar la portada: {str(fallo)[:160]}",
                                    "Publicar → Portada", tipo="info")
@@ -24074,6 +24082,10 @@ def _piloto_portadas(avisar, ctx, raiz, vid, aj, tope_usd=None):
         try:
             avisar(0.5, "dibujando la portada con IA (se paga una imagen)", "Dibujando la portada")
             if del_guion:
+                # EL GUION DESCRIBE UNA SOLA IMAGEN (portadas-una-imagen, 15-12):
+                # un antes/después queda con el después borroso; las demás
+                # partidas, que la repetían en las dos mitades, pasan a «Titular»
+                diseno = PO.para_una_imagen(diseno)
                 if del_guion.get("texto"):
                     # el texto del guion al titulo; una plantilla sin titulo pasa a «Titular»
                     campos = (PO.PLANTILLAS.get(diseno["plantilla"]) or ("", "", []))[2]
@@ -24085,13 +24097,18 @@ def _piloto_portadas(avisar, ctx, raiz, vid, aj, tope_usd=None):
             else:
                 que = "portada"
                 prompt = PO.prompt_final("portada", PO.prompt_portada_ia(diseno, entrada), diseno, entrada)
+            # las referencias, como siempre, de UNA imagen: un diseño partido
+            # mandaría dos fotogramas a la IA (portadas-una-imagen, 15-12)
             hecho = _correr_portada_ia(avisar, ctx, que, prompt,
-                                       _rutas_fondo_portada(ctx, info, diseno),
+                                       _rutas_fondo_portada(ctx, info, dict(
+                                           diseno, fondo=dict(diseno.get("fondo") or {}, disposicion="uno"))),
                                        aj.get("calidad_portada_ia") or "low",
                                        PO.TAMANO_IA[diseno["formato"]])
+            # sin la «imagen2» de antes: con ella, el después borroso sería una
+            # foto vieja en vez de la de la IA
+            fondo_ia = {k: v for k, v in (diseno.get("fondo") or {}).items() if k != "imagen2"}
             ia = PO.normalizar(dict(diseno, **({} if del_guion else {"modo": "ia"}),
-                                    fondo=dict(diseno.get("fondo") or {}, tipo="ia",
-                                               imagen=hecho["nombre"])))
+                                    fondo=dict(fondo_ia, tipo="ia", imagen=hecho["nombre"])))
             _piloto_render_portada(ia, _rutas_fondo_portada(ctx, info, ia),
                                    os.path.join(carpeta_p, "ia.png"))
             candidatos.append({"id": "ia", "tipo": "ia", "fichero": "ia.png",

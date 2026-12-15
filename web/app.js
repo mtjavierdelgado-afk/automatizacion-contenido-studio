@@ -28524,11 +28524,27 @@ async function crearPortadaDelGuion(f) {
   await abrirEditorPortada(pid);
   if (PORT.pid !== pid || !PORT.abierto || !PORT.diseno) return;
   const texto = String(copia.texto || '').trim();
-  if (texto) {
+  const actual = ((PORT.catalogo || {}).plantillas || []).find(x => x.id === PORT.diseno.plantilla);
+  /* el guion describe UNA imagen (portadas-una-imagen, 15-12): un
+     antes/después pasa a «Antes / ¿Después?» (el después, esa foto borrosa,
+     como incógnita); las demás partidas (versus, mito…) pasan a «Titular»,
+     o sus etiquetas quedarían sobre una foto entera sin nada que comparar */
+  const partida = !!(actual && actual.disposicion && actual.disposicion !== 'uno');
+  const sorpresa = !!(actual && (actual.id === 'antes_despues' || actual.id === 'antes_sorpresa'));
+  /* «Antes / ¿Después?» sin texto nuevo ya está como debe: no se vuelve a
+     aplicar, que perdería lo movido a mano */
+  const yaSorpresa = !!(actual && actual.id === 'antes_sorpresa');
+  if ((texto || partida) && !(yaSorpresa && !texto)) {
     /* el texto del guion va al título; una plantilla sin título pasa a «Titular» */
-    const actual = ((PORT.catalogo || {}).plantillas || []).find(x => x.id === PORT.diseno.plantilla);
-    const plantilla = actual && (actual.campos || []).includes('titulo') ? actual.id : 'titular';
-    await cambiarPlantillaPortada({ plantilla, textos: { titulo: texto } });
+    const plantilla = sorpresa ? 'antes_sorpresa'
+      : (actual && !partida && (actual.campos || []).includes('titulo') ? actual.id : 'titular');
+    const textos = texto ? { titulo: texto } : {};
+    if (sorpresa && actual.id === 'antes_despues') {
+      /* lo mismo que el piloto (portadas.para_una_imagen): «AMPLIO» -> «¿AMPLIO?» */
+      const der = String(((PORT.diseno || {}).textos || {}).derecha || '').trim().replace(/^[¿?]+|[¿?]+$/g, '').trim() || 'DESPUÉS';
+      textos.derecha = '¿' + der.slice(0, 78) + '?';
+    }
+    await cambiarPlantillaPortada({ plantilla, textos });
     if (PORT.pid !== pid || !PORT.abierto) return;
   }
   PORT.diseno.fondo = Object.assign({}, PORT.diseno.fondo, { tipo: 'ia' });

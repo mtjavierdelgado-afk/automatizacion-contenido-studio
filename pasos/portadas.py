@@ -435,7 +435,7 @@ PLANTILLAS = {
                ["izquierda", "derecha", "insignia", "antetitulo"], _versus),
     "antes_despues": ("Antes / Después", "Una transformación o el resultado de un servicio",
                       ["izquierda", "derecha", "titulo"], _antes_despues),
-    "antes_sorpresa": ("Antes / ¿Después?", "El antes a la vista y el después borroso, para que quieran verlo",
+    "antes_sorpresa": ("Antes / ¿Después?", "Intriga: el antes a la vista y el después borroso (vale con una sola foto)",
                        ["izquierda", "derecha", "titulo"], _antes_sorpresa),
     "top": ("Top N", "Listas: un número enorme y lo que cuentas", ["numero", "titulo"], _top),
     "pregunta": ("Pregunta", "Las dudas del cliente («¿Cuánto cuesta?»)", ["titulo"], _pregunta),
@@ -501,7 +501,7 @@ def para_una_imagen(diseno):
     if d["plantilla"] == "antes_despues":
         t = dict(d.get("textos") or {})
         der = (t.get("derecha") or "DESPUÉS").strip().strip("¿?").strip() or "DESPUÉS"
-        return de_plantilla("antes_sorpresa", {"derecha": f"¿{der}?"[:80]}, d["paleta"], d["fuente"],
+        return de_plantilla("antes_sorpresa", {"derecha": "¿" + der[:78] + "?"}, d["paleta"], d["fuente"],
                             d["formato"], base=d)
     return a_una_imagen(d)
 
@@ -776,8 +776,9 @@ def _data_uri_borroso(ruta):
         import io                                            # noqa: PLC0415
         from PIL import Image, ImageEnhance, ImageFilter     # noqa: PLC0415
         with Image.open(ruta) as im:
-            im = im.convert("RGB")
+            im.draft("RGB", (720, 720))      # un JPEG grande se lee ya reducido
             im.thumbnail((720, 720))
+            im = im.convert("RGB")
             im = im.filter(ImageFilter.GaussianBlur(max(8, int(max(im.size) * 0.045))))
             im = ImageEnhance.Brightness(im).enhance(0.7)
             buf = io.BytesIO()

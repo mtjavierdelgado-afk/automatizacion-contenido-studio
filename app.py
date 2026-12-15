@@ -24097,13 +24097,18 @@ def _piloto_portadas(avisar, ctx, raiz, vid, aj, tope_usd=None):
             else:
                 que = "portada"
                 prompt = PO.prompt_final("portada", PO.prompt_portada_ia(diseno, entrada), diseno, entrada)
+            # las referencias, como siempre, de UNA imagen: un diseño partido
+            # mandaría dos fotogramas a la IA (portadas-una-imagen, 15-12)
             hecho = _correr_portada_ia(avisar, ctx, que, prompt,
-                                       _rutas_fondo_portada(ctx, info, diseno),
+                                       _rutas_fondo_portada(ctx, info, dict(
+                                           diseno, fondo=dict(diseno.get("fondo") or {}, disposicion="uno"))),
                                        aj.get("calidad_portada_ia") or "low",
                                        PO.TAMANO_IA[diseno["formato"]])
+            # sin la «imagen2» de antes: con ella, el después borroso sería una
+            # foto vieja en vez de la de la IA
+            fondo_ia = {k: v for k, v in (diseno.get("fondo") or {}).items() if k != "imagen2"}
             ia = PO.normalizar(dict(diseno, **({} if del_guion else {"modo": "ia"}),
-                                    fondo=dict(diseno.get("fondo") or {}, tipo="ia",
-                                               imagen=hecho["nombre"])))
+                                    fondo=dict(fondo_ia, tipo="ia", imagen=hecho["nombre"])))
             _piloto_render_portada(ia, _rutas_fondo_portada(ctx, info, ia),
                                    os.path.join(carpeta_p, "ia.png"))
             candidatos.append({"id": "ia", "tipo": "ia", "fichero": "ia.png",

@@ -230,7 +230,9 @@ def _error(t, pal, f, fmt):
                 resaltar=["NO"]),
         {"tipo": "icono", "icono": "cruz", "x": 0.72 if v else 0.78, "y": 0.42 if v else 0.55,
          "tam": 0.13},
-        {"tipo": "circulo", "x": 0.5 if v else 0.6, "y": 0.45 if v else 0.6, "tam": 0.22, "color": "#ff1f1f"},
+        # SIN EL CÍRCULO ROJO (portadas-una-imagen, 15-12): con la X ya se
+        # entiende que es un error; el círculo encima de la foto sobraba y
+        # tapaba justo lo que había que ver (lo pidió el dueño)
     ]
     return "uno", els, {"contraste": 1.12, "vineta": 0.35}
 
@@ -439,10 +441,34 @@ FONDOS = ("fotograma", "plano", "subida", "ia")
 DISPOSICIONES = ("uno", "diagonal", "vertical", "horizontal")
 
 
+def disposicion_de(plantilla, formato="9:16"):
+    """«uno» o la manera de partir el fondo («diagonal», «vertical», «horizontal»)."""
+    plantilla = plantilla if plantilla in PLANTILLAS else "titular"
+    return PLANTILLAS[plantilla][3]({}, PALETAS["gamer"], "anton", formato if formato in FORMATOS else "9:16")[0]
+
+
+def a_una_imagen(diseno):
+    """El mismo diseño con una plantilla de UNA imagen (portadas-una-imagen,
+    15-12). Para cuando solo hay una foto de fondo: la de IA del guion (el
+    guion describe una sola imagen) o un único plano. Una plantilla partida
+    (antes/después, versus, mito) pasa a «Titular» con el título que tenía
+    (o, sin título, sus dos textos juntos); las de una imagen no cambian."""
+    d = normalizar(diseno)
+    if disposicion_de(d["plantilla"], d["formato"]) == "uno":
+        return d
+    t = d.get("textos") or {}
+    # «Versus» no tiene título: «DISEÑO VS FUNCIÓN», con su insignia si la tenía
+    union = f' {t.get("insignia") or "VS"} ' if d["plantilla"] == "versus" else " "
+    titulo = (t.get("titulo") or union.join(x for x in (t.get("izquierda"), t.get("derecha")) if x)).strip()
+    return de_plantilla("titular", {"titulo": titulo[:80]}, d["paleta"], d["fuente"], d["formato"],
+                        fondo=dict(d["fondo"], disposicion="uno"), base=d)
+
+
 def catalogo():
     """Todo lo que la pantalla necesita para ofrecer opciones."""
     return {
-        "plantillas": [{"id": k, "nombre": v[0], "cuando": v[1], "campos": v[2]} for k, v in PLANTILLAS.items()],
+        "plantillas": [{"id": k, "nombre": v[0], "cuando": v[1], "campos": v[2], "disposicion": disposicion_de(k)}
+                       for k, v in PLANTILLAS.items()],
         "campos": CAMPOS_TEXTO,
         "paletas": [dict(v, id=k) for k, v in PALETAS.items()],
         "fuentes": grafismo.fuentes_estado(),
@@ -708,10 +734,15 @@ def _fondo_svg(diseno, rutas, W, H, uid):
         return f"<defs>{filtro_def}</defs>" if filtro_def else ""
     foco = (diseno.get("fondo") or {}).get("foco") or "xMidYMid"
     disposicion = (diseno.get("fondo") or {}).get("disposicion") or "uno"
+    # UNA SOLA IMAGEN NO SE PARTE (portadas-una-imagen, 15-12): con un solo
+    # fichero (o el mismo dos veces) la plantilla partida repetía la MISMA foto
+    # en las dos mitades. Se ve entera.
+    if len({os.path.realpath(r) for r in rutas}) < 2:
+        disposicion = "uno"
     a = grafismo.data_uri(rutas[0])
     b = grafismo.data_uri(rutas[1]) if len(rutas) > 1 else a
     piezas = [f"<defs>{filtro_def}"]
-    if disposicion == "uno" or len(rutas) == 1 and disposicion == "uno":
+    if disposicion == "uno":
         piezas.append("</defs>")
         piezas.append(grafismo.imagen_cubre(a, 0, 0, W, H, filtro, foco))
         return "".join(piezas)

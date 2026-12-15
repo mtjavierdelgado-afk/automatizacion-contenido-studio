@@ -1,0 +1,4 @@
+**Portadas sin la foto repetida y la X sin círculo (15-12-2026)**
+- Una portada con una sola foto de fondo ya no sale partida en dos con la misma imagen en cada mitad. Pasaba en el piloto con los antes y después (la plantilla «Antes / Después» con la imagen de IA del guion o con un solo plano). Ahora, si solo hay una foto, se ve entera.
+- En el piloto, la portada que pide el guion (que describe una sola imagen) siempre usa una plantilla de una imagen. Si Claude había elegido una partida (antes/después, versus o mito), pasa a «Titular» con el texto del guion, sin las etiquetas de las mitades («CHICO → AMPLIO»).
+- La plantilla «Error común» lleva solo la X roja: se quitó el círculo rojo que iba encima de la foto, porque sobraba y tapaba lo que había que ver. Las portadas ya guardadas no cambian.

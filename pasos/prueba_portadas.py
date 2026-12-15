@@ -307,6 +307,52 @@ def prueba_capas_limpias():
        "«Restablecer» no vuelve a esconder los rayos que se enseñaron")
 
 
+def prueba_una_imagen():
+    """portadas-una-imagen (15-12): lo que vio el dueño en el piloto con A31-2 y
+    A123 — la portada partida con la MISMA foto en las dos mitades y el círculo
+    rojo encima de la X en «Error común»."""
+    seccion("7] una sola foto no se parte y la X va sin círculo")
+    err = portadas.de_plantilla("error", {"titulo": "NO PINTES ASÍ"}, "impacto", "anton", "9:16")
+    tipos = [e.get("tipo") for e in err["elementos"]]
+    ok("icono" in tipos and "circulo" not in tipos, f"«Error común»: la X sin el círculo rojo ({tipos})")
+    for fmt in ("9:16", "16:9"):
+        ok(portadas.disposicion_de("antes_despues", fmt) != "uno" and portadas.disposicion_de("error", fmt) == "uno",
+           f"disposicion_de distingue partidas y de una imagen ({fmt})")
+    ad = portadas.de_plantilla("antes_despues", {"titulo": "LA PUERTA TE ROBA ESPACIO", "izquierda": "CHICO",
+                                                 "derecha": "AMPLIO"}, "calido", "anton", "9:16",
+                               fondo={"tipo": "ia", "imagen": "x.png"})
+    una = portadas.a_una_imagen(ad)
+    textos = [e.get("texto") for e in una["elementos"] if e.get("tipo") in ("texto", "etiqueta")]
+    ok(una["plantilla"] == "titular" and una["fondo"]["disposicion"] == "uno",
+       f"una partida pasa a Titular de una imagen ({una['plantilla']}, {una['fondo']['disposicion']})")
+    ok("LA PUERTA TE ROBA ESPACIO" in textos and "CHICO" not in textos and "AMPLIO" not in textos,
+       f"conserva el título y quita las etiquetas de las mitades ({textos})")
+    ok(una["fondo"].get("imagen") == "x.png" and una["paleta"] == "calido", "conserva el fondo y la paleta")
+    ok(portadas.a_una_imagen(err) == portadas.normalizar(err), "una plantilla de una imagen no cambia")
+    mito = portadas.de_plantilla("mito", {"izquierda": "MITO", "derecha": "REALIDAD"}, "gamer", "anton", "9:16")
+    ok(portadas.normalizar(portadas.a_una_imagen(mito))["textos"].get("titulo") == "MITO REALIDAD",
+       "sin título, junta los dos textos")
+    vs = portadas.de_plantilla("versus", {"izquierda": "DISEÑO", "derecha": "FUNCIÓN"}, "gamer", "anton", "9:16")
+    ok(portadas.a_una_imagen(vs)["textos"].get("titulo") == "DISEÑO VS FUNCIÓN", "«Versus» pasa a «DISEÑO VS FUNCIÓN»")
+    cat = {p["id"]: p.get("disposicion") for p in portadas.catalogo()["plantillas"]}
+    ok(cat.get("antes_despues") != "uno" and cat.get("titular") == "uno" and cat.get("error") == "uno",
+       "el catálogo dice qué plantillas parten el fondo (para «Crear esta portada»)")
+    fondo = os.path.join(CARPETA, "una.png")
+    try:
+        from PIL import Image
+        Image.new("RGB", (64, 48), (10, 20, 30)).save(fondo)
+    except Exception:                                       # noqa: BLE001
+        open(fondo, "wb").write(b"")
+    svg_uno = portadas._fondo_svg(ad, [fondo], 1080, 1920, "u")
+    svg_dos = portadas._fondo_svg(ad, [fondo, fondo], 1080, 1920, "d")
+    ok(svg_uno.count("<image") == 1 and svg_dos.count("<image") == 1 and "<rect" not in svg_dos,
+       f"con una foto (o la misma dos veces) el fondo no se parte ({svg_uno.count('<image')}, {svg_dos.count('<image')})")
+    otro = os.path.join(CARPETA, "otra.png")
+    shutil.copy(fondo, otro)
+    ok(portadas._fondo_svg(ad, [fondo, otro], 1080, 1920, "t").count("<image") == 2,
+       "con dos fotos distintas sigue partida")
+
+
 def main():
     try:
         prueba_grafismo()
@@ -315,6 +361,7 @@ def main():
         prueba_render()
         prueba_ia()
         prueba_capas_limpias()
+        prueba_una_imagen()
     finally:
         shutil.rmtree(CARPETA, ignore_errors=True)
     print()

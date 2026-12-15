@@ -28524,11 +28524,15 @@ async function crearPortadaDelGuion(f) {
   await abrirEditorPortada(pid);
   if (PORT.pid !== pid || !PORT.abierto || !PORT.diseno) return;
   const texto = String(copia.texto || '').trim();
-  if (texto) {
+  const actual = ((PORT.catalogo || {}).plantillas || []).find(x => x.id === PORT.diseno.plantilla);
+  /* el guion describe UNA imagen: una plantilla partida (antes/después,
+     versus, mito…) pasa a «Titular», o sus etiquetas quedarían sobre una
+     foto entera sin nada que comparar (portadas-una-imagen, 15-12) */
+  const partida = !!(actual && actual.disposicion && actual.disposicion !== 'uno');
+  if (texto || partida) {
     /* el texto del guion va al título; una plantilla sin título pasa a «Titular» */
-    const actual = ((PORT.catalogo || {}).plantillas || []).find(x => x.id === PORT.diseno.plantilla);
-    const plantilla = actual && (actual.campos || []).includes('titulo') ? actual.id : 'titular';
-    await cambiarPlantillaPortada({ plantilla, textos: { titulo: texto } });
+    const plantilla = actual && !partida && (actual.campos || []).includes('titulo') ? actual.id : 'titular';
+    await cambiarPlantillaPortada({ plantilla, textos: texto ? { titulo: texto } : {} });
     if (PORT.pid !== pid || !PORT.abierto) return;
   }
   PORT.diseno.fondo = Object.assign({}, PORT.diseno.fondo, { tipo: 'ia' });

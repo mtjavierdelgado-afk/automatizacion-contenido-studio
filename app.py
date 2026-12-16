@@ -25640,8 +25640,16 @@ def _auto_proximos(raiz, cid, cfg, dias=7):
     PAR = _parrilla()
     ahora_ = _auto_ahora()
     fichas = PILOTO.listar(raiz)
-    tomados = {f["auto"]["hueco"]: f for f in fichas
-               if AUTO.ocupa_hueco(f) and AUTO.clave_proyecto(f["auto"].get("cid")) == cid}
+    tomados = {}
+    for f in fichas:
+        if AUTO.ocupa_hueco(f) and AUTO.clave_proyecto(f["auto"].get("cid")) == cid:
+            tomados[f["auto"]["hueco"]] = f
+            # Un vídeo movido a mano a otra hora SIGUE reservando su hueco del
+            # calendario (`AUTO.ocupados`, que es lo que usa el piloto de
+            # verdad). Sin esto la vista prometía otro vídeo en ese hueco que el
+            # piloto nunca iba a hacer (15-12-2026: D1 movido a las 16:00).
+            if f["auto"].get("hueco_calendario"):
+                tomados.setdefault(f["auto"]["hueco_calendario"], f)
     try:
         parrilla = PAR.listar(raiz, cid or PAR.SIN_PROYECTO)
     except PAR.ErrorParrilla:

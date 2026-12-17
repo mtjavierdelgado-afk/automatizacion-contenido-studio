@@ -230,9 +230,24 @@ def prueba_prompt_de_clase():
               "EMPIEZA POR y DEJA FUERA siguen mandando")
     comprobar(etiq.index("LO QUE PIDE ESTE VIDEO") > etiq.index("COMO SE ESTRUCTURA"),
               "las etiquetas van detras de la estructura y mandan sobre ella")
-    comprobar("== GUION ANTERIOR" in con["largo_900_anterior_vuelta"]
-              and "LO QUE CUESTA CAMBIAR" in con["largo_900_anterior_vuelta"],
-              "con guion anterior, se sigue cuidando lo que cuesta cambiar")
+    # CAMBIAR DE ESTRUCTURA con un guion ya escrito: «toca solo lo que pide la
+    # instruccion» no se puede cumplir, asi que se dice que se reescriba entero
+    a_clase = con["largo_900_anterior_vuelta"]
+    comprobar("== GUION ANTERIOR" in a_clase and "ESTA VEZ CAMBIA LA ESTRUCTURA" in a_clase
+              and "se pide como una CLASE" in a_clase and "Toca SOLO" not in a_clase,
+              "de relato a clase: el guion de antes es solo fuente, se reescribe entero")
+    anterior_clase = dict(ANTERIOR, estructura="clase")
+
+    def con_anterior(extra):
+        opciones = p3_guion._normalizar({"instruccion_vuelta": "mas directo", **extra})
+        return p3_guion._instruccion(TRANSCRIPT, {}, _brief(900), anterior_clase, opciones, [], "es")
+    sigue = con_anterior({"estructura": "clase"})
+    comprobar("LO QUE CUESTA CAMBIAR" in sigue and "ESTA VEZ CAMBIA" not in sigue,
+              "de clase a clase: se cuida lo que cuesta cambiar, como siempre")
+    vuelve = con_anterior({})
+    comprobar("ESTA VEZ CAMBIA LA ESTRUCTURA" in vuelve and "estructura de siempre" in vuelve
+              and "POCOS TEMAS" in vuelve,
+              "de clase a relato: se reescribe con la estructura de siempre")
 
     # CUANTAS SECCIONES, SEGUN LA DURACION
     for segundos, esperado in ((121, 2), (300, 2), (450, 3), (600, 4), (900, 6),
@@ -276,6 +291,8 @@ def prueba_bloques_y_secciones():
         {"id": "B002", "texto": "dos"},
         {"id": "B003", "texto": "tres", "abre_seccion": True, "titulo_seccion": ""}]})
     igual(bloques[0].get("titulo_seccion"), "Lo que vas a aprender", "el titulo se guarda limpio")
+    igual(p3_guion._titulo_seccion({"titulo_seccion": "Fijar <break time=\"700ms\"/> el > rango"}),
+          {"titulo_seccion": "Fijar el rango"}, "sin etiquetas ni «<>» (YouTube no los admite)")
     comprobar("titulo_seccion" not in bloques[1] and "titulo_seccion" not in bloques[2],
               "un bloque sin titulo no lleva la clave")
     sin = p3_guion._normalizar_bloques({"bloques": [{"id": "B001", "texto": "uno",
@@ -397,6 +414,12 @@ def prueba_crear_el_video():
     A._sembrar_video_light(ctx, dict(base, estructura="clase"))
     igual(dict(ctx.estado.escrito)["guion"].get("estructura"), "clase",
           "con «clase», el guion la guarda")
+    for valor, vale in (("clase", True), ("", True), ("rara", False)):
+        try:
+            A._validar_params("guion", {"estructura": valor}, _CtxFalso())
+            comprobar(vale, f"guardar «{valor}» en el guion {'vale' if vale else 'es un 400'}")
+        except A.ErrorApi:
+            comprobar(not vale, f"guardar «{valor}» en el guion {'vale' if vale else 'es un 400'}")
     try:
         A._sembrar_video_light(_CtxFalso(), dict(base, estructura="otra"))
         comprobar(False, "una estructura que no existe es un 400")

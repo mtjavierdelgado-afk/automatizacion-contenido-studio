@@ -970,33 +970,55 @@ def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
             # lo que es y lo recortaria para cuadrar
             partes.append(f"{bloque.get('id', '?')} "
                           f"({marcas_tts.contar_palabras(texto)} pal.): {texto}")
-        partes.append("")
-        partes.append("Ese guion es el punto de partida: conserva lo que sigue "
-                      "sirviendo y cambia solo lo que pide la instruccion de "
-                      "esta iteracion.")
-        # Esto no es un capricho de formato: de ese guion anterior ya cuelgan la
-        # locucion grabada, una imagen por plano y un clip por plano. Un bloque
-        # que conserva su id y su largo se puede reaprovechar entero; uno que
-        # cambia de largo obliga a recortar los planos de ese tramo, y uno que
-        # cambia de id lo obliga aunque diga exactamente lo mismo.
-        partes.extend([
-            "",
-            "== LO QUE CUESTA CAMBIAR (leelo antes de reescribir) ==",
-            f"De ese guion ya cuelgan la voz grabada y una imagen por plano. "
-            f"Cada bloque que toques hay que volver a grabarlo, y si ademas "
-            f"cambia de LARGO hay que recortar de nuevo los planos de ese tramo "
-            f"y volver a dibujarlos. Por eso:",
-            "  - Toca SOLO los bloques que pide la instruccion. Los demas se "
-            "devuelven palabra por palabra como estan, sin mejorarlos.",
-            "  - Manten el id de cada bloque y el orden. Un bloque con otro id "
-            "es un bloque nuevo aunque diga lo mismo.",
-            "  - Un bloque que cambies, devuelvelo con un largo PARECIDO al que "
-            "tenia (arriba va su cuenta de palabras). Cambiar el tono de una "
-            "frase no tiene por que cambiar lo que dura: si dura lo mismo, la "
-            "voz encaja en el mismo hueco y los planos solo se recolocan.",
-            "  - Si de verdad hace falta partir o juntar bloques, hazlo, pero "
-            "sabiendo que eso si rehace ese tramo entero.",
-        ])
+        # CAMBIA LA ESTRUCTURA (rama formato-clase): de relato a clase o al
+        # reves. Ahi «toca solo lo que pide la instruccion» es imposible de
+        # cumplir --la estructura entera es lo que se pide-- y el modelo
+        # devolvia el guion de antes casi igual. Un guion anterior escrito
+        # antes de esta rama no trae «estructura», asi que sin clase este
+        # desvio no se toma nunca y el prompt es el de siempre.
+        de_clase = anterior.get("estructura") == "clase"
+        if clase != de_clase:
+            partes.extend([
+                "",
+                "== ESTA VEZ CAMBIA LA ESTRUCTURA ==",
+                ("Ese guion se escribio como relato y ahora se pide como una CLASE "
+                 if clase else
+                 "Ese guion se escribio como una clase y ahora se pide con la "
+                 "estructura de siempre ")
+                + "(ver COMO SE ESTRUCTURA ESTE VIDEO, mas abajo). Usalo solo como "
+                "fuente: aprovecha sus hechos y las frases que sigan sirviendo, "
+                "pero reordenalo y reescribelo entero con la forma nueva. Aqui no "
+                "hace falta conservar ids ni largos: cambiar la estructura rehace "
+                "la voz y las imagenes que no cuadren de todas formas.",
+            ])
+        else:
+            partes.append("")
+            partes.append("Ese guion es el punto de partida: conserva lo que sigue "
+                          "sirviendo y cambia solo lo que pide la instruccion de "
+                          "esta iteracion.")
+            # Esto no es un capricho de formato: de ese guion anterior ya cuelgan la
+            # locucion grabada, una imagen por plano y un clip por plano. Un bloque
+            # que conserva su id y su largo se puede reaprovechar entero; uno que
+            # cambia de largo obliga a recortar los planos de ese tramo, y uno que
+            # cambia de id lo obliga aunque diga exactamente lo mismo.
+            partes.extend([
+                "",
+                "== LO QUE CUESTA CAMBIAR (leelo antes de reescribir) ==",
+                f"De ese guion ya cuelgan la voz grabada y una imagen por plano. "
+                f"Cada bloque que toques hay que volver a grabarlo, y si ademas "
+                f"cambia de LARGO hay que recortar de nuevo los planos de ese tramo "
+                f"y volver a dibujarlos. Por eso:",
+                "  - Toca SOLO los bloques que pide la instruccion. Los demas se "
+                "devuelven palabra por palabra como estan, sin mejorarlos.",
+                "  - Manten el id de cada bloque y el orden. Un bloque con otro id "
+                "es un bloque nuevo aunque diga lo mismo.",
+                "  - Un bloque que cambies, devuelvelo con un largo PARECIDO al que "
+                "tenia (arriba va su cuenta de palabras). Cambiar el tono de una "
+                "frase no tiene por que cambiar lo que dura: si dura lo mismo, la "
+                "voz encaja en el mismo hueco y los planos solo se recolocan.",
+                "  - Si de verdad hace falta partir o juntar bloques, hazlo, pero "
+                "sabiendo que eso si rehace ese tramo entero.",
+            ])
 
     # LA ESTRUCTURA, COMO SECCION Y NO COMO REGLA NUMERADA.
     #
@@ -1502,7 +1524,10 @@ def _normalizar_bloques(datos):
 
 def _titulo_seccion(elemento):
     """{"titulo_seccion": ...} si el bloque trae uno con texto, o {}."""
-    titulo = " ".join(str(elemento.get("titulo_seccion") or "").split())[:80]
+    # sin etiquetas ni «<>»: va a la descripcion de YouTube, que no los admite,
+    # y un modelo que acaba de escribir anotaciones de voz puede colarlas aqui
+    titulo = re.sub(r"<[^>]*>", " ", str(elemento.get("titulo_seccion") or ""))
+    titulo = " ".join(titulo.replace("<", " ").replace(">", " ").split())[:80]
     return {"titulo_seccion": titulo} if titulo else {}
 
 

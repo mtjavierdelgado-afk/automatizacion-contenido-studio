@@ -2397,6 +2397,13 @@ def _validar_params(paso_id, nuevos, ctx=None):
     # ranura que no es un objeto no es "un guion a medias mientras se escribe",
     # es un valor imposible. Guardarlo y enterarse al redactar seria enterarse
     # despues de haber pagado la llamada al CLI.
+    # LA ESTRUCTURA DEL GUION (rama formato-clase), por lo mismo: un valor que
+    # no existe se dice al guardarlo, no al redactar
+    if (paso_id == "guion" and "estructura" in (nuevos or {}) and PASOS_MODULOS is not None
+            and nuevos["estructura"] != guardados.get("estructura")):
+        valor = str(nuevos["estructura"] or "").strip().lower()
+        if valor not in PASOS_MODULOS.p3_guion.ESTRUCTURAS:
+            raise ErrorApi(400, "estructura: vacía (la de siempre) o «clase»")
     if paso_id == "guion" and "cta" in (nuevos or {}) and PASOS_MODULOS is not None:
         try:
             PASOS_MODULOS.cta.normalizar(nuevos["cta"], estricto=True)

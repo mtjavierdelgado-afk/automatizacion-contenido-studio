@@ -8663,6 +8663,11 @@ function ayudaEstructura(c) {
       + 'la de los vídeos cortos). Elige «Clase» si el vídeo enseña a hacer algo: '
       + 'un tutorial, un taller o una clase de 5 a 25 minutos.';
   }
+  if (c.e.guion_propio) {
+    return 'Con «Esto YA es el guion» marcado se respeta tu texto tal cual, con su '
+      + 'orden: la clase no se aplica. Desmárcalo si quieres que el redactor lo '
+      + 'ordene como una clase.';
+  }
   if (segundos > 0 && segundos <= 120) {
     return 'Con 2 minutos o menos manda la estructura de los vídeos cortos (una '
       + 'sola idea con su caso): la clase se usa a partir de 2 minutos. Sube la '

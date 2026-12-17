@@ -976,8 +976,9 @@ def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
         # devolvia el guion de antes casi igual. Un guion anterior escrito
         # antes de esta rama no trae «estructura», asi que sin clase este
         # desvio no se toma nunca y el prompt es el de siempre.
+        # Con un guion de la casa no: ahi el material ES el guion y se respeta.
         de_clase = anterior.get("estructura") == "clase"
-        if clase != de_clase:
+        if clase != de_clase and not propio:
             partes.extend([
                 "",
                 "== ESTA VEZ CAMBIA LA ESTRUCTURA ==",

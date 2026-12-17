@@ -244,6 +244,9 @@ def prueba_prompt_de_clase():
     sigue = con_anterior({"estructura": "clase"})
     comprobar("LO QUE CUESTA CAMBIAR" in sigue and "ESTA VEZ CAMBIA" not in sigue,
               "de clase a clase: se cuida lo que cuesta cambiar, como siempre")
+    propio = con_anterior({"guion_propio": True})
+    comprobar("ESTA VEZ CAMBIA" not in propio,
+              "con un guion de la casa no se pide reescribir: se respeta")
     vuelve = con_anterior({})
     comprobar("ESTA VEZ CAMBIA LA ESTRUCTURA" in vuelve and "estructura de siempre" in vuelve
               and "POCOS TEMAS" in vuelve,

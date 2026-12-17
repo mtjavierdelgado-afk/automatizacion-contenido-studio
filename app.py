@@ -23930,8 +23930,11 @@ def _piloto_vistos_buenos(avisar, ctx, raiz, vid, modo):
                 rescate, quitadas = gv.parrilla_sin_anclas_malas(params_a, bloques)
                 if rescate:
                     with _cerrojo_de_cadena(ctx.id):
-                        actual = gv.normalizar((ctx.estado.params("assets") or {}).get("guion_visual"))
-                        if not actual.get("planos") and actual.get("origen") == "parrilla":
+                        # otra vez dentro del cerrojo: lo de fuera pudo cambiar
+                        frescos = ctx.estado.params("assets") or {}
+                        rescate, quitadas = gv.parrilla_sin_anclas_malas(frescos, bloques)
+                        actual = gv.normalizar(frescos.get("guion_visual"))
+                        if rescate and not actual.get("planos") and actual.get("origen") == "parrilla":
                             ctx.estado.actualizar_params("assets", {"guion_visual": dict(
                                 actual, planos=[{k: v for k, v in pl.items() if k != "id"}
                                                 for pl in rescate], aprobado=False)})

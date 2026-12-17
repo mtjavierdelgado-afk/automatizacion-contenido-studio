@@ -474,6 +474,42 @@ def valor_numerico(token):
     return valor * escala
 
 
+def _idioma_resuelto(idioma, palabras):
+    """El idioma con el que leer los numeros de `palabras`. -> codigo o None
+
+    «es-419», «es_PE» o «Español» valen 'es'. Sin idioma (a `subtitulos` y a
+    `p7_callouts` les llega None casi siempre) se deduce de las PROPIAS palabras:
+    las vacias de cada idioma y las palabras de numero que solo tiene una tabla.
+    Hacia falta: con las dos tablas juntas, «noventa a ciento veinte» leia la
+    «a» inglesa como un 1 y sumaba 90 + 1 + 120 = 211 (D2, 15-12-2026). Si nada
+    decide, None: la union de siempre, para «twenty eight million» suelto.
+    """
+    if idioma in _UNIDADES:
+        return idioma
+    corto = normalizar_texto(str(idioma or "")).strip()[:2]
+    if corto in _UNIDADES:
+        return corto
+    if normalizar_texto(str(idioma or "")).strip() in ("ingles", "english"):
+        return "en"
+    llanas = [normalizar_texto(str(w or "")).strip(".,;:!?()«»\"'") for w in (palabras or [])]
+    puntos = {}
+    for codigo in _UNIDADES:
+        propias = (set(_UNIDADES[codigo]) | set(_MULTIPLOS.get(codigo) or {})) - _DEBILES
+        otras = set()
+        for otro in _UNIDADES:
+            if otro != codigo:
+                otras |= set(_UNIDADES[otro]) | set(_MULTIPLOS.get(otro) or {})
+        exclusivas = propias - otras
+        marcas = set(_MARCADORES.get(codigo) or ()) - _DEBILES
+        puntos[codigo] = sum(1 for w in llanas if w in exclusivas or w in marcas)
+    mejor = max(puntos, key=lambda c: puntos[c]) if puntos else None
+    if not mejor or not puntos[mejor]:
+        return None
+    if sum(1 for v in puntos.values() if v == puntos[mejor]) > 1:
+        return None
+    return mejor
+
+
 def _tablas(idioma=None):
     """Como se dicen los numeros en ese idioma. Sin idioma, en TODOS a la vez.
 
@@ -546,6 +582,7 @@ def numeros_dichos(palabras_llanas, idioma=None, cortes=None):
     que decirlo. Opcional: sin `cortes` sale lo mismo que salia antes, que es
     degradar y no romper.
     """
+    idioma = _idioma_resuelto(idioma, palabras_llanas)
     unidades, multiplos, enlaces, colas = _tablas(idioma)
     cortes = set(cortes or ())
     palabras = list(palabras_llanas or [])
@@ -1133,6 +1170,7 @@ def cifras_dichas(palabras, idioma=None, cortes=None):
     Sobre la lista de palabras HABLADAS ya normalizadas (una por elemento). Los
     tramos no se solapan, van en orden, y lo que no se convierte no sale.
     """
+    idioma = _idioma_resuelto(idioma, palabras)
     _, multiplos, _, colas = _tablas(idioma)
     palabras = list(palabras or [])
     tomados, candidatos = set(), []

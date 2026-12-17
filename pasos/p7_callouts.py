@@ -1017,6 +1017,10 @@ UNIDADES_CIFRA = {
 #: Las palabras que unen dos cifras en un rango: «de veintitres A veinticinco».
 _UNEN_RANGO = {"a", "y", "o", "hasta", "to", "and", "or"}
 
+#: Las que nunca van DENTRO de una cifra («y»/«and» si: «treinta y uno»).
+_CORTAN_CIFRA = {"a", "o", "hasta", "to", "or"}
+_A_ANTES_DE = {"hundred", "thousand", "million", "billion", "trillion", "half"}
+
 
 def cifras_clave(escena, idioma=None):
     """Las cifras que se dicen en un plano, para ponerlas grandes. -> [ficha]
@@ -1036,6 +1040,22 @@ def cifras_clave(escena, idioma=None):
         tramos = medios.cifras_en(llanas, idioma, subtitulos._cortes_de(palabras))
     except Exception:                                       # noqa: BLE001
         return []
+    # GUARDA: una cifra nunca lleva dentro una palabra de rango. «a», «o»,
+    # «hasta», «to» y «or» unen DOS cifras, no forman parte de una. Si la lectura
+    # se las traga (D2, 15-12-2026: «noventa a ciento veinte» salio «211 cm»),
+    # esa cifra no se dice tal cual y no sale en pantalla.
+    # La «a» inglesa delante de un multiplo SI es la cifra («a hundred» = 100).
+    def _traga_un_rango(t):
+        for k in range(t[0], t[0] + t[1]):
+            w = re.sub(r"[^a-z]", "", llanas[k])
+            if w not in _CORTAN_CIFRA:
+                continue
+            sig = re.sub(r"[^a-z]", "", llanas[k + 1]) if k + 1 < len(llanas) else ""
+            if w == "a" and sig in _A_ANTES_DE:
+                continue
+            return True
+        return False
+    tramos = [t for t in tramos if not _traga_un_rango(t)]
 
     def unidad_tras(fin):
         siguiente = llanas[fin] if fin < len(llanas) else ""

@@ -128,6 +128,9 @@ def prueba_prompt():
               "y ~/.claude, la sesion por defecto")
     comprobar(all(f"Read(//**/{n})" in vetos for n in (".env", "claves.json", ".credentials.json")),
               "y los nombres en todo el disco, no solo dentro del cwd")
+    comprobar("Read(//etc/claude-code-studio/**)" in vetos
+              and "Grep(//etc/claude-code-studio/**)" in vetos,
+              "y la clave de API temporal de claude-modo (/etc/claude-code-studio)")
     comprobar("Read(//proc/**)" in vetos,
               "y /proc: el entorno de un proceso puede llevar el token de la sesion")
     # GREP Y GLOB: se permiten en `datos/**` y ahi dentro esta `datos/secretos`.

@@ -741,16 +741,36 @@ def _origen_escenas(escenas):
     return 0.0
 
 
-def capitulos_base(escenas, duracion):
+def capitulos_base(escenas, duracion, secciones=None):
     """Los capítulos posibles de YouTube: un bloque del guion, uno. Se juntan los
-    de menos de 10 s (YouTube los pide así) y hacen falta tres o no hay."""
+    de menos de 10 s (YouTube los pide así) y hacen falta tres o no hay.
+
+    Con `secciones` (las de un guion escrito como CLASE, [{bloque, titulo}],
+    rama formato-clase) el capítulo es la SECCIÓN y no el bloque: empieza en el
+    primer plano de su bloque de apertura y lleva el título que le puso el
+    redactor (`titulo`). Sin `secciones`, exactamente lo de siempre."""
     puntos = []
     origen = _origen_escenas(escenas)
+    abren = {}
+    for ficha in secciones or []:
+        bid = str((ficha or {}).get("bloque") or "").strip().upper()
+        if bid and bid not in abren:
+            abren[bid] = " ".join(str((ficha or {}).get("titulo") or "").split())[:100]
     for e in escenas or []:
         bloque = str(((e.get("origen") or {}).get("bloque")) or "")
         try:
             t = float(e.get("t_in") or 0) - origen
         except (TypeError, ValueError):
+            continue
+        if abren:
+            # POR SECCIONES: un capitulo nuevo solo donde abre una seccion
+            # (y en el primer plano); los demas bloques siguen en el suyo
+            clave = bloque.strip().upper()
+            if not puntos or (clave in abren and clave not in {p["bloque"] for p in puntos}):
+                puntos.append({"bloque": clave, "t": t, "titulo": abren.get(clave, ""),
+                               "texto": str(e.get("narracion") or "")})
+            else:
+                puntos[-1]["texto"] += " " + str(e.get("narracion") or "")
             continue
         if not puntos or (bloque and bloque != puntos[-1]["bloque"]):
             puntos.append({"bloque": bloque, "t": t, "texto": str(e.get("narracion") or "")})
@@ -770,6 +790,11 @@ def capitulos_base(escenas, duracion):
         juntos[-1]["texto"] += " " + ultimo["texto"]
     if len(juntos) < 3:
         return []
+    if abren:
+        # en una clase, cada capitulo lleva tambien su titulo (vacio si su
+        # seccion no lo trae: lo pone Claude al escribir los textos)
+        return [{"t": round(p["t"]), "texto": " ".join(p["texto"].split())[:400],
+                 "titulo": p.get("titulo") or ""} for p in juntos]
     return [{"t": round(p["t"]), "texto": " ".join(p["texto"].split())[:400]} for p in juntos]
 
 
@@ -1372,6 +1397,15 @@ def instruccion_textos(info, redes, ajustes, seo="", datos_video=None):
                           for i, c in enumerate(caps))
         capitulos = ("CAPÍTULOS DE YOUTUBE: estos son los tramos del vídeo, con su hora. "
                      "Pon a cada uno un título de 2 a 6 palabras, en el mismo orden:\n" + lista)
+        if any(c.get("titulo") for c in caps):
+            # UNA CLASE (rama formato-clase): cada tramo es una seccion y el
+            # guion ya le puso titulo. Se le da a Claude para que lo respete
+            capitulos += ("\nEste vídeo es una CLASE y cada tramo es una de sus "
+                          "secciones, que ya tienen título. Usa esos títulos tal "
+                          "cual (solo puedes acortarlos a 6 palabras); invéntalo "
+                          "solo en los que no traen:\n"
+                          + "\n".join(f"{i + 1}. {c.get('titulo') or '(sin título)'}"
+                                      for i, c in enumerate(caps)))
     return INSTRUCCION.format(
         redes=", ".join(NOMBRE_RED[r] for r in redes),
         nombre=info.get("nombre") or "", formato=info.get("formato") or "horizontal",
@@ -1468,6 +1502,9 @@ def normalizar_textos(datos, redes, caps_base=None):
     titulos = datos.get("capitulos") if isinstance(datos.get("capitulos"), list) else []
     for i, c in enumerate(caps_base or []):
         titulo = " ".join(str(titulos[i] if i < len(titulos) else "").split())[:80]
+        # en una clase, si Claude no lo puso, el titulo de su seccion
+        # (rama formato-clase); los capitulos de siempre no traen `titulo`
+        titulo = titulo or " ".join(str(c.get("titulo") or "").split())[:80]
         if titulo:
             capitulos.append({"t": c["t"], "titulo": titulo})
     if capitulos and len(capitulos) != len(caps_base or []):

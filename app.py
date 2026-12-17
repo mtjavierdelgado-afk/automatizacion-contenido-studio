@@ -4644,6 +4644,45 @@ def _bloques_del_guion(ctx):
     return limpios
 
 
+def _secciones_de_clase(ctx):
+    """Las secciones del guion si se escribio como CLASE (rama formato-clase):
+    [{bloque, titulo}] en orden, o None si no es una clase o no se puede leer.
+
+    Se lee del DOCUMENTO del guion activo y no de los params: lo que cuenta es
+    como se escribio el guion que hay, no lo que se haya pedido despues."""
+    try:
+        medios = PASOS_MODULOS.medios
+        ruta = medios.salida_de(ctx.proyecto, "guion",
+                                claves=("guion",), patrones=(r"guion\.json",))
+        documento = medios.leer_json(ruta, {}) if ruta else {}
+    except Exception:                                       # noqa: BLE001
+        return None
+    if not isinstance(documento, dict) or documento.get("estructura") != "clase":
+        return None
+    secciones = [s for s in (documento.get("secciones") or [])
+                 if isinstance(s, dict) and str(s.get("bloque") or "").strip()]
+    return secciones or None
+
+
+def _escenas_con_capitulos(escenas, secciones):
+    """Las escenas con `capitulo` en el primer plano de cada seccion de una
+    clase (copias). Sin secciones, la MISMA lista, sin tocar."""
+    if not secciones:
+        return escenas
+    # la PRIMERA seccion (la apertura) no: el primer plano es la promesa de la
+    # clase, y una portada encima la taparia
+    titulos = {str(s.get("bloque") or "").strip().upper(): str(s.get("titulo") or "").strip()
+               for s in secciones[1:]}
+    vistos, salida = set(), []
+    for escena in escenas:
+        bloque = str(((escena.get("origen") or {}).get("bloque")) or "").strip().upper()
+        if bloque in titulos and bloque not in vistos and titulos[bloque]:
+            vistos.add(bloque)
+            escena = dict(escena, capitulo=titulos[bloque])
+        salida.append(escena)
+    return salida
+
+
 def _espacio_fijo_guardado(ctx):
     """El espacio fijo del video (params de assets), limpio. -> {} si no hay.
 
@@ -7464,6 +7503,11 @@ def _correr_plan_cartelas(avisar, ctx, ajuste, aplicar=False):
         raise RuntimeError("no hay planos todavia y no se ha podido cortar la "
                            "narracion: comprueba que la voz haya dejado su "
                            "audio_meta.json")
+    # EN UNA CLASE (rama formato-clase), el primer plano de cada seccion va
+    # marcado como «empieza capitulo: <titulo>» para el agente, que tiene la
+    # plantilla «La portada de capitulo» justo para eso. Sobre COPIAS: el plan
+    # no se toca. Sin clase, las escenas son las de siempre y el prompt tambien.
+    escenas = _escenas_con_capitulos(escenas, _secciones_de_clase(ctx))
     ficha = cartelas.proponer(
         escenas, params=assets, ajuste=ajuste, avisar=avisar,
         proyecto_id=ctx.id, cwd=ctx.proyecto.raiz,
@@ -19867,6 +19911,8 @@ def crear_video_light(preset_id: str, cuerpo: dict = Body(default=None)):
     _espacio_fijo_pedido(datos.get("opciones"))
     # y el tipo de relato (rama tipo-de-relato), por lo mismo
     _tipo_relato_pedido(datos.get("opciones"))
+    # y la estructura del guion (rama formato-clase), por lo mismo
+    _estructura_pedida(datos)
 
     nombre = str(datos.get("nombre") or "").strip()
     if not nombre:
@@ -19965,8 +20011,10 @@ def _montaje_al_crear(ctx, datos, pedido):
     Un video de hasta 2 minutos nace con el montaje de los cortos (movimiento
     vivo, subtitulos de redes, gancho, cifras y barra) y en ritmo rapido si su
     estilo va mas lento, salvo que el encargo diga otra cosa. Uno largo, con lo
-    de siempre. Es un video nuevo: escribir aqui no deja nada obsoleto, y lo
-    que es igual a lo de siempre NO se escribe (regla 1).
+    de siempre; y uno largo con «Estructura del guion: clase», con movimiento
+    vivo, cifras y barra encima de lo del estilo (rama formato-clase). Es un
+    video nuevo: escribir aqui no deja nada obsoleto, y lo que es igual a lo de
+    siempre NO se escribe (regla 1).
     """
     camara = PASOS_MODULOS.camara
     light = _light()
@@ -19979,6 +20027,13 @@ def _montaje_al_crear(ctx, datos, pedido):
     montaje = pedido.get("montaje")
     if montaje is None and corto:
         montaje = camara.normalizar_montaje(camara.MONTAJE_CORTOS)
+    # UNA CLASE LARGA nace con un montaje mas vivo (rama formato-clase):
+    # movimiento vivo, cifras y barra, ENCIMA de lo que traiga el estilo y sin
+    # una imagen mas (ver `camara.MONTAJE_CLASE`). Solo si el encargo no pide
+    # otro montaje y el video es largo: en un corto manda el de los cortos.
+    elif montaje is None and not corto and _estructura_pedida(datos) == "clase":
+        montaje = camara.montaje_de_clase(
+            (ctx.estado.params("callouts") or {}).get("montaje"))
     guardar = camara.para_guardar(montaje) if montaje is not None else None
     if guardar:
         ctx.estado.actualizar_params("callouts", {"montaje": guardar})
@@ -20247,6 +20302,12 @@ def _sembrar_video_light(ctx, datos):
     # HECHOS y esto es COMO contarlos --, y no se pisa lo que ya hubiera escrito.
     if datos.get("indicaciones") is not None:
         guion["prompt_general"] = str(datos["indicaciones"] or "")
+    # LA ESTRUCTURA DEL GUION (rama formato-clase): solo si se eligio «clase».
+    # La de siempre NO se escribe (regla 1): sin la clave, el guion y su firma
+    # son los de antes de que existiera.
+    estructura = _estructura_pedida(datos)
+    if estructura:
+        guion["estructura"] = estructura
     if ingesta:
         _validar_params("ingesta", ingesta, ctx)
         ctx.estado.actualizar_params("ingesta", ingesta)
@@ -20257,6 +20318,18 @@ def _sembrar_video_light(ctx, datos):
         _validar_params("guion", guion, ctx)
         ctx.estado.actualizar_params("guion", guion)
     return avisos
+
+
+def _estructura_pedida(datos):
+    """La estructura del guion que pide el encargo de un video NUEVO. -> "clase" o ""
+
+    "" (o que no venga) es la de siempre. Un valor que no existe es un 400: se
+    dice al crear el video, que es cuando hay alguien mirando."""
+    crudo = (datos or {}).get("estructura")
+    valor = str(crudo or "").strip().lower()
+    if valor and valor not in PASOS_MODULOS.p3_guion.ESTRUCTURAS:
+        raise ErrorApi(400, "estructura: vacía (la de siempre) o «clase»")
+    return valor
 
 
 def _cta():
@@ -21517,7 +21590,10 @@ def _info_para_publicar(ctx):
         "instrucciones": str((ctx.estado.params("brief") or {}).get("instrucciones") or ""),
         "cta": (ctx.estado.params("guion") or {}).get("cta") or {},
         "guion": bloques,
-        "capitulos_base": P.capitulos_base(plan.get("escenas") or [], duracion),
+        # en una clase, un capitulo por SECCION con su titulo (rama
+        # formato-clase); en lo demas, lo de siempre (`secciones` None)
+        "capitulos_base": P.capitulos_base(plan.get("escenas") or [], duracion,
+                                           secciones=_secciones_de_clase(ctx)),
         # extras-youtube: la pista de subtitulos, de lo mismo que se dibuja.
         # El idioma es el de la VOZ (otro-idioma, 12-11): una copia traducida
         # conserva el brief del original a proposito (su firma), y con
@@ -23674,7 +23750,10 @@ def _piloto_crear_video(raiz, vid):
               "material": encargo["material"], "guion_propio": bool(encargo.get("guion_propio")),
               "indicaciones": encargo.get("indicaciones") or "",
               "cta": encargo.get("cta") or _cta_vacia(),
-              "opciones": _piloto_opciones(encargo)}
+              "opciones": _piloto_opciones(encargo),
+              # la estructura del guion (rama formato-clase), si el guion de
+              # la Parrilla la trae; sin ella, la de siempre y nada que escribir
+              **({"estructura": encargo["estructura"]} if encargo.get("estructura") else {})}
     hecho = crear_video_light(ficha["estilo"], cuerpo)
     pid = (hecho.get("proyecto") or {}).get("id")
     if not pid:

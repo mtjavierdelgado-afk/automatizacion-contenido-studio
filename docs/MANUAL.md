@@ -299,6 +299,23 @@ lo que cambies deja el guion obsoleto: la barra ofrece **Regenerar el guion**.
 - **El material**: de dónde salen los hechos (pega el texto, notas, un
   artículo). El vídeo cuenta esto, no se inventa los datos.
 - **Las indicaciones** (opcional): cómo quieres que se cuente este vídeo.
+- **La estructura del guion** (opcional): **Relato** (la de siempre) o
+  **Clase**, para vídeos que enseñan (tutoriales, talleres, clases de 5 a 25
+  minutos). Con «Clase» el guion sale así: para qué sirve y qué sabrás hacer
+  al terminar, el mapa de la clase, de 2 a 7 partes según la duración (una
+  cada 2 minutos y medio, cada una con su idea, un ejemplo paso a paso y el
+  error más común), una pregunta para comprobar lo aprendido con su respuesta,
+  y el resumen con tu llamada a la acción. Cada parte lleva un título que no se
+  dice en voz alta: al publicar en YouTube sale como **capítulo** con su hora,
+  y si el vídeo usa cartelas, el primer plano de cada parte se propone como
+  portada de capítulo. Un vídeo **nuevo** de clase nace con un montaje más vivo
+  (movimiento con reencuadres, cifras en pantalla y barra de progreso) sin
+  pagar ninguna imagen más; si eliges otro montaje en «Ajustes del montaje»,
+  manda el tuyo. En un vídeo hecho, cambiarla deja el guion obsoleto y no toca
+  el montaje. Con 2 minutos o menos, o con «Esto YA es el guion», no cambia
+  nada. **No es el «Clase» de «El tipo de relato»**: ese decide cómo se
+  dibuja; este, cómo se cuenta. Por ahora se elige aquí: la Parrilla todavía no
+  tiene su línea.
 - **Las llamadas a la acción**: qué se pide al espectador y dónde.
 - **El espacio fijo** (opcional): si todo el vídeo pasa en un mismo sitio.
 - **El tipo de relato** (opcional): cómo se cuenta en imágenes. **Documental**

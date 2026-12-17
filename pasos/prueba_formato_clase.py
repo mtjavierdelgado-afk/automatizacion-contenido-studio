@@ -199,7 +199,9 @@ def prueba_prompt_de_clase():
             ("la llamada a la accion", "y la llamada a la accion al final"),
             ("En total son 7 secciones", "4 + 3 secciones en total"),
             ('"titulo_seccion"', "cada seccion con su titulo para los capitulos"),
-            ("NO se locuta", "el titulo no se locuta"),
+            ("no se locuta", "el titulo no se locuta"),
+            ("Puede coincidir con las palabras del mapa", "puede coincidir con el mapa (sin contradecirse)"),
+            ("leerlo como un rotulo («Parte dos: ...»)", "pero no se lee como rotulo"),
             ("REDACTA DE NUEVO, Y EL ORDEN LO PONE LA CLASE", "la regla 1 de una clase"),
             ("En esta clase son 7, NI UNA MAS", "la regla 11 con la cuenta"),
             ("La UNICA excepcion es el resumen final", "la regla 12 deja repasar en el resumen"),
@@ -256,6 +258,16 @@ def prueba_prompt_de_clase():
     for segundos, esperado in ((121, 2), (300, 2), (450, 3), (600, 4), (900, 6),
                                (1200, 7), (1500, 7), (3600, 7), (None, 2), ("raro", 2)):
         igual(p3_guion.secciones_de(segundos), esperado, f"{segundos!r} s son {esperado} partes")
+    for segundos, esperado in ((375, 3), (675, 5), (975, 7), (225, 2), (525, 4)):
+        igual(p3_guion.secciones_de(segundos), esperado,
+              f"{segundos} s son {esperado} partes (medio hacia arriba, como la pantalla)")
+    def instr(segundos):
+        return p3_guion._instruccion(TRANSCRIPT, {}, _brief(segundos), None,
+                                     p3_guion._normalizar({"estructura": "clase"}), [], "es")
+    comprobar("MINI-PREGUNTA" not in instr(600), "con 4 partes, una sola comprobacion")
+    comprobar("MINI-PREGUNTA de una sola frase al final de la seccion 2" in instr(750),
+              "con 5 partes, ademas una mini-pregunta hacia la mitad")
+    comprobar("MINI-PREGUNTA" in instr(1500), "y con 7 tambien")
     for k, tras in ((2, 1), (3, 2), (4, 3), (5, 4), (6, 4), (7, 5)):
         igual(p3_guion._comprobacion_tras(k), tras,
               f"con {k} partes, la comprobacion va detras de la {tras}")
@@ -417,6 +429,12 @@ def prueba_crear_el_video():
     A._sembrar_video_light(ctx, dict(base, estructura="clase"))
     igual(dict(ctx.estado.escrito)["guion"].get("estructura"), "clase",
           "con «clase», el guion la guarda")
+    for extra, que in (({"duracion_objetivo_s": 60}, "un corto"),
+                       ({"guion_propio": True}, "un guion de la casa")):
+        ctx = _CtxFalso()
+        A._sembrar_video_light(ctx, dict(base, estructura="clase", **extra))
+        comprobar("estructura" not in dict(ctx.estado.escrito)["guion"],
+                  f"en {que}, «clase» no se guarda (no haria nada y moveria la firma)")
     for valor, vale in (("clase", True), ("", True), ("rara", False)):
         try:
             A._validar_params("guion", {"estructura": valor}, _CtxFalso())
@@ -455,6 +473,8 @@ def prueba_crear_el_video():
               "transiciones": None, "ritmo": None}
     escrito, _ = montaje({"duracion_objetivo_s": 600, "estructura": "clase"}, pedido=pedido)
     igual(escrito, [], "si el encargo pide otro montaje, manda el encargo")
+    escrito, _ = montaje({"duracion_objetivo_s": 600, "estructura": "clase", "guion_propio": True})
+    igual(escrito, [], "con «Esto YA es el guion», la clase no cambia el montaje")
     corto_clase, _ = montaje({"duracion_objetivo_s": 60, "estructura": "clase"})
     corto, _ = montaje({"duracion_objetivo_s": 60})
     igual(corto_clase, corto, "en un corto, la clase no cambia el montaje de los cortos")
@@ -463,6 +483,35 @@ def prueba_crear_el_video():
           "el montaje de clase, completo")
     igual(camara.para_guardar(camara.montaje_de_clase(None)), camara.MONTAJE_CLASE,
           "y lo que se guarda es solo lo que difiere de siempre")
+
+
+def prueba_ida_y_vuelta_de_la_firma():
+    print("\n[4b] elegir «Clase» y volver a «Relato» deja la firma del guion como estaba")
+    A = _app()
+    from fastapi.testclient import TestClient  # noqa: PLC0415
+    from nucleo import Proyecto  # noqa: PLC0415
+    proyecto = Proyecto.crear(A.raiz_proyectos(), "Ida y vuelta")
+    cliente = TestClient(A.app)
+    ruta = f"/api/proyectos/{proyecto.id}/pasos/guion/params"
+    r = cliente.put(ruta, json={"params": {"prompt_general": "x"}})
+    igual(r.status_code, 200, "guardar las indicaciones responde 200")
+    ctx = A.contexto(proyecto.id)
+    antes = ctx.estado.firma("guion")
+    cliente.put(ruta, json={"params": {"estructura": " Clase "}})
+    igual(ctx.estado.params("guion").get("estructura"), "clase", "«Clase» se guarda normalizada")
+    comprobar(ctx.estado.firma("guion") != antes, "y mueve la firma (el guion se rehace)")
+    for vacio in ("", None):
+        cliente.put(ruta, json={"params": {"estructura": "clase"}})
+        r = cliente.put(ruta, json={"params": {"estructura": vacio}})
+        igual(r.status_code, 200, f"volver a «Relato» ({vacio!r}) responde 200")
+        comprobar("estructura" not in ctx.estado.params("guion"),
+                  f"volver a «Relato» ({vacio!r}) QUITA la clave, no escribe {vacio!r}")
+        igual(ctx.estado.firma("guion"), antes, f"y la firma vuelve a la de antes ({vacio!r})")
+    cliente.put(ruta, json={"params": {"estructura": "", "prompt_general": "y"}})
+    igual(ctx.estado.params("guion").get("prompt_general"), "y",
+          "lo demas que viaja en la misma peticion se guarda igual")
+    r = cliente.put(ruta, json={"params": {"estructura": "rara"}})
+    igual(r.status_code, 400, "una estructura que no existe es un 400")
 
 
 # ------------------------------------------------------- los capitulos
@@ -503,7 +552,9 @@ def prueba_capitulos():
     comprobar("frase 2" in caps[0]["texto"] and "frase 6" in caps[1]["texto"],
               "cada capitulo lleva el texto de toda su seccion")
     pocas = publicar.capitulos_base(escenas, 80, secciones=secciones[:2])
-    igual(pocas, [], "con menos de tres capitulos no hay (YouTube pide tres)")
+    igual(pocas, siempre, "con menos de tres secciones que valgan, los capitulos de siempre por bloques")
+    igual(publicar.capitulos_base(escenas[:4], 18, secciones=secciones), [],
+          "y si tampoco por bloques llegan a tres, ninguno (YouTube pide tres)")
 
     info = {"capitulos_base": caps, "guion": [], "duracion_s": 80, "nombre": "x"}
     texto = publicar.instruccion_textos(info, ["youtube"], {})
@@ -560,14 +611,35 @@ def prueba_pantalla_y_guia():
               "el bloque esta en BLOQUES_DEL_ENCARGO")
     comprobar("{ clave: 'estructura', paso: 'guion', param: 'estructura' }" in js,
               "el encargo de un video hecho la guarda en el guion")
-    comprobar("estructura: e.estructura === 'clase' ? 'clase' : undefined" in js,
-              "crear solo la manda si es «clase»")
+    comprobar("estructura: (e.estructura === 'clase' && claseAplica(e)) ? 'clase' : undefined" in js,
+              "crear solo la manda si es «clase» y se aplica")
+    comprobar("if (opcion && !aplica && actual !== 'clase') opcion.disabled = true;" in js
+              and "if (nuevo === 'clase' && !claseAplica(c.e)) { pintarLight(); return; }" in js,
+              "en un corto o con guion propio, «Clase» sale apagada y no se guarda")
+    comprobar("está apagada" in js, "y la pista dice por qué")
+    comprobar("function avisoCambioDeEstructura(c)" in js and "reescribe el guion ENTERO" in js
+              and "estimacionDe({" in js[js.index("function avisoCambioDeEstructura"):][:1500],
+              "en un video con voz, avisa de lo que cuesta cambiarla, con el cotizador")
+    comprobar("e.estructura = r.estructura === 'clase' ? 'clase' : '';" in js,
+              "«Pasar al Encargo» deja la estructura del guion de la Parrilla (o ninguna)")
+    comprobar("Math.floor((Number(segundos) || 0) / 150 + 0.5)" in js,
+              "la pantalla redondea igual que el servidor")
     comprobar("'La estructura del guion': 'estructura'" in js, "con su guia")
     comprobar(js.count("function bloqueEstructuraLight(") == 1, "una sola funcion con ese nombre")
     comprobar("estructura" in guias.ORDEN and "estructura" in guias.GUIAS,
               "la guia existe y sale en la lista")
     comprobar("tipo de relato" in guias.como_texto("estructura").lower(),
               "y explica que no es el «Clase» del tipo de relato")
+    comprobar("[relato | clase]" not in guias.GUIAS["estructura"]["plantilla"]
+              and "Parrilla" in guias.GUIAS["estructura"]["plantilla"],
+              "la plantilla no promete una línea de la Parrilla que aún no se lee")
+    comprobar("no cambia nada" not in guias.como_texto("estructura"),
+              "la guía ya no dice «no cambia nada»: dice que sale apagada")
+    with open(os.path.join(RAIZ, "docs", "MANUAL.md"), encoding="utf-8") as fh:
+        manual = fh.read()
+    trozo = manual[manual.index("**La estructura del guion**"):][:2500]
+    comprobar("no cambia\n  nada" not in trozo and "no cambia nada" not in trozo and "apagada" in trozo,
+              "y el MANUAL tampoco")
 
 
 def principal():
@@ -580,6 +652,7 @@ def principal():
     prueba_bloques_y_secciones()
     prueba_redactar_de_verdad_con_doble()
     prueba_crear_el_video()
+    prueba_ida_y_vuelta_de_la_firma()
     prueba_capitulos()
     prueba_pista_de_cartelas()
     prueba_pantalla_y_guia()

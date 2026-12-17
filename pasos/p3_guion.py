@@ -719,7 +719,9 @@ def es_clase(brief, opciones):
 def secciones_de(segundos):
     """Cuantas secciones de CONTENIDO lleva una clase de esa duracion. -> int"""
     try:
-        cuantas = int(round(float(segundos or 0) / SEGUNDOS_POR_SECCION))
+        # medio hacia arriba, como Math.round de la pantalla (`partesDeClase`):
+        # con round() de Python, 375 s eran 2 partes aqui y 3 alli
+        cuantas = int(float(segundos or 0) / SEGUNDOS_POR_SECCION + 0.5)
     except (TypeError, ValueError):
         cuantas = 0
     return max(SECCIONES_MIN, min(SECCIONES_MAX, cuantas))
@@ -792,6 +794,13 @@ def _estructura_clase(segundos, presupuesto, anotaciones=True):
         "ya sabes...». Si cabe, una tarea pequena para practicar. Y detras, la "
         "llamada a la accion, si este video tiene una (ver arriba).",
         "",
+    ] + ([
+        f"  - Y A MITAD DE LA CLASE, ademas, UNA MINI-PREGUNTA de una sola frase al "
+        f"final de la seccion {max(1, tras // 2)} (por ejemplo «¿te acuerdas de "
+        f"por que...?»), contestada en la frase siguiente. No abre seccion y "
+        f"cuenta dentro de las palabras de esa parte: con {k} partes, una sola "
+        f"comprobacion queda demasiado lejos del principio.",
+    ] if k >= 5 else []) + [
         "  - CUIDA LA CARGA. Frases cortas. Un termino nuevo cada vez, explicado "
         "la primera vez que sale, y despues siempre con la misma palabra. Nada "
         "de listas largas leidas de corrido. Lo curioso que no sirve al "
@@ -807,9 +816,9 @@ def _estructura_clase(segundos, presupuesto, anotaciones=True):
         "Y ESAS SON LAS SECCIONES DEL GUION: el bloque que abre cada una lleva "
         "\"abre_seccion\": true (regla 11) Y ADEMAS \"titulo_seccion\": un "
         "titulo de dos a seis palabras que diga lo que se aprende ahi (sale en "
-        "los capitulos de YouTube y en pantalla; NO se locuta, asi que no lo "
-        "repitas como frase en el texto). Los titulos de las secciones de "
-        "contenido dicen lo mismo que el mapa. Lo que no puede pasar es cambiar "
+        "los capitulos de YouTube y no se locuta). Puede coincidir con las "
+        "palabras del mapa con las que abre la seccion; lo que no se hace es "
+        "leerlo como un rotulo («Parte dos: ...»). Lo que no puede pasar es cambiar "
         "de parte sin abrir seccion, porque ahi es donde el motor pone el "
         "silencio que deja respirar la clase.",
     ]

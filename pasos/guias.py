@@ -1773,10 +1773,13 @@ GUIAS["estructura"] = {
         "cifras saltan en pantalla y hay barra de progreso. NO cuesta ninguna imagen "
         "más. Los subtítulos son los del estilo (los grandes de redes cansan en una "
         "clase larga). Si en «Ajustes del montaje» eliges otro montaje, manda el tuyo.",
-        "En un vídeo ya hecho, cambiarla deja el guion obsoleto (se regenera) pero no "
-        "toca su montaje.",
+        "En un vídeo ya hecho, cambiarla reescribe el guion ENTERO y después hay que "
+        "volver a grabar toda la voz y redibujar casi todas las imágenes: el bloque "
+        "dice cuánto cuesta según el cotizador. No toca su montaje. Elegir «Clase» y "
+        "volver a «Relato» sin regenerar deja el vídeo como estaba.",
         "Con 2 minutos o menos manda la estructura de los cortos, y con «Esto YA es el "
-        "guion» se respeta tu texto tal cual: en esos dos casos «Clase» no cambia nada.",
+        "guion» se respeta tu texto tal cual: en esos dos casos «Clase» sale apagada, "
+        "porque no haría nada.",
         "No es el «Clase» de «El tipo de relato»: ese decide cómo se DIBUJA (las "
         "imágenes en un aula); este, cómo se CUENTA. Se pueden usar juntos o por separado.",
     ],
@@ -1795,9 +1798,11 @@ GUIAS["estructura"] = {
         "Confundirla con el tipo de relato «Clase»: uno es el orden del guion, el otro "
         "el dibujo.",
     ],
-    "plantilla": "Estructura del guion: [relato | clase]",
+    "plantilla": ("En el Encargo → La estructura del guion: «Relato (la de siempre)» o "
+                  "«Clase: enseñar paso a paso». La Parrilla todavía no lee una línea "
+                  "de estructura: se elige en el Encargo."),
     "ejemplo": (
-        "Estructura del guion: clase · 10 minutos\n"
+        "Encargo → La estructura del guion: Clase · 10 minutos\n"
         "\n"
         "Lo que vas a aprender (apertura y mapa) → Qué es BUSCARV → Fijar el rango "
         "→ Buscar en otra hoja → Los errores que da y cómo leerlos → Ponte a prueba "
@@ -1808,8 +1813,8 @@ GUIAS["estructura"] = {
         "paso a paso) o un RELATO (cuenta algo: una historia, una noticia, un "
         "producto). Si es clase, dime en una frase qué sabrá hacer quien lo vea al "
         "terminar, empezando por «a» y un verbo (calcular, elegir, configurar...), "
-        "y las partes en orden. Contesta con «Estructura del guion: …», la frase y "
-        "la lista.\n\nTEMA:\n[pega aquí]"
+        "y las partes en orden. Contesta con «Relato» o «Clase», la frase y la "
+        "lista (la estructura se elige después en el Encargo).\n\nTEMA:\n[pega aquí]"
     ),
 }
 

@@ -2425,6 +2425,41 @@ def _validar_params(paso_id, nuevos, ctx=None):
                                     f"Las {comose} son: {', '.join(catalogo)}")
 
 
+def _estructura_al_guardar(paso_id, nuevos):
+    """La clave `estructura` del guion tal como se guarda. -> (nuevos, quitar)
+
+    «clase» (o «Clase», con espacios) se guarda como «clase»; vacia o null no
+    se guarda: se devuelve en `quitar` para BORRARLA de lo guardado. En los
+    demas pasos, o sin la clave, todo sigue igual."""
+    if paso_id != "guion" or not isinstance(nuevos, dict) or "estructura" not in nuevos:
+        return nuevos, ()
+    nuevos = dict(nuevos)
+    valor = str(nuevos.get("estructura") or "").strip().lower()
+    if valor:
+        nuevos["estructura"] = valor
+        return nuevos, ()
+    nuevos.pop("estructura")
+    return nuevos, ("estructura",)
+
+
+def _actualizar_quitando(ctx, paso_id, nuevos, quitar):
+    """`actualizar_params` que ademas BORRA las claves de `quitar`, todo dentro
+    del cerrojo del estado (leer y escribir juntos, como `actualizar_params`)."""
+    with ctx.estado._lock:
+        params = ctx.estado.params(paso_id)
+        for clave in quitar:
+            params.pop(clave, None)
+        for clave, valor in (nuevos or {}).items():
+            if clave == "unidades" and isinstance(valor, dict):
+                bloque = params.get("unidades")
+                bloque = dict(bloque) if isinstance(bloque, dict) else {}
+                bloque.update(valor)
+                params["unidades"] = bloque
+            else:
+                params[clave] = valor
+        return ctx.estado.set_params(paso_id, params)
+
+
 @app.put("/api/proyectos/{pid}/pasos/{paso}/params")
 def fijar_params(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     """Actualiza los parametros del paso; la obsolescencia cae en cascada sola."""
@@ -2443,11 +2478,19 @@ def fijar_params(pid: str, paso: str, cuerpo: dict = Body(default=None)):
         nuevos = {k: v for k, v in datos.items() if k != "reemplazar"}
 
     _validar_params(paso_id, nuevos, ctx)
+    # LA ESTRUCTURA DEL GUION VACIA SE QUITA, NO SE ESCRIBE (rama formato-clase).
+    # `actualizar_params` no borra claves: elegir «Clase» y volver a «Relato»
+    # dejaba `estructura: ""`, que es otra firma que la de no haberla tenido
+    # nunca, y el guion quedaba obsoleto para siempre sin haber cambiado nada.
+    # Quitandola, ida y vuelta deja la firma exactamente donde estaba (regla 1).
+    nuevos, quitar = _estructura_al_guardar(paso_id, nuevos)
 
     antes = {p["id"]: ctx.estado.estado_de(p["id"]) for p in PASOS}
     try:
         if reemplazar:
             cambiado = ctx.estado.set_params(paso_id, nuevos)
+        elif quitar:
+            cambiado = _actualizar_quitando(ctx, paso_id, nuevos, quitar)
         else:
             cambiado = ctx.estado.actualizar_params(paso_id, nuevos)
     except ValueError as fallo:
@@ -20038,7 +20081,8 @@ def _montaje_al_crear(ctx, datos, pedido):
     # movimiento vivo, cifras y barra, ENCIMA de lo que traiga el estilo y sin
     # una imagen mas (ver `camara.MONTAJE_CLASE`). Solo si el encargo no pide
     # otro montaje y el video es largo: en un corto manda el de los cortos.
-    elif montaje is None and not corto and _estructura_pedida(datos) == "clase":
+    elif (montaje is None and not corto and _estructura_pedida(datos) == "clase"
+          and _clase_aplica(datos)):
         montaje = camara.montaje_de_clase(
             (ctx.estado.params("callouts") or {}).get("montaje"))
     guardar = camara.para_guardar(montaje) if montaje is not None else None
@@ -20312,8 +20356,10 @@ def _sembrar_video_light(ctx, datos):
     # LA ESTRUCTURA DEL GUION (rama formato-clase): solo si se eligio «clase».
     # La de siempre NO se escribe (regla 1): sin la clave, el guion y su firma
     # son los de antes de que existiera.
+    # Y SOLO SI HACE ALGO: en un corto o con «Esto YA es el guion» la clase no
+    # se aplica (`p3_guion.es_clase`), y escribirla solo moveria la firma.
     estructura = _estructura_pedida(datos)
-    if estructura:
+    if estructura and _clase_aplica(datos):
         guion["estructura"] = estructura
     if ingesta:
         _validar_params("ingesta", ingesta, ctx)
@@ -20337,6 +20383,16 @@ def _estructura_pedida(datos):
     if valor and valor not in PASOS_MODULOS.p3_guion.ESTRUCTURAS:
         raise ErrorApi(400, "estructura: vacía (la de siempre) o «clase»")
     return valor
+
+
+def _clase_aplica(datos):
+    """Si la estructura «clase» haria algo en este encargo: video de mas de dos
+    minutos (o sin duracion, que se trata como largo) y sin «Esto YA es el
+    guion». La MISMA condicion que `p3_guion.es_clase` y que `claseAplica` en
+    la pantalla."""
+    brief = {"duracion_objetivo_s": (datos or {}).get("duracion_objetivo_s")}
+    return (not PASOS_MODULOS.p3_guion.es_corto(brief)
+            and not bool((datos or {}).get("guion_propio")))
 
 
 def _cta():

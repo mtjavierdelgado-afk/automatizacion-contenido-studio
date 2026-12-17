@@ -789,7 +789,10 @@ def capitulos_base(escenas, duracion, secciones=None):
         ultimo = juntos.pop()
         juntos[-1]["texto"] += " " + ultimo["texto"]
     if len(juntos) < 3:
-        return []
+        # una clase con menos de tres secciones que valgan (cortas, o un guion
+        # que no las marco bien): los capitulos de siempre, por bloques, antes
+        # que ninguno
+        return capitulos_base(escenas, duracion) if abren else []
     if abren:
         # en una clase, cada capitulo lleva tambien su titulo (vacio si su
         # seccion no lo trae: lo pone Claude al escribir los textos)

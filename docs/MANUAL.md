@@ -311,9 +311,12 @@ lo que cambies deja el guion obsoleto: la barra ofrece **Regenerar el guion**.
   portada de capítulo. Un vídeo **nuevo** de clase nace con un montaje más vivo
   (movimiento con reencuadres, cifras en pantalla y barra de progreso) sin
   pagar ninguna imagen más; si eliges otro montaje en «Ajustes del montaje»,
-  manda el tuyo. En un vídeo hecho, cambiarla deja el guion obsoleto y no toca
-  el montaje. Con 2 minutos o menos, o con «Esto YA es el guion», no cambia
-  nada. **No es el «Clase» de «El tipo de relato»**: ese decide cómo se
+  manda el tuyo. En un vídeo hecho, cambiarla reescribe el guion entero y
+  después hay que volver a grabar toda la voz y redibujar casi todas las
+  imágenes (el bloque dice cuánto cuesta según el cotizador); no toca el
+  montaje, y elegir «Clase» y volver a «Relato» sin regenerar deja el vídeo como
+  estaba. Con 2 minutos o menos, o con «Esto YA es el guion», «Clase» sale
+  apagada porque no haría nada. **No es el «Clase» de «El tipo de relato»**: ese decide cómo se
   dibuja; este, cómo se cuenta. Por ahora se elige aquí: la Parrilla todavía no
   tiene su línea.
 - **Las llamadas a la acción**: qué se pide al espectador y dónde.

@@ -45,6 +45,10 @@ def formato_clase(navegador, datos):
         pg.captura("formato_clase_nuevo")
         pg.js("APP.light.video.encargo.duracion_objetivo_s = 60; pintarLight();")
         ok(pg.esperar(".estructura-guion .pista", "2 minutos o menos", 5), "(1c) con un minuto, avisa de que manda la de los cortos")
+        pg.js("APP.light.video.encargo.estructura = ''; pintarLight();")
+        ok(pg.esperar(".estructura-guion .pista", "está apagada", 5)
+           and pg.p.evaluate("() => document.querySelector('.estructura-guion option[value=\"clase\"]').disabled"),
+           "(1d) en un corto, «Clase» sale apagada y la pista dice por qué")
         pg.js("APP.light.video.encargo.estructura = ''; APP.light.video.encargo.duracion_objetivo_s = 240; pintarLight();")
         pg.sin_errores("«La estructura del guion» en un vídeo nuevo")
 
@@ -83,14 +87,27 @@ def formato_clase(navegador, datos):
            "(3b) y dice que cambiarla no toca el montaje")
         _bloque(pg).locator("select").first.select_option("")
         fin = time.time() + 8
-        while time.time() < fin and _params(api, clase, "guion").get("estructura") != "":
+        while time.time() < fin and "estructura" in _params(api, clase, "guion"):
             time.sleep(0.5)
-        ok(_params(api, clase, "guion").get("estructura") == "", "(3c) volver a «Relato» se guarda solo")
+        ok("estructura" not in _params(api, clase, "guion"),
+           "(3c) volver a «Relato» se guarda solo, quitando la clave (no escribe «»)")
         ok((_params(api, clase, "callouts").get("montaje") or {}).get("barra") is True,
            "(3c) y el montaje del vídeo sigue como estaba")
         _bloque(pg).scroll_into_view_if_needed()
         pg.captura("formato_clase_encargo")
         pg.sin_errores("«La estructura del guion» en el Encargo")
+
+        # (4) UN VÍDEO CON VOZ: avisa de lo que cuesta cambiarla, con el cotizador
+        api.libre(datos["video"])
+        antes = _params(api, datos["video"], "guion")
+        pg.js(f"await abrirVideoLight('{datos['video']}'); APP.light.video.vista = 'encargo_video'; pintarLight();")
+        ok(pg.esperar(".aviso-estructura", "reescribe el guion ENTERO", 15),
+           "(4) con voz, avisa de que se reescribe el guion entero")
+        ok(pg.esperar(".aviso-estructura", "$", 15), "(4) y de cuánto cuesta rehacer voz e imágenes")
+        pg.p.wait_for_timeout(1500)
+        ok(_params(api, datos["video"], "guion") == antes, "(4) enseñar el aviso no escribe nada")
+        _bloque(pg).scroll_into_view_if_needed()
+        pg.captura("formato_clase_aviso_voz")
     finally:
         for pid in creados:
             if pid:

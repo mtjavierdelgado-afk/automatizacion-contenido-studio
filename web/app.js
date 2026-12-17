@@ -8652,26 +8652,28 @@ const ESTRUCTURAS_GUION = [
    que `p3_guion.secciones_de` (una cada 2 min y medio, de 2 a 7): solo para
    decirlo en la pista, el guion la hace en el servidor. */
 function partesDeClase(segundos) {
-  return Math.max(2, Math.min(7, Math.round((Number(segundos) || 0) / 150)));
+  return Math.max(2, Math.min(7, Math.floor((Number(segundos) || 0) / 150 + 0.5)));
 }
 
 function ayudaEstructura(c) {
   const clase = c.e.estructura === 'clase';
   const segundos = Number(c.e.duracion_objetivo_s) || 0;
-  if (!clase) {
-    return 'La de siempre: un relato con unas pocas paradas (o, hasta 2 minutos, '
-      + 'la de los vídeos cortos). Elige «Clase» si el vídeo enseña a hacer algo: '
-      + 'un tutorial, un taller o una clase de 5 a 25 minutos.';
-  }
+  /* DONDE NO HARÍA NADA, la opción sale apagada y aquí se dice por qué */
   if (c.e.guion_propio) {
     return 'Con «Esto YA es el guion» marcado se respeta tu texto tal cual, con su '
-      + 'orden: la clase no se aplica. Desmárcalo si quieres que el redactor lo '
-      + 'ordene como una clase.';
+      + 'orden, así que «Clase» no cambiaría nada y está apagada. Desmárcalo si '
+      + 'quieres que el redactor lo ordene como una clase.'
+      + (clase ? ' (Ahora está en «Clase»: vuelve a «Relato».)' : '');
   }
   if (segundos > 0 && segundos <= 120) {
-    return 'Con 2 minutos o menos manda la estructura de los vídeos cortos (una '
-      + 'sola idea con su caso): la clase se usa a partir de 2 minutos. Sube la '
-      + 'duración para que se aplique.';
+    return 'Con 2 minutos o menos manda la estructura de los vídeos cortos (una sola '
+      + 'idea con su caso), así que «Clase» no cambiaría nada y está apagada. Sube la '
+      + 'duración a más de 2 minutos para usarla.'
+      + (clase ? ' (Ahora está en «Clase»: vuelve a «Relato».)' : '');
+  }
+  if (!clase) {
+    return 'La de siempre: un relato con unas pocas paradas. Elige «Clase» si el '
+      + 'vídeo enseña a hacer algo: un tutorial, un taller o una clase de 5 a 25 minutos.';
   }
   const partes = partesDeClase(segundos);
   return `El guion sale como una clase: para qué sirve y qué sabrás hacer al terminar, `
@@ -8686,13 +8688,70 @@ function ayudaEstructura(c) {
     + ' No es el «Clase» de «El tipo de relato» (ese decide cómo se dibuja).';
 }
 
+/* Si «Clase» haría algo en este encargo: más de 2 minutos y sin «Esto YA es
+   el guion» (la misma condición que `p3_guion.es_clase`). Si no, elegirla solo
+   movería la firma del guion sin cambiar nada (regla 1). */
+function claseAplica(e) {
+  const segundos = Number(e.duracion_objetivo_s) || 0;
+  return !e.guion_propio && !(segundos > 0 && segundos <= 120);
+}
+
 function bloqueEstructuraLight(c) {
-  return h('div', { clase: 'estructura-guion' },
-    campoSelect('Estructura', c.e.estructura === 'clase' ? 'clase' : '', ESTRUCTURAS_GUION, v => {
-      c.e.estructura = v === 'clase' ? 'clase' : '';
-      if (!c.nuevo) programarGuardadoEncargo();
-      pintarLight();
-    }, ayudaEstructura(c)));
+  const actual = c.e.estructura === 'clase' ? 'clase' : '';
+  const aplica = claseAplica(c.e);
+  const campo = campoSelect('Estructura', actual, ESTRUCTURAS_GUION, v => {
+    const nuevo = v === 'clase' ? 'clase' : '';
+    if (nuevo === 'clase' && !claseAplica(c.e)) { pintarLight(); return; }
+    c.e.estructura = nuevo;
+    if (!c.nuevo) programarGuardadoEncargo();
+    pintarLight();
+  }, ayudaEstructura(c));
+  /* «Clase» apagada donde no haría nada, salvo que ya esté elegida: entonces
+     se puede volver a «Relato» */
+  const opcion = campo.querySelector('option[value="clase"]');
+  if (opcion && !aplica && actual !== 'clase') opcion.disabled = true;
+  const caja = h('div', { clase: 'estructura-guion' }, campo);
+  const aviso = avisoCambioDeEstructura(c);
+  if (aviso) caja.appendChild(aviso);
+  return caja;
+}
+
+/* EN UN VÍDEO CON VOZ, lo que cuesta cambiarla: se reescribe el guion entero y
+   después se regraba la voz y se redibujan casi todas las imágenes. Con el
+   precio del cotizador (`/api/estimacion`), que se pide al pintar y no cuesta
+   nada. Solo se lee: no escribe ningún param. */
+function avisoCambioDeEstructura(c) {
+  if (c.nuevo || !c.v || !c.v.audio) return null;
+  const linea = h('div', { clase: 'pista aviso-estructura' },
+    'Cambiar la estructura reescribe el guion ENTERO. Después hay que volver a grabar '
+    + 'toda la voz y redibujar casi todas las imágenes. Calculando cuánto cuesta…');
+  const params = paso => (((c.v.fichas || {})[paso] || {}).params || {});
+  const estilo = (params('assets').estilo || {});
+  const ficha = fichaLight(c.v.estilo) || {};
+  const voz = ((ficha.datos || {}).voz || {});
+  estimacionDe({
+    duracion_objetivo_s: c.e.duracion_objetivo_s,
+    idioma: ficha.idioma || 'es',
+    velocidad: voz.velocidad || 'normal',
+    voz: voz.voz_id || '',
+    hueco_minimo: voz.hueco_minimo,
+    min_s: params('assets').min_s,
+    max_s: params('assets').max_s,
+    calidad: params('assets').calidad,
+    modo: estilo.modo === 'foto' ? 'foto' : 'ilustracion',
+  }).then(f => {
+    const k = f.coste || {};
+    vaciar(linea).append('Cambiar la estructura reescribe el guion ENTERO. Después hay que '
+      + `volver a grabar toda la voz (≈ ${Number(k.usd_tts || 0).toFixed(2)} $) y redibujar `
+      + `casi todas las imágenes (${k.imagenes || '?'} imágenes, ≈ `
+      + `${Number(k.usd_imagenes || 0).toFixed(2)} $): unos ${Number(k.usd_total || 0).toFixed(2)} $ `
+      + 'en total, según el cotizador. Nada se paga hasta que lo pidas.');
+  }).catch(() => {
+    vaciar(linea).append('Cambiar la estructura reescribe el guion ENTERO. Después hay que '
+      + 'volver a grabar toda la voz y redibujar casi todas las imágenes: mira el precio en '
+      + 'la barra de cada paso antes de pulsar.');
+  });
+  return linea;
 }
 
 /* PUNTO DE ENGANCHE DE CADA PASO del carril. Para añadir un bloque al final
@@ -10186,7 +10245,7 @@ async function crearYGenerarLight(estilo) {
         guion_propio: !!e.guion_propio,
         indicaciones: e.indicaciones,
         // la estructura del guion, solo si se eligió «clase» (rama formato-clase)
-        estructura: e.estructura === 'clase' ? 'clase' : undefined,
+        estructura: (e.estructura === 'clase' && claseAplica(e)) ? 'clase' : undefined,
         cta: e.cta,
         lleva: e.lleva || undefined,
         // la música, los subtítulos y el logo elegidos en el borrador
@@ -32777,7 +32836,7 @@ async function pasarAlEncargoParrilla(g, indice, estiloId) {
   e.guion_propio = !!r.guion_propio;
   e.indicaciones = r.indicaciones || '';
   /* la estructura del guion (rama formato-clase), si el guion la trae */
-  if (r.estructura === 'clase') e.estructura = 'clase';
+  e.estructura = r.estructura === 'clase' ? 'clase' : '';
   e.cta = r.cta || ctaPorDefecto();
   if (r.duracion_objetivo_s) e.duracion_objetivo_s = r.duracion_objetivo_s;
   if (r.formato === 'vertical' || r.formato === 'horizontal') e.formato = r.formato;

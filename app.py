@@ -23923,6 +23923,25 @@ def _piloto_vistos_buenos(avisar, ctx, raiz, vid, modo):
             limpio = bool(guardado.get("planos")) and not gv.fuera_de_la_voz(
                 guardado["planos"], [b.get("id") for b in bloques])
             if not limpio:
+                # visual-anclado: si lo único que no casa son marcas «entra con»
+                # (Claude escribió «150» con letras, o ajustó la horquilla), se
+                # quedan las líneas de la Parrilla sin esas marcas; sin esto se
+                # le pedía a Claude otro guion visual y se perdían todas
+                rescate, quitadas = gv.parrilla_sin_anclas_malas(params_a, bloques)
+                if rescate:
+                    with _cerrojo_de_cadena(ctx.id):
+                        actual = gv.normalizar((ctx.estado.params("assets") or {}).get("guion_visual"))
+                        if not actual.get("planos") and actual.get("origen") == "parrilla":
+                            ctx.estado.actualizar_params("assets", {"guion_visual": dict(
+                                actual, planos=[{k: v for k, v in pl.items() if k != "id"}
+                                                for pl in rescate], aprobado=False)})
+                            limpio = True
+                    if limpio:
+                        P.apuntar_revision(raiz, vid, f"{len(quitadas)} marca(s) «entra con» ya no estaban en "
+                                                      f"la voz ({', '.join(quitadas[:3])}): esas imágenes entran "
+                                                      "repartidas como siempre", "Guion visual",
+                                           tipo="aprobado_por_piloto")
+            if not limpio:
                 avisar(0.2, "Claude escribe el guion visual", "Pensando qué se ve en cada escena")
                 por_fase = CLI_CLAUDE.por_defecto_de("catalogo_visual")
                 _correr_proponer_gv(avisar, ctx, _ajuste_cli({}, por_fase["modelo"], por_fase["esfuerzo"]))

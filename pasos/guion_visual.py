@@ -300,6 +300,45 @@ def efectivo(params, bloques):
     return [{"id": f"V{i + 1:03d}", **pl} for i, pl in enumerate(planos)], "parrilla"
 
 
+def parrilla_sin_anclas_malas(params, bloques):
+    """Las líneas de la Parrilla sin las marcas «entra con» que ya no están en
+    la voz. -> (planos, [marcas quitadas]) o (None, []).
+
+    PARA EL PILOTO (visual-anclado, 17-12). Con «Uso: exacto» Claude aún
+    escribe las cifras con letras y ajusta la horquilla de palabras, así que
+    una marca puede no estar ya en la voz de su bloque. `efectivo` no da por
+    buenas esas líneas (las ve el dueño en el editor), y el piloto, en vez de
+    pararse, le pedía a Claude un guion visual NUEVO: se perdían TODAS las
+    líneas de la Parrilla por una marca. Con esto se queda con ellas y esa
+    imagen entra repartida como siempre. Solo si, sin esas marcas, casan
+    limpias como pide `efectivo`; si no, (None, []) y todo como antes."""
+    if modo_de(params) != "guion":
+        return None, []
+    try:
+        gv = normalizar((params or {}).get("guion_visual"))
+    except ValueError:
+        return None, []
+    if gv.get("planos") or gv.get("origen") != "parrilla" or not gv.get("visuales"):
+        return None, []
+    planos, avisos = casar(gv["visuales"], bloques)
+    malas = anclas_sin_casar(planos, bloques)
+    if not malas:
+        return None, []
+    # `casar` pone los avisos de las marcas al final, uno por marca
+    otros = avisos[:len(avisos) - len(malas)]
+    limpios, quitadas = [], []
+    for pl in planos:
+        if pl.get("entra_con") and anclas_sin_casar([pl], bloques):
+            quitadas.append(pl["entra_con"])
+            pl = {k: v for k, v in pl.items() if k != "entra_con"}
+        limpios.append(pl)
+    orden = [str(b.get("id") or "").upper() for b in (bloques or [])]
+    indices = [orden.index(pl["bloque"]) for pl in limpios if pl["bloque"] in orden]
+    if otros or len(indices) != len(limpios) or indices != sorted(indices):
+        return None, []
+    return [{"id": f"V{i + 1:03d}", **pl} for i, pl in enumerate(limpios)], quitadas
+
+
 # ------------------------------------------------------------ casar con el guion
 
 def _palabras(texto):
@@ -441,6 +480,21 @@ def casar(visuales, bloques):
         estado = _etiqueta(escena.get("estado"))
         marca = _marca(escena.get("marca"))
         actual = elegido
+        if any(entras):
+            # LA ESCENA EMPIEZA EN UN BLOQUE Y SU MARCA ESTÁ EN EL SIGUIENTE
+            # (vídeo largo, 17-12): las líneas de ANTES de la marca van con el
+            # bloque donde empieza su voz. Si no, se apretaban en las pocas
+            # palabras que hay delante de la marca, quedaban de menos de 1 s y la
+            # marca se perdía. Solo con marcas: sin ellas, todo como siempre
+            abre = " ".join(subtitulos._palabras_llanas(escena.get("voz") or "")[:4])
+            # el primer bloque, desde el de la última línea puesta, con esas palabras
+            inicio = next((bid for bid, pal in bolsas_texto[orden.get(asignado, 0):]
+                           if abre and buscar_ancla(pal, abre) >= 0), None)
+            primera = next((e for e in entras if e), "")
+            de_marca = _bloque_unico([primera], bolsas_texto)
+            if inicio and de_marca and orden.get(asignado, 0) <= orden[inicio] < orden[de_marca] \
+                    and entras[0] == "":
+                actual = inicio
         for i, linea in enumerate(escena.get("visual") or []):
             entra = entras[i] if i < len(entras) else ""
             if entra:

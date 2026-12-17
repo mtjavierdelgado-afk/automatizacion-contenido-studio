@@ -26,6 +26,10 @@ Lo que se comprueba, sin pagar nada y sin llamar a Claude:
      (las imágenes salen del banco: 0 $);
   7] el servidor: la ficha avisa, guardar una marca mala da 400 y en un
      bloque con imágenes insertadas a mano da 409.
+  8] un vídeo largo (5 min, 6 marcas, «Uso: exacto», escenas que cruzan
+     bloques): cada marca entra en sus palabras; una cifra que la voz dirá
+     con letras se avisa, y el piloto («seguir») se queda con las líneas de la
+     Parrilla sin esa marca en vez de pedirle a Claude otro guion visual.
 
     python pasos/prueba_visual_anclado.py
 """
@@ -515,6 +519,167 @@ def prueba_el_servidor():
         shutil.rmtree(base, ignore_errors=True)
 
 
+# ------------------------------------------------------------ 8] un vídeo largo y el piloto
+
+#: Las escenas de un vídeo de 5 minutos: cada voz con su vocabulario (como un
+#: guion de verdad) y frases de unas 12 palabras.
+_TEMAS = ["cocina", "salon", "terraza", "bano", "dormitorio", "pasillo", "jardin", "garaje", "oficina", "patio",
+          "entrada", "comedor", "estudio", "desvan", "sotano", "balcon", "lavanderia", "biblioteca", "taller", "piscina"]
+_ANCLAS = {3: "abre el horno ahora", 7: "mira la encimera blanca", 11: "pulsa el interruptor rojo",
+           15: "el paso doce empieza", 18: "cierra la puerta corredera", 19: "guarda los platos limpios"}
+
+
+def _voz_larga(n, tema):
+    relleno = [f"{tema}{c}" for c in ("amplio", "claro", "nuevo", "limpio", "bonito", "comodo", "abierto", "sereno")]
+    frases = []
+    for f in range(3):
+        palabras = [relleno[(n + f + j) % len(relleno)] for j in range(12)]
+        if f == 1 and n in _ANCLAS:
+            palabras[4:4] = _ANCLAS[n].split()
+        frases.append(" ".join(palabras) + ".")
+    return " ".join(frases)
+
+
+def _guion_largo(cambios=None):
+    lineas = ["GUION 9 — Recorrido largo", "Duración: 5 min", "Uso: exacto", "Formato: horizontal",
+              "Imágenes: guion", ""]
+    voces = []
+    for n, tema in enumerate(_TEMAS, 1):
+        voz = _voz_larga(n, tema)
+        voces.append(voz)
+        lineas += [f"ESCENA {n}", f"Visual: plano general del {tema}", f"Visual: un detalle del {tema}"]
+        if n in _ANCLAS:
+            lineas.append(f"Visual (entra con «{(cambios or {}).get(n, _ANCLAS[n])}»): lo que nombra la voz")
+        lineas += [f"Voz: «{voz}»", ""]
+    return "\n".join(lineas), voces
+
+
+def _bloques_exacto(voces, cambiar=None):
+    """Lo que hace el redactor con «Uso: exacto»: bloques de ~25 palabras que
+    cortan en final de frase (no de escena), con sus anotaciones de voz."""
+    frases = " ".join(voces).replace(". ", ".\n").split("\n")
+    bloques, actual = [], []
+    for f in frases:
+        actual += f.split()
+        if len(actual) >= 24:
+            bloques.append(actual)
+            actual = []
+    if actual:
+        bloques.append(actual)
+    salida = []
+    for k, palabras in enumerate(bloques, 1):
+        texto = " ".join(palabras[:6]) + ' <break time="300ms"/> ' + " ".join(palabras[6:])
+        for viejo, nuevo in (cambiar or {}).items():
+            texto = texto.replace(viejo, nuevo)
+        salida.append({"id": f"B{k:03d}", "texto": texto})
+    return salida
+
+
+def _reloj_de(bloques):
+    palabras, bloque_de, t = [], [], 0.0
+    for b in bloques:
+        for w in b["texto"].replace('<break time="300ms"/>', " ").split():
+            palabras.append({"w": w, "s": round(t, 3), "e": round(t + 0.33, 3)})
+            bloque_de.append(b["id"])
+            t += 0.4
+        t += 0.3
+    return palabras, bloque_de, t
+
+
+def prueba_un_video_largo():
+    seccion("8] un vídeo largo (5 min, 6 marcas) con «Uso: exacto»")
+    texto, voces = _guion_largo()
+    enc = P.encargo_de(P.leer_guion(texto))
+    ok(not any("entra con" in a or "no está en su" in a for a in enc["avisos"]), "la Parrilla no avisa de nada")
+    visuales = G.normalizar_visuales(enc["visuales"])
+    bloques = _bloques_exacto(voces)
+    palabras, bloque_de, total = _reloj_de(bloques)
+    ok(total > 120, f"el vídeo pasa de 120 s ({total:.0f} s, {len(palabras)} palabras, {len(bloques)} bloques)")
+    params = {"imagenes": "guion", "guion_visual": {"origen": "parrilla", "planos": [], "visuales": visuales,
+                                                   "sin_sorteo": True}}
+    planos, origen = G.efectivo(params, bloques)
+    igual(origen, "parrilla", "las líneas de la Parrilla valen solas aunque las escenas crucen bloques")
+    igual(len(planos or []), 46, "un plano por línea (20 escenas × 2 + 6 marcadas), lejos de MAX_PLANOS")
+    biblio = [pl["bloque"] for pl in planos or [] if "biblioteca" in pl["visual"] or
+              pl.get("entra_con") == _ANCLAS[18]]
+    igual(biblio, ["B026", "B026", "B027"],
+          "una escena que empieza en un bloque y tiene la marca en el siguiente: lo de antes de la marca va "
+          "con el bloque donde empieza su voz (si no, quedaba de menos de 1 s y la marca se perdía)")
+    sin_marcas = [{k: v for k, v in e.items() if k != "entra_con"} for e in visuales]
+    igual([pl["bloque"] for pl in G.casar(sin_marcas, bloques)[0] if "biblioteca" in pl["visual"]],
+          ["B027", "B027"], "sin marcas, cada escena con su bloque de siempre (regla 1)")
+    segs, lineas, avisos = G.segmentos(palabras, bloque_de, planos)
+    igual(avisos, [], "el corte no avisa de nada")
+    igual(len(segs), 46, "y salen todos los planos")
+    entradas = {l["entra_con"]: " ".join(w["w"] for w in s[2][:4]) for s, l in zip(segs, lineas)
+                if l.get("entra_con")}
+    igual(sorted(entradas.items()), sorted((a, a) for a in _ANCLAS.values()),
+          "cada una de las 6 imágenes marcadas empieza justo en sus palabras")
+    ok(min(s[1] - s[0] for s in segs) >= G.MIN_TROZO_S, "ningún plano dura menos de 1 s")
+    igual(sum(len(s[2]) for s in segs), len(palabras), "ninguna palabra se pierde ni se repite")
+
+    seccion("8b] lo que Claude toca aun con «Uso: exacto»: cifras con letras")
+    texto150, voces150 = _guion_largo({7: "mira los 150 azulejos"})
+    texto150 = texto150.replace("mira la encimera blanca", "mira los 150 azulejos")
+    enc150 = P.encargo_de(P.leer_guion(texto150))
+    ok(any("«mira los 150 azulejos» lleva una cifra" in a for a in enc150["avisos"]),
+       "una marca con una cifra de más de 20 se avisa al pasar al Encargo")
+    ok(not any("lleva una cifra" in a for a in enc["avisos"]), "«el paso doce» (hasta 20) no se avisa")
+    vis150 = G.normalizar_visuales(enc150["visuales"])
+    voces150 = [v.replace("mira la encimera blanca", "mira los 150 azulejos") for v in voces]
+    b150 = _bloques_exacto(voces150, {"150": "ciento cincuenta"})
+    p150 = {"imagenes": "guion", "guion_visual": {"origen": "parrilla", "planos": [], "visuales": vis150,
+                                                 "sin_sorteo": True}}
+    igual(G.efectivo(p150, b150), (None, ""), "si la voz la dice con letras, no se aprueba sola (lo ve el dueño)")
+    rescate, quitadas = G.parrilla_sin_anclas_malas(p150, b150)
+    igual(quitadas, ["mira los 150 azulejos"], "el piloto quita solo esa marca")
+    igual(len(rescate or []), 46, "y se queda con TODAS las líneas de la Parrilla")
+    igual(sum(1 for pl in rescate or [] if pl.get("entra_con")), 5, "con las otras 5 marcas")
+    igual(G.parrilla_sin_anclas_malas(params, bloques), (None, []), "con todo casando, el rescate no hace nada")
+    sin = {"imagenes": "guion", "guion_visual": {"origen": "parrilla", "planos": [],
+                                                "visuales": [{k: v for k, v in e.items() if k != "entra_con"}
+                                                             for e in visuales]}}
+    igual(G.parrilla_sin_anclas_malas(sin, bloques), (None, []), "sin marcas, tampoco")
+    p_voz = dict(p150, imagenes="voz")
+    igual(G.parrilla_sin_anclas_malas(p_voz, b150), (None, []), "ni en modo voz")
+    return vis150, b150
+
+
+def prueba_el_piloto(vis150, b150):
+    seccion("8c] «Hacer el vídeo completo» (piloto, «seguir») con esa marca")
+    try:
+        import app as servidor                                    # noqa: PLC0415
+    except ImportError as fallo:
+        print(f"  (omitida: falta {fallo.name} en este entorno; en el servidor sí corre)")
+        return
+    base = tempfile.mkdtemp(prefix="estudio_va_piloto_")
+    servidor.fijar_raiz_proyectos(base)
+    piloto = servidor._piloto()
+    reales = (servidor._bloques_del_guion, servidor._correr_proponer_gv, piloto.apuntar_revision)
+    llamadas, notas = [], []
+    servidor._bloques_del_guion = lambda _ctx: b150
+    servidor._correr_proponer_gv = lambda *a, **k: llamadas.append(1)
+    piloto.apuntar_revision = lambda raiz, vid, que, donde="", tipo="": notas.append((que, tipo))
+    try:
+        pid = Proyecto.crear(base, "visual anclado piloto").id
+        Estado(servidor.contexto(pid).proyecto)
+        ctx = servidor.contexto(pid)
+        servidor._opciones_al_crear(ctx, "", {"imagenes": "guion", "visuales": vis150})
+        servidor._piloto_vistos_buenos(lambda *a, **k: None, ctx, base, "X01", "seguir")
+        gv = G.normalizar((ctx.estado.params("assets") or {}).get("guion_visual"))
+        igual(llamadas, [], "no le pide a Claude otro guion visual")
+        igual((gv.get("origen"), gv.get("aprobado"), len(gv.get("planos") or [])), ("parrilla", True, 46),
+              "se queda con las 46 líneas de la Parrilla, aprobadas")
+        igual([pl["entra_con"] for pl in gv["planos"] if pl.get("entra_con")],
+              [a for n, a in sorted(_ANCLAS.items()) if n != 7], "con las 5 marcas que sí casan")
+        ok(any("mira los 150 azulejos" in q for q, _t in notas), "y deja para revisar la marca que quitó")
+        planos_ef, origen = G.efectivo(ctx.estado.params("assets"), b150)
+        igual((origen, len(planos_ef or [])), ("aprobado", 46), "y p6 ya puede cortar con ellas")
+    finally:
+        servidor._bloques_del_guion, servidor._correr_proponer_gv, piloto.apuntar_revision = reales
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def main():
     print("PRUEBA DE «ENTRA CON» (visual-anclado)")
     carpeta = tempfile.mkdtemp(prefix="visual_anclado_")
@@ -524,6 +689,7 @@ def main():
         prueba_la_parrilla()
         prueba_el_dinero(carpeta)
         prueba_el_servidor()
+        prueba_el_piloto(*prueba_un_video_largo())
     finally:
         shutil.rmtree(carpeta, ignore_errors=True)
     print()

@@ -1017,6 +1017,11 @@ def _avisos_entra_con(escenas, uso, imagenes=""):
             if gv.buscar_ancla(voz.split(), entra) < 0:
                 avisos.append(f"escena {e.get('n')}: «{entra}» no está en su «Voz:»; esa imagen "
                               f"entraría en otro momento: corrígelo")
+            elif re.search(r"[%€$]", entra) or any(int(x) > 20 for x in re.findall(r"\d+", entra)):
+                # con «Uso: exacto» Claude escribe las cifras con letras: «150»
+                # sale «ciento cincuenta» y la marca ya no casa (hasta 20 sí)
+                avisos.append(f"escena {e.get('n')}: «{entra}» lleva una cifra que la voz dirá con "
+                              f"letras: escríbela con letras en la marca y en la «Voz:», o elige otras palabras")
             elif k == 0 and e is primera:
                 avisos.append(f"escena {e.get('n')}: «{entra}» es de la primera imagen del vídeo, "
                               f"que siempre empieza al principio")

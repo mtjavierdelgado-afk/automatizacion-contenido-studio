@@ -15,7 +15,17 @@
 - Si una marca no casa (no está en la voz, va antes que la anterior o dejaría
   una imagen de menos de un segundo), esa imagen entra repartida como siempre
   y se avisa. Una marca que no está en la voz no deja que las líneas de la
-  Parrilla se aprueben solas, así que el piloto se para antes de pagar.
+  Parrilla se aprueben solas. Si el piloto («🤖 Hacer el vídeo completo»,
+  en «seguir» o «mezcla») se encuentra una así, se queda con todas las
+  líneas de la Parrilla sin esa marca (esa imagen entra repartida) y lo deja
+  en «Para revisar»; antes le pedía a Claude un guion visual nuevo y se
+  perdían todas (17 de diciembre).
+- Una marca con una cifra de más de 20 («los 150 azulejos») se avisa al pasar
+  al Encargo: aun con «Uso: exacto», Claude escribe las cifras con letras y
+  la marca ya no casaría. Escríbela con letras.
+- En un vídeo largo, una escena que empieza en un trozo del guion y tiene la
+  marca en el siguiente ya no pierde la marca: las imágenes de antes de la
+  marca van con el trozo donde empieza su voz (17 de diciembre).
 - La Parrilla lo avisa al pasar al Encargo, y con «Uso: adaptar» recuerda que
   Claude puede reescribir esas palabras (mejor «Uso: exacto»).
 - Añadir o cambiar una marca no paga imágenes: los dibujos son los mismos,

@@ -28584,11 +28584,27 @@ async function crearPortadaDelGuion(f) {
   await abrirEditorPortada(pid);
   if (PORT.pid !== pid || !PORT.abierto || !PORT.diseno) return;
   const texto = String(copia.texto || '').trim();
-  if (texto) {
+  const actual = ((PORT.catalogo || {}).plantillas || []).find(x => x.id === PORT.diseno.plantilla);
+  /* el guion describe UNA imagen (portadas-una-imagen, 15-12): un
+     antes/después pasa a «Antes / ¿Después?» (el después, esa foto borrosa,
+     como incógnita); las demás partidas (versus, mito…) pasan a «Titular»,
+     o sus etiquetas quedarían sobre una foto entera sin nada que comparar */
+  const partida = !!(actual && actual.disposicion && actual.disposicion !== 'uno');
+  const sorpresa = !!(actual && (actual.id === 'antes_despues' || actual.id === 'antes_sorpresa'));
+  /* «Antes / ¿Después?» sin texto nuevo ya está como debe: no se vuelve a
+     aplicar, que perdería lo movido a mano */
+  const yaSorpresa = !!(actual && actual.id === 'antes_sorpresa');
+  if ((texto || partida) && !(yaSorpresa && !texto)) {
     /* el texto del guion va al título; una plantilla sin título pasa a «Titular» */
-    const actual = ((PORT.catalogo || {}).plantillas || []).find(x => x.id === PORT.diseno.plantilla);
-    const plantilla = actual && (actual.campos || []).includes('titulo') ? actual.id : 'titular';
-    await cambiarPlantillaPortada({ plantilla, textos: { titulo: texto } });
+    const plantilla = sorpresa ? 'antes_sorpresa'
+      : (actual && !partida && (actual.campos || []).includes('titulo') ? actual.id : 'titular');
+    const textos = texto ? { titulo: texto } : {};
+    if (sorpresa && actual.id === 'antes_despues') {
+      /* lo mismo que el piloto (portadas.para_una_imagen): «AMPLIO» -> «¿AMPLIO?» */
+      const der = String(((PORT.diseno || {}).textos || {}).derecha || '').trim().replace(/^[¿?]+|[¿?]+$/g, '').trim() || 'DESPUÉS';
+      textos.derecha = '¿' + der.slice(0, 78) + '?';
+    }
+    await cambiarPlantillaPortada({ plantilla, textos });
     if (PORT.pid !== pid || !PORT.abierto) return;
   }
   PORT.diseno.fondo = Object.assign({}, PORT.diseno.fondo, { tipo: 'ia' });
@@ -35888,7 +35904,7 @@ async function cargarVidiqVideo(pid) {
 function seguirVidiqVideo(pid) {
   clearTimeout(VIDIQ_UI.relojes[pid]);
   const v = VIDIQ_UI.videos[pid];
-  if (!v || !v.trabajando) return;
+  if (!v || !(v.trabajando || (v.portada || {}).trabajando)) return;
   VIDIQ_UI.relojes[pid] = setTimeout(() => {
     VIDIQ_UI.relojes[pid] = null;
     if (MODULOS.actual !== 'publicar' || PUB.pid !== pid) return;
@@ -35898,6 +35914,13 @@ function seguirVidiqVideo(pid) {
       if (antes && antes.trabajando && !ahora.trabajando) {
         if (ahora.error) toast(`vidIQ: ${ahora.error}`, true);
         else toast('vidIQ ha terminado');
+        cargarEstadoVidiq(true).then(() => { if (PUB.pid === pid) repintarPublicarSinPisar(); });
+      }
+      // vidiq-portada: la puntuación de la portada acaba por su lado
+      const pAntes = (antes && antes.portada) || {}, pAhora = ahora.portada || {};
+      if (pAntes.trabajando && !pAhora.trabajando) {
+        if (pAhora.error) toast(`vidIQ (portada): ${pAhora.error}`, true);
+        else toast('vidIQ ha puntuado la portada');
         cargarEstadoVidiq(true).then(() => { if (PUB.pid === pid) repintarPublicarSinPisar(); });
       }
     });
@@ -35925,6 +35948,76 @@ async function usarTituloVidiq(red, titulo) {
   await guardarSeoVideoPublicar({ textos: { [red]: { titulo } } });
 }
 
+/* Rama `vidiq-portada` (03-12-2026): la nota de vidIQ (0-100) de la portada que
+   tiene el vídeo en YouTube. Solo sale con el vídeo ya publicado en YouTube
+   (vidIQ pide su id: checklist publicar-21). 5 créditos por consulta. */
+/* El título como lo guarda el servidor (`vidiq.limpiar_titulo`, la MISMA
+   clase de caracteres): sin los de control ni los invisibles, espacios juntados
+   y 100 letras como mucho. Así comparar no da un aviso falso. */
+function tituloYoutubeVidiq(f) {
+  const limpio = String(((f.textos || {}).youtube || {}).titulo || '').replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, '').split(/\s+/).filter(Boolean).join(' ');
+  return Array.from(limpio).slice(0, 100).join('');  // por letras, como Python: un emoji no se parte
+}
+
+async function puntuarPortadaVidiq(f) {
+  const aprox = ((VIDIQ_UI.estado || {}).creditos_aprox || {}).portada || '5';
+  const titulo = tituloYoutubeVidiq(f);
+  if (!titulo) { toast('Antes escribe el título de YouTube: vidIQ puntúa la portada junto con el título', true); return; }
+  // 5: volver a puntuar lo mismo cobra otra vez; se dice antes
+  const p = ((VIDIQ_UI.videos[f.pid] || {}).portada) || {};
+  const nota = (p.resultado || {}).nota;
+  const repetida = p.al && typeof nota === 'number' && p.titulo === titulo
+    ? ` Ya la puntuaste el ${fechaCorta(p.al).slice(0, 16)} con este título (nota ${cifraVidiq(nota)}): `
+      + 'solo merece la pena si has cambiado la portada en YouTube.' : '';
+  if (!(await preguntarPublicar('vidIQ va a puntuar la portada que tiene este vídeo en YouTube (de 0 a 100) y decir qué '
+    + `cambiar para que la pulsen más. Gasta ${aprox} créditos de vidIQ y algo de uso de tu membresía de Claude. `
+    + 'No cambia nada del vídeo.' + repetida, { titulo: 'Puntuar la portada con vidIQ', aceptar: 'Puntuar la portada' }))) return;
+  if (!(await guardarTextosPublicar())) return;
+  try {
+    VIDIQ_UI.videos[f.pid] = await pedir(rutaVidiq(`/videos/${encodeURIComponent(f.pid)}/portada`), { method: 'POST' });
+    repintarPublicarSinPisar();
+    seguirVidiqVideo(f.pid);
+  } catch (e) { toast(e.message, true); }
+}
+
+function bloquePortadaVidiq(f, v) {
+  if (!((f.seo || {}).en_youtube)) return null;
+  const p = (v && v.portada) || {};
+  const trabajando = !!p.trabajando;
+  const r = p.resultado || null;
+  const aprox = ((VIDIQ_UI.estado || {}).creditos_aprox || {}).portada || '5';
+  const caja = h('div', { clase: 'portada-vidiq', datos: { bloque: 'vidiq-portada' } },
+    h('div', { clase: 'fila' }, h('h4', { clase: 'crece' }, 'Tu portada en YouTube'),
+      h('button', { clase: 'mini', disabled: trabajando, datos: { accion: 'puntuar-portada-vidiq' },
+        title: 'vidIQ puntúa la portada que tiene ahora este vídeo en YouTube. Gasta créditos de vidIQ.',
+        onclick: () => puntuarPortadaVidiq(f) },
+      trabajando ? 'vidIQ está mirando la portada…' : (r ? 'Volver a puntuar' : 'Puntuar la portada'))),
+    h('div', { clase: 'meta' }, 'La nota (de 0 a 100) de lo que invita a pulsar la portada que tiene este vídeo en '
+      + `YouTube, con su título. Gasta ${aprox} créditos de vidIQ. Si el vídeo es privado, vidIQ no la ve.`));
+  if (p.error) caja.appendChild(cajaError(p.error));
+  if (!r) return caja;
+  const nota = typeof r.nota === 'number' ? r.nota : null;
+  caja.appendChild(h('div', { clase: 'fila' }, h('span', { clase: 'crece' }, r.resumen || ''),
+    nota !== null ? h('span', { clase: `pastilla ${nota >= 70 ? 'ok' : nota >= 40 ? 'aviso' : 'error'}` },
+      `nota ${cifraVidiq(nota)}`) : null));
+  if ((r.fuertes || []).length) {
+    caja.appendChild(h('div', { clase: 'meta' }, 'Lo que ya funciona:'));
+    caja.appendChild(h('ul', { clase: 'consejos-vidiq' }, ...r.fuertes.map(c => h('li', {}, c))));
+  }
+  if ((r.mejoras || []).length) {
+    caja.appendChild(h('div', { clase: 'meta' }, 'Qué cambiar para que la pulsen más:'));
+    caja.appendChild(h('ul', { clase: 'consejos-vidiq' }, ...r.mejoras.map(c => h('li', {}, c))));
+  }
+  (r.avisos || []).forEach(a => caja.appendChild(h('div', { clase: 'meta aviso-vidiq' }, `⚠ ${a}`)));
+  const tituloAhora = tituloYoutubeVidiq(f);
+  if (p.titulo && tituloAhora && p.titulo !== tituloAhora) {
+    caja.appendChild(h('div', { clase: 'caja-aviso' }, `Se puntuó con el título «${p.titulo}»; el título de YouTube de `
+      + `este vídeo en el Studio es ahora «${tituloAhora}». Si ya lo cambiaste también en YouTube, vuelve a puntuar.`));
+  }
+  if (p.al) caja.appendChild(h('div', { clase: 'meta' }, `Puntuada el ${fechaCorta(p.al).slice(0, 16)}.`));
+  return caja;
+}
+
 function filaFraseVidiq(c, enUso) {
   return h('li', { clase: 'frase-vidiq' },
     h('span', { clase: 'crece' }, h('b', {}, c.frase),
@@ -35943,7 +36036,7 @@ function bloqueVidiqSeo(f) {
   const v = VIDIQ_UI.videos[pid] || {};
   const trabajando = !!v.trabajando;
   // se salió de la ficha mientras consultaba: al volver, se sigue preguntando
-  if (trabajando && !VIDIQ_UI.relojes[pid]) seguirVidiqVideo(pid);
+  if ((trabajando || (v.portada || {}).trabajando) && !VIDIQ_UI.relojes[pid]) seguirVidiqVideo(pid);
   const r = v.resultado || null;
   const aprox = ((VIDIQ_UI.estado || {}).creditos_aprox || {}).titulo || 'unos 15 a 20';
   const plano = x => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
@@ -35958,7 +36051,9 @@ function bloqueVidiqSeo(f) {
     saldoVidiq());
   caja.appendChild(lineaDondeVidiq(f, v));
   if (v.error) caja.appendChild(cajaError(v.error));
-  if (!r) return caja;
+  // rama vidiq-portada: la portada va al final del bloque, después de lo del título
+  const conPortada = () => { const pv = bloquePortadaVidiq(f, v); if (pv) caja.appendChild(pv); return caja; };
+  if (!r) return conPortada();
   if (v.palabra && plano(v.palabra) !== plano((f.seo || {}).palabra)) {
     caja.appendChild(h('div', { clase: 'caja-aviso' }, `Esto se consultó con la palabra «${v.palabra}»; la de este vídeo `
       + `ahora es «${(f.seo || {}).palabra || '—'}». Vuelve a consultar si quieres lo de la nueva.`));
@@ -35997,7 +36092,7 @@ function bloqueVidiqSeo(f) {
   }
   (r.avisos || []).forEach(a => caja.appendChild(h('div', { clase: 'meta aviso-vidiq' }, `⚠ ${a}`)));
   if (v.al) caja.appendChild(h('div', { clase: 'meta' }, `Consultado el ${fechaCorta(v.al).slice(0, 16)}.`));
-  return caja;
+  return conPortada();
 }
 /* ===================================================================== PILOTO
  *
@@ -37004,9 +37099,29 @@ async function descargarLaminas(cid, pieza, que) {
   } catch (e) { toast(`No se ha podido descargar: ${e.message}`, true); }
 }
 
+/* «+ Crear» (rama graficas-facil, 26-11-2026): la única puerta para una pieza
+   nueva —publicación, carrusel o historia— en 3 pasos (EditorCapas.crear, en
+   web/graficas_editor.js). El lote, el diseño en blanco y el editor clásico
+   siguen, como enlaces «Avanzado» de su primer paso. */
 function botonNuevaGrafica(cid) {
-  return h('button', { clase: 'nueva-grafica', title: 'Una pieza para redes con el kit de este proyecto',
-    onclick: () => abrirEditorGrafica(cid, null) }, '+ Nueva gráfica');
+  return h('button', { clase: 'crear-grafica', title: 'Una publicación, un carrusel o una historia con el Kit de este proyecto',
+    onclick: () => crearGrafica(cid) }, '+ Crear gráfica');
+}
+
+let ABRIENDO_CREAR = false;
+
+async function crearGrafica(cid) {
+  if (ABRIENDO_CREAR) return;
+  ABRIENDO_CREAR = true;
+  try {
+    const [cat, editor] = await Promise.all([catalogoGraficas(), cargarEditorCapas()]);
+    if (GRAF.kits[cid] === undefined) GRAF.kits[cid] = (await pedir(apiGraficas(cid, '/kit'))).kit || null;
+    await editor.crear(Object.assign(opcionesEditorCapas(cid, cat), {
+      lote: () => carruselesEnLoteGraficas(cid),
+      enBlanco: () => abrirEditorCapas(cid, null),
+      clasico: () => abrirEditorGrafica(cid, null),
+    }));
+  } catch (e) { toast(e.message, true); } finally { ABRIENDO_CREAR = false; }
 }
 
 /* EL EDITOR CON CAPAS (rama graficas-2-editor, 12-11-2026): su propia página y
@@ -37042,27 +37157,125 @@ async function abrirEditorCapas(cid, pieza, extra) {
   try { await abrirEditorCapasYa(cid, pieza, extra); } finally { ABRIENDO_CAPAS = false; }
 }
 
+/* La comparación de una pieza de antes con su versión en capas se recuerda en
+   el navegador por pieza y sello (graficas-facil): nunca en el documento, que
+   cambiaría su huella. */
+function comparacionRecordada(cid, pieza) {
+  try { return localStorage.getItem(`crearia.graficas.comparada.${cid}.${pieza.id}.${pieza.sello || ''}`) || ''; } catch (_) { return ''; }
+}
+
+function recordarComparacion(cid, pieza, igual) {
+  try { localStorage.setItem(`crearia.graficas.comparada.${cid}.${pieza.id}.${pieza.sello || ''}`, igual ? 'si' : 'no'); } catch (_) { /* vale para esta vez */ }
+}
+
 async function abrirEditorCapasYa(cid, pieza, extra) {
   let cat, editor;
   try {
     [cat, editor] = await Promise.all([catalogoGraficas(), cargarEditorCapas()]);
     if (GRAF.kits[cid] === undefined) GRAF.kits[cid] = (await pedir(apiGraficas(cid, '/kit'))).kit || null;
     if (pieza && pieza.id && !pieza.en_capas && !pieza.nacida_en_capas) {
-      toast('Comprobando que la pieza sale igual en capas…');
-      const r = await pedir(apiGraficas(cid, `/piezas/${pieza.id}/comparar`), { method: 'POST' });
-      if (!r.igual) {
-        toast(`Esta pieza no sale idéntica en capas (cambia un ${(r.visible * 100).toFixed(2)} % de lo que se ve), así que sigue con el editor de siempre. No se ha tocado nada.`, true);
-        return;
+      const antes = comparacionRecordada(cid, pieza);
+      let igual = antes === 'si';
+      if (!antes) {
+        toast('Comprobando que la pieza sale igual en el editor nuevo…');
+        const r = await pedir(apiGraficas(cid, `/piezas/${pieza.id}/comparar`), { method: 'POST' });
+        igual = !!r.igual;
+        recordarComparacion(cid, pieza, igual);
+        if (!igual) toast(`Esta pieza no sale idéntica en el editor nuevo (cambia un ${(r.visible * 100).toFixed(2)} % de lo que se ve): se abre con el de siempre. No se ha tocado nada.`, true);
+      } else if (!igual) {
+        toast('Esta pieza no sale idéntica en el editor nuevo: se abre con el de siempre.', true);
       }
+      if (!igual) { abrirEditorGrafica(cid, pieza); return; }
     }
   } catch (e) { toast(e.message, true); return; }
+  editor.abrir(Object.assign(opcionesEditorCapas(cid, cat, pieza), extra || {}));
+}
+
+/** Lo que el editor con capas y «+ Crear» necesitan del Studio. */
+function opcionesEditorCapas(cid, cat, pieza) {
   const ficha = fichaCliente(cid);
-  editor.abrir(Object.assign({
-    cid, pieza, catalogo: cat, kit: GRAF.kits[cid] || {}, nombreCliente: ficha ? ficha.nombre : '',
+  return {
+    cid, pieza: pieza || null, catalogo: cat, kit: GRAF.kits[cid] || {}, nombreCliente: ficha ? ficha.nombre : '',
     base: BASE, api: apiGraficas, pedir, toast,
+    // «Foto de un vídeo» (graficas-3c-extras): las imágenes ya pagadas de los vídeos del proyecto
+    videos: () => videosDeCliente(cid).map(v => ({ id: v.id, nombre: v.nombre || v.id })),
+    planos: async pid => ((await pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}/portada/diseno`))).planos || []),
+    miniatura: (img, pid, sid) => ponerImagenPublicar(img, rutaPublicar(`/videos/${encodeURIComponent(pid)}/portada/planos/${encodeURIComponent(sid)}.jpg`)),
     pases: () => (typeof cabeceraDePases === 'function' ? cabeceraDePases() : ''),
+    // «Descargar» del modo sencillo (graficas-facil): lo guardado, como en la lista
+    descargar: (p, como) => (como === 'png' || como === 'jpg' ? descargarGrafica(cid, p.id, como) : descargarLaminas(cid, p, como)),
     alCerrar: cambio => { if (cambio) { GRAF.piezas[cid] = undefined; pintarLight(); } },
-  }, extra || {}));
+  };
+}
+
+/* «Carruseles en lote» (graficas-3c-extras): una lista separada por --- o un
+   CSV pegado de Excel o Sheets; cada uno se guarda como pieza nueva en un
+   trabajo con barra (POST /capas/lote, seguido en /capas/trabajo/{id}). */
+const EJEMPLO_LOTE_GRAFICAS = `Familia: Gamer
+5 errores al alquilar una consola
+
+No probar los mandos
+Pruébalos todos antes de la fiesta.
+
+---
+Familia: Publicación
+Cómo elegir el juego para tu fiesta
+
+Mira la edad de los invitados
+No es lo mismo un cumpleaños de 8 que uno de 30.`;
+
+async function carruselesEnLoteGraficas(cid) {
+  GRAF.lotes = GRAF.lotes || {};
+  if (GRAF.lotes[cid]) return;
+  let cat, car;
+  try {
+    [cat, car] = await Promise.all([catalogoGraficas(), pedir(`${BASE}/api/graficas/carrusel/catalogo`)]);
+  } catch (e) { toast(e.message, true); return; }
+  const r = await dialogo({
+    titulo: 'Carruseles en lote',
+    texto: 'Sin IA y gratis. Separa cada carrusel con una línea que solo diga ---; dentro, cada párrafo es una lámina (como «Partir un texto»). '
+      + 'Puedes empezar uno con «Familia: Gamer». También vale un CSV pegado de Excel o Sheets con las columnas familia, titular y una por lámina. Hasta 20 por tanda.',
+    campos: [
+      { clave: 'texto', etiqueta: 'Los carruseles', tipo: 'textarea', max: 60000, pista: EJEMPLO_LOTE_GRAFICAS },
+      { clave: 'familia', etiqueta: 'Familia (para los que no digan la suya)', tipo: 'select', valor: '1',
+        opciones: car.familias.map(f => ({ valor: String(f.n), nombre: `${f.n}. ${f.nombre}` })) },
+      { clave: 'formato', etiqueta: 'Tamaño', tipo: 'select', valor: cat.formato_defecto,
+        opciones: cat.formatos.map(f => ({ valor: f.id, nombre: `${f.nombre} · ${f.W}×${f.H}` })) },
+    ],
+    aceptar: 'Hacer los carruseles',
+  });
+  if (!r || !String(r.texto || '').trim()) return;
+  let inicio;
+  try {
+    inicio = await pedir(apiGraficas(cid, '/capas/lote'), { method: 'POST', cuerpo: { texto: r.texto, familia: Number(r.familia), formato: r.formato } });
+  } catch (e) { toast(e.message, true); return; }
+  const marcar = texto => { GRAF.lotes[cid] = texto; pintarLight(); };
+  marcar(`Haciendo 0 de ${inicio.total} carruseles…`);
+  let ultimo = 0;
+  try {
+    for (;;) {
+      await new Promise(ok => setTimeout(ok, 1500));
+      const t = await pedir(apiGraficas(cid, `/capas/trabajo/${inicio.trabajo}`));
+      if (t.hechas !== ultimo) { ultimo = t.hechas; marcar(`Haciendo ${t.hechas} de ${t.total} carruseles…`); }
+      if (t.estado === 'listo') {
+        const piezas = t.resultado.piezas || [];
+        // lo que avisó cada uno (p. ej. láminas que no cabían): que no se pierda sin decirlo
+        const avisos = piezas.filter(p => (p.avisos || []).length).map(p => `«${p.nombre}»: ${p.avisos.join(' ')}`);
+        toast(`${plural(piezas.length, 'carrusel hecho', 'carruseles hechos')}: ábrelos para revisar los textos de muestra antes de publicar.`
+          + (avisos.length ? ` Ojo: ${avisos.slice(0, 3).join(' · ')}${avisos.length > 3 ? ` y ${avisos.length - 3} más` : ''}` : ''), avisos.length > 0);
+        break;
+      }
+      if (t.estado === 'error') { toast(t.error, true); break; }
+    }
+  } catch (e) {
+    // cada carrusel se guarda al terminarlo: aunque se pierda la barra (un
+    // reinicio del servicio), lo hecho está en la lista
+    toast('Se ha perdido el seguimiento de la tanda (¿se reinició el servicio?). Los carruseles que ya estaban hechos siguen guardados: mira la lista.', true);
+  } finally {
+    delete GRAF.lotes[cid];
+    GRAF.piezas[cid] = undefined;
+    pintarLight();
+  }
 }
 
 function seccionGraficasDelProyecto(cid) {
@@ -37072,8 +37285,9 @@ function seccionGraficasDelProyecto(cid) {
     h('h3', {}, 'Gráficas'),
     h('span', { clase: 'meta' }, lista ? plural(lista.length, 'pieza', 'piezas') : ''),
     h('span', { clase: 'crece' }),
-    h('button', { clase: 'mini nueva-en-capas', title: 'Un diseño libre: añade textos, fotos, logo y formas donde quieras',
-      onclick: () => abrirEditorCapas(cid, null) }, '+ Diseño en capas')));
+    GRAF.lotes && GRAF.lotes[cid] ? h('span', { clase: 'meta lote-graficas', role: 'status' }, GRAF.lotes[cid]) : null,
+    h('button', { clase: 'primario crear-en-graficas', title: 'Una publicación, un carrusel o una historia (gratis)',
+      onclick: () => crearGrafica(cid) }, '+ Crear')));
   if (lista === undefined) {
     if (!GRAF.pidiendo[cid]) {
       GRAF.pidiendo[cid] = true;
@@ -37091,7 +37305,7 @@ function seccionGraficasDelProyecto(cid) {
     return caja;
   }
   if (!lista.length) {
-    caja.appendChild(h('div', { clase: 'pista' }, 'Todavía no hay gráficas: pulsa «+ Nueva gráfica».'));
+    caja.appendChild(h('div', { clase: 'pista' }, 'Todavía no hay gráficas: pulsa «+ Crear» para hacer una publicación, un carrusel o una historia.'));
     return caja;
   }
   caja.appendChild(h('div', { clase: 'rejilla-piezas' }, ...lista.map(p => {
@@ -37115,7 +37329,7 @@ function seccionGraficasDelProyecto(cid) {
         h('button', { clase: 'mini', title: p.laminas > 1 ? 'La lámina 1' : '', onclick: () => descargarGrafica(cid, p.id, 'png') }, p.laminas > 1 ? 'PNG (1.ª)' : 'PNG'),
         h('button', { clase: 'mini', title: p.laminas > 1 ? 'La lámina 1' : '', onclick: () => descargarGrafica(cid, p.id, 'jpg') }, p.laminas > 1 ? 'JPG (1.ª)' : 'JPG'),
         enCapas ? null : h('button', { clase: 'mini abrir-en-capas', title: 'Moverla, añadir textos, fotos y formas donde quieras. La versión de antes se queda guardada.',
-          onclick: () => abrirEditorCapas(cid, p) }, 'Abrir en capas'),
+          onclick: () => abrirEditorCapas(cid, p) }, 'Abrir en el editor nuevo'),
         h('button', { clase: 'mini', onclick: () => (enCapas ? abrirEditorCapas(cid, p, { duplicar: true })
           : abrirEditorGrafica(cid, Object.assign({}, p, { id: '' }))) }, 'Duplicar'),
         h('button', { clase: 'mini fantasma', onclick: async () => {

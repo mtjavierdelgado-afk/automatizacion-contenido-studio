@@ -25,21 +25,28 @@ su fondo (`tinta:`); el de acento, el primero que llega al contraste (4,5:1 en
 lo pequeño, 3:1 en lo grande) o, si ninguno, el que se lee. Nada de esto llama
 a una IA ni escribe nada: solo compone.
 """
+import os
 import re
 import secrets
+import unicodedata
 
 import graficas as G
 import graficas_capas as C
 from graficas import ErrorGraficas
 
-TIPOS = ("portada", "punto", "lista", "dato", "antes_despues", "pasos", "cita", "cierre")
+TIPOS = ("portada", "punto", "lista", "dato", "antes_despues", "pasos", "cita",
+         "mito", "pregunta", "ranking", "checklist", "comparativa", "precio", "cierre")
 NOMBRES_TIPO = {"portada": "Portada", "punto": "Punto", "lista": "Lista", "dato": "Dato",
-                "antes_despues": "Antes / después", "pasos": "Pasos", "cita": "Cita", "cierre": "Cierre"}
+                "antes_despues": "Antes / después", "pasos": "Pasos", "cita": "Cita",
+                "mito": "Mito / Realidad", "pregunta": "Pregunta", "ranking": "Ranking", "checklist": "Checklist",
+                "comparativa": "Comparativa", "precio": "Precio / oferta", "cierre": "Cierre"}
 #: Los que tienen composición en horizontal (1,91:1 y 16:9). Los demás no caben bien.
 TIPOS_HORIZONTAL = ("portada", "punto", "dato", "cita", "cierre")
 #: Los campos de texto de las láminas de dentro (lo que «Volver a montar» lleva a su sitio).
 ROLES = ("numero", "titulo", "texto", "v1", "v2", "v3", "v4", "v5", "cifra", "antes", "despues",
-         "etiqueta1", "etiqueta2", "cita", "autor", "cta", "guardalo")
+         "etiqueta1", "etiqueta2", "cita", "autor", "cta", "guardalo",
+         # graficas-3c-extras: los tipos nuevos
+         "mito", "realidad", "pregunta", "precio", "precio_antes")
 #: Las capas «en todas» que pone un carrusel nuevo (un rol propio: «Volver a
 #: montar» con plantilla las deja tal cual, y al cambiar de familia toman su estilo).
 ROLES_EN_TODAS = ("en_marca", "en_numero", "en_desliza")
@@ -80,6 +87,11 @@ FAMILIAS = {
              acento="secundario", deco="banda", radio=1.5, boton="relleno"),
     14: dict(ft="playfair", fb="montserrat", mayus=False, fondo="claro", alterno="claro", acento="principal",
              deco="marco", radio=0, boton="linea", marca_espaciada=True),
+    # graficas-3c-extras: Publicación (como un post, sin nada de ninguna red) y Gamer (esquinas de pantalla de juego)
+    15: dict(ft="inter", fb="inter", peso_t=800, mayus=False, fondo="principal", alterno="principal", tarjeta="claro",
+             acento="principal", deco="tarjeta", radio=3, boton="relleno"),
+    16: dict(ft="oswald", fb="inter", peso_t=700, mayus=True, fondo="oscuro", alterno="oscuro", acento="secundario",
+             deco="hud", radio=0, boton="relleno"),
 }
 
 
@@ -257,9 +269,22 @@ def _fondo_y_adorno(L, tipo):
         lado = 26 if not L.horiz else 18
         capas.append(L.forma(-lado * 0.3, 100 - L.alto_de(lado) * 0.62, lado, L.alto_de(lado),
                              f"kit:{_rol_visible(fam, base, L.colores)}", "elipse", nombre="Sello"))
+    elif d == "hud":
+        # cuatro esquinas en L, como el marco de una pantalla de juego (familia Gamer)
+        lado, grosor = (11 if not L.horiz else 7), 1.1
+        lado_y = L.alto_de(lado)
+        color = f"kit:{_rol_visible(fam, base, L.colores)}"
+        k, ky = 2.6, L.alto_de(2.6)
+        for nombre, x, y, anchos in (("arriba izquierda", k, ky, [grosor, 0, 0, grosor]),
+                                     ("arriba derecha", 100 - k - lado, ky, [grosor, grosor, 0, 0]),
+                                     ("abajo izquierda", k, 100 - ky - lado_y, [0, 0, grosor, grosor]),
+                                     ("abajo derecha", 100 - k - lado, 100 - ky - lado_y, [0, grosor, grosor, 0])):
+            capas.append(L.forma(x, y, lado, lado_y, None, nombre=f"Esquina {nombre}",
+                                 borde={"anchos": anchos, "color": color, "alfa": 1}))
     elif d == "tarjeta" and tipo not in ("portada",):
         x0, y0, w, h = _caja_util(L)
-        capas.append(L.forma(x0 - 2.5, y0 - L.alto_de(2.5), w + 5, h + L.alto_de(5), f"kit:{fam['tarjeta']}",
+        # arriba, solo un poco de aire: más alto tapaba la marca «en todas» (visto en 9:16, 25-11)
+        capas.append(L.forma(x0 - 2.5, y0 - L.alto_de(1.2), w + 5, h + L.alto_de(3.7), f"kit:{fam['tarjeta']}",
                              radio=fam["radio"], nombre="Tarjeta"))
         sobre = fam["tarjeta"]
     elif d == "caja" and tipo not in ("portada", "cierre"):
@@ -347,6 +372,16 @@ MUESTRA = {
                       "antes": "Cómo era antes", "despues": "Cómo es ahora"},
     "pasos": {"titulo": "Así de fácil", "v1": "Primer paso", "v2": "Segundo paso", "v3": "Tercer paso"},
     "cita": {"cita": "«Lo que dice un cliente, con sus palabras»", "autor": "Nombre, quién es"},
+    # graficas-3c-extras: los 6 tipos nuevos
+    "mito": {"etiqueta1": "Mito", "mito": "Lo que mucha gente cree", "etiqueta2": "Realidad",
+             "realidad": "Lo que pasa de verdad (cámbialo por lo tuyo)"},
+    "pregunta": {"pregunta": "¿Sabes cuál es el error más común?", "texto": "La respuesta, en la siguiente"},
+    "ranking": {"titulo": "Nuestro top 3", "v1": "El primero", "v2": "El segundo", "v3": "El tercero"},
+    "checklist": {"titulo": "Antes de empezar, revisa", "v1": "Primera cosa", "v2": "Segunda cosa", "v3": "Tercera cosa"},
+    "comparativa": {"titulo": "¿Por qué nosotros?", "etiqueta1": "Nosotros", "etiqueta2": "Otros",
+                    "v1": "Primera ventaja", "v2": "Segunda ventaja", "v3": "Tercera ventaja"},
+    "precio": {"titulo": "Tu producto o servicio", "precio_antes": "S/ 120", "precio": "S/ 99",
+               "texto": "Hasta el 30 de noviembre (pon tus condiciones)", "cta": "Resérvalo"},
     "cierre": {"titulo": "¿Te sirvió?", "texto": "Guárdalo para tenerlo a mano.", "cta": "Escríbenos",
                "guardalo": "Guárdalo y compártelo"},
 }
@@ -469,6 +504,125 @@ def _componer(L, tipo, t):
                              brillo=brillo))
         y, alto = fila(0.82, 0.14)
         capas.append(L.texto(t.get("autor", ""), x0, y, w * 0.9, alto, 3.8, rol="autor", color=acento_p, peso=700, ajusta=True))
+    elif tipo == "mito":
+        rol_lleno = _acento_rol(fam, sobre, colores)
+        for i, (eti, campo, cual) in enumerate((("etiqueta1", "mito", "cruz"), ("etiqueta2", "realidad", "check"))):
+            y, alto = fila(0 if not i else 0.53, 0.47)
+            if i:
+                capas.append(L.forma(x0, y, w, alto, f"kit:{rol_lleno}", radio=fam["radio"], nombre="Caja realidad"))
+                color = _ref_legible(rol_lleno)
+            else:
+                capas.append(L.forma(x0, y, w, alto, None, radio=fam["radio"], nombre="Caja mito",
+                                     borde={"anchos": [0.35] * 4, "color": tinta, "alfa": 0.5}))
+                color = tinta
+            lado = 7 if not L.cuad else 6
+            capas.append(_simbolo(L, cual, x0 + 4, y + L.alto_de(3.5), lado, color, nombre="Cruz" if not i else "Check"))
+            capas.append(L.texto(t.get(eti, ""), x0 + 4 + lado + 3, y + L.alto_de(3.5), w - lado - 11, L.alto_de(lado), 4,
+                                 rol=eti, peso=800, mayus=True, espaciado=0.08, color=color, valign="centro", ajusta=True))
+            arriba = L.alto_de(3.5 + lado + 3)
+            capas.append(L.texto(t.get(campo, ""), x0 + 4, y + arriba, w - 8, alto - arriba - L.alto_de(3), 5.4 if i else 4.8,
+                                 rol=campo, titulo=bool(i), mayus=False, cursiva=False, peso=None if i else 600,
+                                 color=color, ajusta=True))
+    elif tipo == "pregunta":
+        y, alto = fila(0.04, 0.36)
+        signo = L.texto("?", x0, y, w * 0.5, alto, 20, rol="deco", titulo=True, color=acento_g, mayus=False,
+                        cursiva=False, brillo=brillo, nombre="Signo de pregunta", ajusta=False, interlineado=1)
+        # que el signo quepa entero en su caja: ni sube hasta la marca ni baja hasta el titular
+        signo["tam"] = round(min(40, 0.7 * alto * L.f["H"] / min(L.f["W"], L.f["H"])), 2)
+        capas.append(signo)
+        y, alto = fila(0.44, 0.38)
+        capas.append(L.texto(t.get("pregunta", ""), x0, y, w, alto, 8, rol="pregunta", titulo=True, color=tinta, brillo=brillo))
+        y, alto = fila(0.86, 0.12)
+        lado = 9
+        capas.append(L.texto(t.get("texto", ""), x0, y, w - lado - 3, alto, 4.2, rol="texto", color=acento_p, peso=700,
+                             valign="centro", ajusta=True))
+        capas.append(_simbolo(L, "flecha", x0 + w - lado, y + (alto - L.alto_de(lado * 0.6)) / 2, lado, acento_p,
+                              alto=L.alto_de(lado * 0.6), nombre="Flecha"))
+    elif tipo in ("ranking", "checklist"):
+        y, alto = fila(0, 0.2)
+        capas.append(L.texto(t.get("titulo", ""), x0, y, w, alto, 7, rol="titulo", titulo=True, color=tinta, brillo=brillo))
+        items = [x for x in (t.get(f"v{i}", "") for i in range(1, MAX_VINETAS + 1)) if x.strip()] or [""]
+        n = len(items)
+        paso = min(0.76 / n, 0.19)
+        arriba = 0.24
+        for i, item in enumerate(items):
+            y, alto = fila(arriba + i * paso, paso * 0.86)
+            if tipo == "ranking":
+                ancho_n = 18 if not L.cuad else 15
+                if i == 0:
+                    capas.append(L.forma(x0 - 1.5, y, w + 3, alto, f"kit:{_acento_rol(fam, sobre, colores)}", alfa=0.14,
+                                         radio=fam["radio"], nombre="Fondo del primero"))
+                capas.append(L.texto(f"#{i + 1}", x0, y, ancho_n, alto, 9.5 if n <= 3 else 8, rol="deco", titulo=True,
+                                     color=acento_g, mayus=False, cursiva=False, brillo=brillo, valign="centro",
+                                     nombre=f"Puesto {i + 1}", ajusta=True))
+                capas.append(L.texto(item, x0 + ancho_n + 3, y, w - ancho_n - 4, alto, 5 if n <= 3 else 4.4, rol=f"v{i + 1}",
+                                     color=tinta, peso=700, valign="centro", ajusta=True))
+            else:
+                lado = min(7, alto * L.f["H"] / L.f["W"] * 0.62)
+                cy = y + (alto - L.alto_de(lado)) / 2
+                capas.append(L.forma(x0, cy, lado, L.alto_de(lado), None, radio=1 if fam["radio"] else 0, nombre=f"Casilla {i + 1}",
+                                     borde={"anchos": [0.45] * 4, "color": tinta, "alfa": 1}))
+                capas.append(_simbolo(L, "check", x0 + lado * 0.15, cy + L.alto_de(lado * 0.1), lado * 0.85,
+                                      acento_p, nombre=f"Check {i + 1}"))
+                capas.append(L.texto(item, x0 + lado + 3.5, y, w - lado - 3.5, alto, 4.6, rol=f"v{i + 1}", color=tinta,
+                                     peso=600, valign="centro", ajusta=True))
+    elif tipo == "comparativa":
+        y, alto = fila(0, 0.16)
+        capas.append(L.texto(t.get("titulo", ""), x0, y, w, alto, 6.8, rol="titulo", titulo=True, color=tinta, brillo=brillo))
+        # «NOSOTROS» tiene que caber sin bajar de la letra mínima, también en 1:1 (sin espaciar),
+        # y a la izquierda, sitio para 5 ventajas largas
+        cols = ((x0 + w * 0.555, "etiqueta1", "check"), (x0 + w * 0.78, "etiqueta2", "cruz"))
+        ancho_c = w * 0.22
+        items = [x for x in (t.get(f"v{i}", "") for i in range(1, MAX_VINETAS + 1)) if x.strip()] or [""]
+        n = len(items)
+        paso = min(0.69 / n, 0.15)
+        y_tabla, alto_tabla = fila(0.19, 0.1 + paso * n + 0.01)
+        rol_lleno = _acento_rol(fam, sobre, colores)
+        capas.append(L.forma(cols[0][0], y_tabla, ancho_c, alto_tabla, f"kit:{rol_lleno}", alfa=0.16, radio=fam["radio"],
+                             nombre="Columna destacada"))
+        y, alto = fila(0.2, 0.08)
+        for cx, eti, _cual in cols:
+            capas.append(L.texto(t.get(eti, ""), cx, y, ancho_c, alto, 3.6, rol=eti, peso=800, mayus=False, espaciado=0,
+                                 alin="centro", valign="centro", color=tinta, ajusta=True))
+        for i, item in enumerate(items):
+            y, alto = fila(0.3 + i * paso, paso * 0.9)
+            capas.append(L.texto(item, x0, y, w * 0.53, alto, 4.4, rol=f"v{i + 1}", color=tinta, peso=600, valign="centro",
+                                 ajusta=True))
+            lado = min(5.5, alto * L.f["H"] / L.f["W"] * 0.6)
+            for k, (cx, _eti, cual) in enumerate(cols):
+                capas.append(_simbolo(L, cual, cx + (ancho_c - lado) / 2, y + (alto - L.alto_de(lado)) / 2, lado,
+                                      acento_p if not k else tinta, alfa=1 if not k else 0.6,
+                                      nombre=f"{'Sí' if not k else 'No'} {i + 1}"))
+            if i < n - 1:
+                capas.append(L.forma(x0, y + alto + (paso * 0.1 * h) / 2, w, 0.15 if not L.horiz else 0.3, tinta, alfa=0.2,
+                                     nombre=f"Raya {i + 1}"))
+    elif tipo == "precio":
+        y, alto = fila(0, 0.2)
+        capas.append(L.texto(t.get("titulo", ""), x0, y, w, alto, 6.6, rol="titulo", titulo=True, color=tinta, brillo=brillo))
+        y, alto = fila(0.24, 0.13)
+        antes = L.texto(t.get("precio_antes", ""), x0, y, w * 0.6, alto, 7, rol="precio_antes", color=tinta, peso=600,
+                        valign="abajo", ajusta=True, nombre="Precio de antes (tachado)")
+        antes["tachado"] = True
+        capas.append(antes)
+        y, alto = fila(0.37, 0.28)
+        # la letra baja antes que partir el precio en dos líneas (árbitro del 25-11: «S/ 1 299,90» en TikTok):
+        # la caja tiene el alto de UNA línea, así «ajusta» la achica hasta que quepa a lo ancho
+        # y la letra de partida, según lo largo que es el precio («ajusta» solo baja hasta el 60 %)
+        lado = min(L.f["W"], L.f["H"]) / 100
+        letras = max(len(t.get("precio", "").strip()), 1)
+        tam = max(LETRA_MINIMA, min(L.tam(22), (w * L.f["W"] / 100) / (letras * 0.62) / lado))
+        una_linea = tam * lado / L.f["H"] * 100 * 1.18
+        alto_precio = min(alto, una_linea)
+        precio = L.texto(t.get("precio", ""), x0, y + (alto - alto_precio) / 2, w, alto_precio, 22, rol="precio",
+                         titulo=True, color=acento_g, mayus=False, cursiva=False, brillo=brillo, valign="centro",
+                         nombre="Precio", ajusta=True, interlineado=1.05)
+        precio["tam"] = round(tam, 2)
+        capas.append(precio)
+        y, alto = fila(0.67, 0.13)
+        capas.append(L.texto(t.get("texto", ""), x0, y, w * 0.94, alto, 4, rol="texto", color=tinta, ajusta=True))
+        # el botón, ancho y bajo: su texto cabe en UNA línea (la letra baja antes que partirse)
+        y, alto = fila(0.83, 0.16)
+        capas += _boton(L, t, x0, y, w * 0.92, alto, sobre)
     elif tipo == "cierre":
         y, alto = fila(0.02, 0.36)
         capas.append(L.texto(t.get("titulo", ""), x0, y, w, alto, 9.5, rol="titulo", titulo=True, color=tinta, brillo=brillo))
@@ -504,6 +658,22 @@ def _boton(L, t, x, y, w, h, sobre):
     return [L.texto(t.get("cta", ""), x, y, w, h * 0.8, 4.6, rol="cta", peso=800, color=color, valign="centro",
                     ajusta=True, nombre="Botón"),
             L.forma(x, y + h * 0.82, min(w, 30), 0.3, color, nombre="Subrayado del botón")]
+
+
+#: Los símbolos, DIBUJADOS (no letras: ✓, ✗ y → no están en todas las
+#: tipografías y salían con la del sistema, distinta en el servidor y en Windows).
+#: Puntos en % de su caja.
+SIMBOLOS = {
+    "check": [[6, 52], [20, 38], [40, 58], [80, 16], [94, 30], [40, 86]],
+    "cruz": [[20, 6], [50, 36], [80, 6], [94, 20], [64, 50], [94, 80], [80, 94], [50, 64], [20, 94], [6, 80], [36, 50], [6, 20]],
+    "flecha": [[0, 38], [58, 38], [58, 10], [100, 50], [58, 90], [58, 62], [0, 62]],
+}
+
+
+def _simbolo(L, cual, x, y, lado, color, alfa=1.0, alto=None, nombre=""):
+    """Un ✓, una ✗ o una →, como forma del color `color` (una referencia de color)."""
+    return L.forma(x, y, lado, L.alto_de(lado) if alto is None else alto, color, "poligono", alfa=alfa,
+                   puntos=[list(p) for p in SIMBOLOS[cual]], nombre=nombre or cual.capitalize())
 
 
 # ====================================================================== montar
@@ -572,9 +742,24 @@ def _restilar_en_todas(L, capa):
     return nueva
 
 
-def montar_lamina(pincel, doc, indice, n, tipo, kit=None, logo=None, logo_oscuro=None, textos=None, marca=""):
+def montar_lamina(pincel, doc, indice, n, tipo, kit=None, logo=None, logo_oscuro=None, textos=None, marca="", avisos=None,
+                  imagen_de=None):
     """«Volver a montar» una lámina de un carrusel con la familia `n` y el tipo
-    `tipo` (la portada, con su plantilla). -> el documento entero, limpio."""
+    `tipo` (la portada, con su plantilla). La foto de fondo (graficas-desde-video)
+    vuelve justo encima del Fondo nuevo con su opacidad recalculada; en la
+    portada, la foto va al hueco grande o de fondo. -> el documento entero,
+    limpio; lo que haya que decir, en `avisos` (una lista)."""
+    avisos = avisos if avisos is not None else []
+    doc = _montar_lamina(pincel, doc, indice, n, tipo, kit, logo, logo_oscuro, textos, marca)
+    colores = G.colores_finales(kit, doc)
+    if tipo == "portada":
+        _foto_de_portada(doc, indice, n, colores, avisos, imagen_de)
+    else:
+        _colocar_foto_fondo(doc, indice, colores, avisos, imagen_de)
+    return C.limpiar_doc(doc)
+
+
+def _montar_lamina(pincel, doc, indice, n, tipo, kit=None, logo=None, logo_oscuro=None, textos=None, marca=""):
     textos = textos if isinstance(textos, dict) else {}
     doc = C.limpiar_doc(doc)
     if type(indice) is not int or not 0 <= indice < len(doc["laminas"]):
@@ -637,7 +822,7 @@ def _textos_que_faltan(doc, indice, n):
     return salida
 
 
-def montar_todas(pincel, doc, n, kit=None, logo=None, logo_oscuro=None, marca=""):
+def montar_todas(pincel, doc, n, kit=None, logo=None, logo_oscuro=None, marca="", avisos=None, imagen_de=None):
     """«Volver a montar a todas»: cada lámina con familia (o tipo) vuelve a
     montarse con la familia `n`; las «En blanco» se quedan como están."""
     doc = C.limpiar_doc(doc)
@@ -646,8 +831,46 @@ def montar_todas(pincel, doc, n, kit=None, logo=None, logo_oscuro=None, marca=""
         tipo = lam.get("tipo")
         if tipo not in TIPOS:
             continue
-        doc = montar_lamina(pincel, doc, i, n, tipo, kit, logo, logo_oscuro, None, marca)
+        doc = montar_lamina(pincel, doc, i, n, tipo, kit, logo, logo_oscuro, None, marca, avisos, imagen_de)
     return doc
+
+
+#: El tamaño de las historias («Hacer también las historias»).
+FORMATO_HISTORIAS = "h916"
+
+
+def historias(pincel, doc, kit=None, logo=None, logo_oscuro=None, marca="", avisos=None, imagen_de=None):
+    """«Hacer también las historias» (graficas-3c-extras, B3): el mismo
+    carrusel en 9:16, como pieza aparte (la pantalla la abre sin guardar).
+    Cada lámina con familia se vuelve a montar con su familia y su tipo, así
+    cada texto va a su sitio y lo que tapa la red de las historias queda
+    libre; lo añadido a mano conserva su sitio en %, y lo redondo, los logos
+    y los QR conservan su forma (un QR estirado no se lee). -> el documento."""
+    doc = C.limpiar_doc(doc)
+    viejo, nuevo = G.formato(doc["formato"]), G.formato(FORMATO_HISTORIAS)
+    if viejo["H"] / viejo["W"] > 1.7:
+        raise ErrorGraficas("este carrusel ya es vertical 9:16: ya vale para historias")
+    for lam in doc["laminas"]:
+        for c in lam["capas"]:
+            forma_fija = (c["tipo"] in ("logo", "icono") or (c["tipo"] == "forma" and c.get("figura") == "elipse")
+                          or (c["tipo"] == "imagen" and (c.get("radio") == "elipse" or C.es_qr(c))))
+            if not forma_fija or not c["w"]:
+                continue
+            proporcion = (c["h"] / 100 * viejo["H"]) / (c["w"] / 100 * viejo["W"])
+            centro = c["y"] + c["h"] / 2
+            c["h"] = round(proporcion * c["w"] / 100 * nuevo["W"] / nuevo["H"] * 100, 6)
+            c["y"] = round(centro - c["h"] / 2, 6)
+    doc["formato"] = FORMATO_HISTORIAS
+    for i, lam in enumerate(doc["laminas"]):
+        n, tipo = lam.get("familia"), lam.get("tipo")
+        if tipo in TIPOS and n in FAMILIAS:
+            # lo que estaba vacío sigue vacío: sin esto, volvía el texto de muestra
+            vacios = {c["rol"]: "" for c in lam["capas"]
+                      if c["tipo"] == "texto" and c.get("rol") in ROLES and not c["txt"].strip()}
+            doc = montar_lamina(pincel, doc, i, n, tipo, kit, logo, logo_oscuro, vacios if tipo != "portada" else None, marca,
+                                avisos, imagen_de)
+    doc["nombre"] = f"{doc.get('nombre') or 'Carrusel'} (historias)"[:80]
+    return C.limpiar_doc(doc)
 
 
 def _ids_unicos(doc, indice):
@@ -728,9 +951,17 @@ def textos_de_portada(n, t, piezas=(), marca=""):
     suyos (la de Testimonio, una cita; la de Pasos, tres pasos), y ninguno se
     queda vacío ni con un texto de muestra que no se pidió."""
     titulo, apoyo = t.get("titulo", ""), t.get("apoyo", "")
-    textos = {"titulo": titulo, "apoyo": apoyo, "marca": marca or "Tu marca", "cta": "Desliza →", "kicker": "",
+    # el botón: «Desliza →» en un carrusel; una pieza de una sola imagen trae el suyo (graficas-facil)
+    cta = str(t["cta"]) if isinstance(t.get("cta"), str) and t["cta"].strip() else "Desliza →"
+    textos = {"titulo": titulo, "apoyo": apoyo, "marca": marca or "Tu marca", "cta": cta, "kicker": "",
               "tipo": "", "oferta": "", "oferta_txt": "", "dia": "", "mes": "", "lugar": "", "i1": "", "i2": "", "i3": "",
-              "cita": "", "autor": ""}
+              "cita": "", "autor": "", "usuario": ""}
+    if n == 15:
+        # la tarjeta de «Publicación»: el @usuario sale del nombre de la marca
+        sin_tildes = "".join(ch for ch in unicodedata.normalize("NFD", (marca or "").lower())
+                             if unicodedata.category(ch) != "Mn")
+        nombre = re.sub(r"[^a-z0-9_.]", "", sin_tildes.replace(" ", ""))
+        textos["usuario"] = f"@{nombre}"[:30] if nombre else "@tumarca"
     if n == 9:
         textos.update(cita=titulo, autor=apoyo or marca or "")
     if n == 12:
@@ -743,14 +974,16 @@ def textos_de_portada(n, t, piezas=(), marca=""):
     return textos
 
 
-def carrusel_desde_texto(pincel, doc, n, texto, modo="sustituir", kit=None, logo=None, logo_oscuro=None, marca=""):
+def carrusel_desde_texto(pincel, doc, n, texto, modo="sustituir", kit=None, logo=None, logo_oscuro=None, marca="",
+                         piezas=None):
     """«Partir un texto en láminas». `modo`: «sustituir» (todas las láminas
     nuevas) o «anadir» (antes del cierre, si lo hay). -> (doc, avisos)"""
     doc = C.limpiar_doc(doc)
     familia(n)
     if modo not in ("sustituir", "anadir"):
         raise ErrorGraficas("¿sustituir las láminas o añadirlas?")
-    piezas, avisos = partir(texto)
+    # `piezas` (graficas-facil): las ya hechas por «Escríbelo por mí», con la forma de `partir`
+    piezas, avisos = partir(texto) if piezas is None else ([(t, dict(x)) for t, x in piezas], [])
     colores = G.colores_finales(kit, doc)
     L = _Lienzo(familia(n), doc["formato"], colores, marca)
     ya_enlazadas = [c for lam in doc["laminas"] for c in lam["capas"] if c.get("enlace")]
@@ -852,7 +1085,26 @@ def nueva_lamina(pincel, doc, donde, n, tipo, kit=None, logo=None, logo_oscuro=N
     return C.limpiar_doc(doc)
 
 
-def avisos_del_carrusel(doc):
+def fotos_que_estorban(doc, kit=None, imagen_de=None):
+    """Las imágenes (1, 2…) cuya foto de fondo tiene más opacidad de la que deja
+    leer sus textos (el Kit cambió, o se subió a mano en «Edición avanzada»).
+    Solo se mira: nada se cambia en silencio (plan v3, punto 3)."""
+    doc = C.limpiar_doc(doc)
+    f = G.formato(doc["formato"])
+    colores = G.colores_finales(kit, doc)
+    salida = []
+    for i, _lam in enumerate(doc["laminas"]):
+        vista = {"capas": C.capas_de_lamina(doc, i, f)}
+        foto = next((c for c in vista["capas"] if c.get("rol") == FOTO_FONDO and not c.get("oculto")), None)
+        if foto is None:
+            continue
+        p = opacidad_foto(vista, colores, f, imagen_de)
+        if p is None or foto.get("opac", 1) > p + 0.005:
+            salida.append(i + 1)
+    return salida
+
+
+def avisos_del_carrusel(doc, kit=None, imagen_de=None):
     """La nota del carrusel, sin IA (A3, A4, A6): -> [{nivel, texto}] con
     nivel «bien», «aviso» o «mal». Lo que se mira:
     - la portada: 10 palabras o menos en su titular;
@@ -877,8 +1129,12 @@ def avisos_del_carrusel(doc):
             if c["tipo"] == "texto" and not c.get("oculto") and c["rol"] in ("titulo", "cita", "cifra") and c["txt"].strip():
                 return c["txt"].strip()
         return ""
+    estorban = fotos_que_estorban(doc, kit, imagen_de)
+    if estorban:
+        nota("mal", f"La foto de fondo de la imagen {', '.join(map(str, estorban))} deja algún texto difícil de leer: "
+                    "vuelve a ponerla con «Cambiar foto» (se ajusta sola) o bájale la opacidad.")
     if len(L) < 2:
-        return [{"nivel": "aviso", "texto": "Es una sola lámina: la nota es para carruseles."}]
+        return salida + [{"nivel": "aviso", "texto": "Es una sola lámina: la nota es para carruseles."}]
     # lo oculto que no se ve en ninguna lámina (los pasos de la 12 son los
     # titulares de las siguientes: esos no cuentan), cada texto una vez
     a_la_vista = {" ".join(c["txt"].split()) for lam in L for c in lam["capas"]
@@ -928,10 +1184,327 @@ def avisos_del_carrusel(doc):
     # «01» de un punto que escribiste no es un texto de muestra (prueba del 24-11)
     sirven = {"numero", "etiqueta1", "etiqueta2", "guardalo"}
     muestras = {v for t in MUESTRA.values() for k, v in t.items() if k not in sirven} | {"Tu gancho aquí", "Tu titular aquí"}
+    # «La respuesta, en la siguiente» de una Pregunta también sirve tal cual (graficas-3c-extras)
+    muestras.discard(MUESTRA["pregunta"]["texto"])
     con_muestra = sorted({i + 1 for i, lam in enumerate(L) for c in lam["capas"]
                           if c["tipo"] == "texto" and not c.get("oculto") and c["txt"].strip() in muestras})
     if con_muestra:
         nota("mal", f"Siguen textos de muestra en la lámina {', '.join(map(str, con_muestra))}: cámbialos antes de publicar.")
+    tachados = sorted({i + 1 for i, lam in enumerate(L) for c in lam["capas"]
+                       if c["tipo"] == "texto" and c.get("tachado") and not c.get("oculto") and c["txt"].strip()})
+    if tachados:
+        nota("aviso", f"Precio tachado en la lámina {', '.join(map(str, tachados))}: el precio de antes tiene que ser real "
+                      "(el que cobrabas de verdad). En Perú lo exige el Código de Protección y Defensa del Consumidor.")
     if not 7 <= len(L) <= 10:
         nota("aviso", f"{len(L)} láminas. Hay datos (sin verificar) de que entre 7 y 10 funcionan bien; no es una regla.")
     return salida
+
+
+# ====================================================================== la foto de fondo (graficas-desde-video, 26-11-2026)
+# Una foto tenue detrás de cualquier imagen del carrusel: UNA capa `imagen` con
+# el papel «foto_fondo», a sangre, justo encima del «Fondo» de la lámina y con su
+# propia opacidad (sobre un Fondo opaco, eso es lo mismo que un velo del color
+# del fondo; plan v3 aprobado por el árbitro, B3). La opacidad se CALCULA por
+# lámina con los colores reales: la más alta (hasta OPAC_FOTO_MAX) con la que
+# cada texto sigue leyéndose con la foto más desfavorable (blanco o negro puro).
+# Por debajo de OPAC_FOTO_MIN no se pone: la foto no se notaría.
+# Con la foto a mano (`imagen_de`), el peor caso es el de ESA foto en la zona de
+# cada texto: su mínimo y su máximo por canal (ninguna mezcla de sus píxeles
+# puede quedar más oscura ni más clara), con su encuadre. Sin ella, blanco y
+# negro puros.
+
+FOTO_FONDO = "foto_fondo"
+OPAC_FOTO_MAX = 0.35
+OPAC_FOTO_MIN = 0.10
+_PASO_OPAC = 0.01
+#: Los estilos cuya portada pinta la foto GRANDE en su hueco (≥ 25 % de la
+#: portada, medido el 26-11): en los demás, la foto de la portada va de fondo.
+CON_FOTO_GRANDE = (2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 16)
+
+
+def _rgb(color):
+    return tuple(int(color[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _hex(rgb):
+    return "#{:02X}{:02X}{:02X}".format(*rgb)
+
+
+def _mezcla(arriba, abajo, alfa):
+    """`arriba` con opacidad `alfa` sobre `abajo`, en sRGB de 8 bits (como Chromium)."""
+    if alfa >= 1:
+        return arriba
+    if alfa <= 0:
+        return abajo
+    a, b = _rgb(arriba), _rgb(abajo)
+    return _hex(tuple(int(round(x * alfa + y * (1 - alfa))) for x, y in zip(a, b)))
+
+
+def _colores_de_relleno(relleno, colores):
+    """[(#hex, alfa)] de un relleno: el color, o cada parada de un degradado (se mira la peor)."""
+    if not relleno:
+        return []
+    if "degradado" in relleno:
+        return [(C.resolver_color(p["color"], colores), p["alfa"]) for p in relleno["degradado"]["paradas"]]
+    return [(C.resolver_color(relleno["color"], colores), relleno["alfa"])]
+
+
+def _cubre(capa, x, y):
+    return capa["x"] <= x <= capa["x"] + capa["w"] and capa["y"] <= y <= capa["y"] + capa["h"]
+
+
+def _es_grande(capa, f):
+    """Texto grande para el contraste (3:1). El tamaño va en % del lado menor:
+    5,5 son ~59 px en una pieza de 1080 (4,4 en negrita, ~48 px), más estricto
+    que los 24 px (18,7 en negrita) de WCAG: más textos piden 4,5:1."""
+    tam = capa.get("tam", 4)
+    return tam >= 5.5 or (capa.get("peso", 400) >= 700 and tam >= 4.4)
+
+
+def _puntos(capa):
+    """Dónde se mira el fondo de un texto: el centro y cuatro puntos de su caja."""
+    x, y, w, h = capa["x"], capa["y"], capa["w"], max(capa["h"], 0.1)
+    return [(x + w * a, y + h * b) for a, b in ((0.5, 0.5), (0.25, 0.3), (0.75, 0.3), (0.25, 0.7), (0.75, 0.7))]
+
+
+def _fondos_bajo(capas, hasta, x, y, colores, foto, extremo, p):
+    """Los colores posibles detrás del punto (x, y) justo debajo de la capa
+    `hasta`, con la foto de fondo `foto` en el color `extremo` y opacidad `p`.
+    -> lista de #hex, o None si debajo hay algo que no depende de la foto (una
+    imagen o un fondo opaco encima de ella)."""
+    fondos = ["#FFFFFF"]
+    for i in range(hasta):
+        c = capas[i]
+        if c.get("oculto") or not _cubre(c, x, y):
+            continue
+        opac = c.get("opac", 1)
+        if c is foto:
+            if p > 0:
+                fondos = [_mezcla(extremo, fo, p) for fo in fondos]
+            continue
+        if c["tipo"] == "imagen":
+            if opac >= 0.99 and (foto is None or i > capas.index(foto)):
+                return None                 # una foto opaca ENCIMA de la de fondo: esta no se ve aquí
+            if opac >= 0.99:
+                fondos = ["#000000", "#FFFFFF"]  # una opaca DEBAJO: su color no se sabe, el peor caso
+            continue
+        if c["tipo"] == "forma":
+            capas_color = _colores_de_relleno(c.get("relleno"), colores)
+        elif c["tipo"] == "texto":
+            capas_color = _colores_de_relleno(c.get("fondo"), colores)
+        else:
+            continue
+        if not capas_color:
+            continue
+        if all(a * opac >= 0.99 for _c, a in capas_color) and foto is not None and capas.index(foto) < i:
+            return None                     # un fondo opaco encima de la foto: no le afecta
+        fondos = [_mezcla(col, fo, a * opac) for fo in fondos for col, a in capas_color]
+    return fondos
+
+
+def _textos_que_cuentan(capas):
+    """Los textos que tienen que leerse (los adornos de letra, como las comillas
+    gigantes de la Testimonio, son decoración: no cuentan, como en WCAG)."""
+    return [i for i, c in enumerate(capas)
+            if c["tipo"] == "texto" and c.get("rol") != "deco" and not c.get("oculto") and c.get("txt", "").strip()
+            and c.get("opac", 1) > 0]
+
+
+_MEMO_EXTREMOS = {}
+
+
+def _extremos_de_foto(ruta, foto, f):
+    """-> funcion(capa) -> (oscuro, claro) de los píxeles de la foto bajo la caja
+    de esa capa (la foto a sangre, «cover», con su encuadre); o None."""
+    try:
+        clave = (ruta, os.path.getmtime(ruta))
+    except OSError:
+        return None
+    entera = _MEMO_EXTREMOS.get(clave)
+    if entera is None:
+        try:
+            from PIL import Image                           # noqa: PLC0415
+            with Image.open(ruta) as im:
+                # A RESOLUCIÓN COMPLETA (árbitro, 26-11): reducirla promedia los
+                # píxeles y borra los brillos (una raya de luz de 2 px salía gris)
+                entera = im.convert("RGB")
+                entera.load()
+        except Exception:                                   # noqa: BLE001
+            return None
+        if len(_MEMO_EXTREMOS) > 6:
+            _MEMO_EXTREMOS.clear()                          # fotos enteras: pocas en memoria (por fichero, no por encuadre)
+        _MEMO_EXTREMOS[clave] = entera
+    iw, ih = entera.size
+    enc = foto.get("encuadre") or {}
+    W, H = f["W"], f["H"]
+    k = max(W / iw, H / ih) * float(enc.get("zoom", 1) or 1)
+    ox, oy = (W - iw * k) * float(enc.get("x", 50)) / 100, (H - ih * k) * float(enc.get("y", 50)) / 100
+    pequena = entera
+    pw, ph = pequena.size
+
+    def bajo(capa):
+        x0 = int(max(0, min(pw - 1, (capa["x"] / 100 * W - ox) / k)))
+        x1 = int(max(x0 + 1, min(pw, (( capa["x"] + capa["w"]) / 100 * W - ox) / k + 1)))
+        y0 = int(max(0, min(ph - 1, (capa["y"] / 100 * H - oy) / k)))
+        y1 = int(max(y0 + 1, min(ph, ((capa["y"] + max(capa["h"], 0.1)) / 100 * H - oy) / k + 1)))
+        trozo = pequena.crop((x0, y0, x1, y1))
+        bandas = trozo.getextrema()
+        return _hex(tuple(b[0] for b in bandas)), _hex(tuple(b[1] for b in bandas))
+    return bajo
+
+
+def _lee_con(capas, foto, colores, f, p, extremos=None):
+    """¿Todos los textos se leen con la foto a opacidad `p`? Cada texto necesita
+    4,5:1 (3:1 si es grande), o lo que ya tenía sin foto si no llegaba.
+    `extremos(capa) -> (oscuro, claro)`: el peor caso de la foto bajo ese texto."""
+    for i in _textos_que_cuentan(capas):
+        t = capas[i]
+        minimo = 3 if _es_grande(t, f) else 4.5
+        propio = [(col, a) for col, a in _colores_de_relleno(t.get("fondo"), colores)]
+        tinta = C.resolver_color(t["color"], colores)
+        alfa_t = t.get("alfa", 1) * t.get("opac", 1)
+        peores = extremos(t) if extremos else ("#000000", "#FFFFFF")
+        for x, y in _puntos(t):
+            for extremo in peores:
+                sin = _fondos_bajo(capas, i, x, y, colores, foto, extremo, 0)
+                con = _fondos_bajo(capas, i, x, y, colores, foto, extremo, p)
+                if sin is None or con is None:
+                    continue
+                for fo_sin, fo_con in zip(sin, con):
+                    # el fondo propio del texto (una caja) va entre la foto y la letra
+                    for col, a in propio or [(None, 0)]:
+                        if col is not None:
+                            fo_sin, fo_con = _mezcla(col, fo_sin, a), _mezcla(col, fo_con, a)
+                        antes = G.contraste(_mezcla(tinta, fo_sin, alfa_t), fo_sin)
+                        ahora = G.contraste(_mezcla(tinta, fo_con, alfa_t), fo_con)
+                        if ahora < min(minimo, antes) - 1e-9:
+                            return False
+    return True
+
+
+def opacidad_foto(lamina, colores, f, imagen_de=None):
+    """La opacidad de la foto de fondo de esta lámina (con sus capas tal como se
+    pintan): la más alta hasta OPAC_FOTO_MAX que deja todos los textos
+    legibles, o None si no llega a OPAC_FOTO_MIN. `imagen_de(src) -> ruta`."""
+    capas = lamina["capas"]
+    foto = next((c for c in capas if c.get("rol") == FOTO_FONDO), None)
+    if foto is None:
+        return None
+    ruta = imagen_de(foto["src"]) if imagen_de and foto.get("src") else None
+    extremos = _extremos_de_foto(ruta, foto, f) if ruta else None
+    mejor = 0.0
+    p = _PASO_OPAC
+    while p <= OPAC_FOTO_MAX + 1e-9:
+        if not _lee_con(capas, foto, colores, f, round(p, 2), extremos):
+            break
+        mejor = round(p, 2)
+        p += _PASO_OPAC
+    return mejor if mejor >= OPAC_FOTO_MIN - 1e-9 else None
+
+
+def _tapa_la_lamina(c):
+    """Una forma opaca a sangre (el «Fondo», o el rectángulo de color que
+    pintan encima algunas plantillas): lo que hay debajo no se ve."""
+    if c["tipo"] != "forma" or c.get("oculto") or c.get("giro") or c.get("figura") != "rect":
+        return False
+    if c["x"] > 0.5 or c["y"] > 0.5 or c["x"] + c["w"] < 99.5 or c["y"] + c["h"] < 99.5:
+        return False
+    colores = c.get("relleno")
+    if not colores:
+        return False
+    alfas = [p["alfa"] for p in colores["degradado"]["paradas"]] if "degradado" in colores else [colores["alfa"]]
+    return all(a * c.get("opac", 1) >= 0.99 for a in alfas)
+
+
+def _indice_tras_fondo(capas):
+    """Justo encima del último fondo opaco a sangre de la lámina (el «Fondo», o
+    el rectángulo de color que algunas portadas ponen encima: debajo de él la
+    foto no se vería), y antes de cualquier texto; abajo del todo si no hay."""
+    donde = 0
+    for i, c in enumerate(capas):
+        if c["tipo"] == "texto":
+            break
+        if c.get("rol") == "fondo" or _tapa_la_lamina(c):
+            donde = i + 1
+    return donde
+
+
+def capa_foto_fondo(src, ident=None):
+    return {"id": ident or "c" + secrets.token_hex(4), "tipo": "imagen", "rol": FOTO_FONDO, "nombre": "Foto de fondo",
+            "x": 0, "y": 0, "w": 100, "h": 100, "giro": 0, "opac": OPAC_FOTO_MAX, "origen": [50, 50], "recorte": None,
+            "oculto": False, "bloqueado": True, "src": src, "encuadre": {"x": 50, "y": 50, "zoom": 1},
+            "radio": 0, "borde": None, "sombra": []}
+
+
+def _colocar_foto_fondo(doc, i, colores, avisos, imagen_de=None):
+    """La foto de fondo de la lámina `i`, justo encima de su Fondo y con su
+    opacidad calculada; si no se leería, se quita y se dice."""
+    lam = doc["laminas"][i]
+    fotos = [c for c in lam["capas"] if c.get("rol") == FOTO_FONDO]
+    if not fotos:
+        return
+    foto = fotos[0]
+    resto = [c for c in lam["capas"] if c.get("rol") != FOTO_FONDO]
+    donde = _indice_tras_fondo(resto)
+    lam["capas"] = resto[:donde] + [foto] + resto[donde:]
+    f = G.formato(doc["formato"])
+    vista = {"capas": C.capas_de_lamina(doc, i, f)}
+    p = opacidad_foto(vista, colores, f, imagen_de)
+    if p is None:
+        lam["capas"] = resto
+        avisos.append(f"En la imagen {i + 1}, con estos colores la foto de fondo no se notaría sin estorbar a los "
+                      "textos: se ha quitado.")
+        return
+    foto["opac"] = p
+
+
+def poner_foto_fondo(doc, i, src, kit=None, imagen_de=None):
+    """Pone (o cambia) la foto de fondo de la lámina `i`. -> (doc, avisos)"""
+    if not G._RE_IMAGEN.fullmatch(str(src or "")):
+        raise ErrorGraficas("esa foto no está")
+    doc = C.limpiar_doc(doc)
+    if type(i) is not int or not 0 <= i < len(doc["laminas"]):
+        raise ErrorGraficas("esa lámina no está")
+    lam = doc["laminas"][i]
+    vieja = next((c for c in lam["capas"] if c.get("rol") == FOTO_FONDO), None)
+    lam["capas"] = [c for c in lam["capas"] if c.get("rol") != FOTO_FONDO] + [capa_foto_fondo(src, vieja and vieja["id"])]
+    if len(lam["capas"]) > C.MAX_CAPAS:
+        raise ErrorGraficas(f"esta imagen ya tiene {C.MAX_CAPAS} capas: quita alguna para poner la foto")
+    avisos = []
+    _colocar_foto_fondo(doc, i, G.colores_finales(kit, doc), avisos, imagen_de)
+    return C.limpiar_doc(doc), avisos
+
+
+def quitar_foto_fondo(doc, i):
+    doc = C.limpiar_doc(doc)
+    if type(i) is not int or not 0 <= i < len(doc["laminas"]):
+        raise ErrorGraficas("esa lámina no está")
+    doc["laminas"][i]["capas"] = [c for c in doc["laminas"][i]["capas"] if c.get("rol") != FOTO_FONDO]
+    return doc
+
+
+def _foto_de_portada(doc, i, n, colores, avisos, imagen_de=None):
+    """La portada al cambiar de estilo (plan v3, punto 2): su foto es UNA y va
+    al hueco grande del estilo, o de fondo tenue si el estilo no lo tiene. Nunca
+    dos copias ni una oculta abajo."""
+    lam = doc["laminas"][i]
+    capas = lam["capas"]
+    hueco = next((c for c in capas if c["tipo"] == "imagen" and c.get("rol") == "foto" and not c.get("oculto")), None)
+    ocultas = [c for c in capas if c["tipo"] == "imagen" and c.get("rol") == "foto" and c.get("oculto") and c.get("src")]
+    fondo = next((c for c in capas if c.get("rol") == FOTO_FONDO), None)
+    src = (hueco and hueco.get("src")) or (fondo and fondo.get("src")) or (ocultas[0]["src"] if ocultas else "")
+    if not src:
+        return
+    if n in CON_FOTO_GRANDE and hueco is not None:
+        hueco["src"] = src
+        if fondo is not None and hueco.get("encuadre") is None:
+            hueco["encuadre"] = {"x": 50, "y": 50, "zoom": 1}
+        lam["capas"] = [c for c in capas if c.get("rol") != FOTO_FONDO and c not in ocultas]
+        return
+    # sin hueco grande: la foto, de fondo; el hueco pequeño (un avatar) se queda vacío y oculto
+    if hueco is not None:
+        hueco["src"] = ""
+        hueco["oculto"] = True
+    lam["capas"] = [c for c in capas if c not in ocultas and c.get("rol") != FOTO_FONDO]
+    lam["capas"].append(capa_foto_fondo(src, fondo and fondo["id"]))
+    _colocar_foto_fondo(doc, i, colores, avisos, imagen_de)

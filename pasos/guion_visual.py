@@ -123,6 +123,14 @@ def _plano(crudo, bloques_validos=None):
     entra = normalizar_entra_con(crudo.get("entra_con"))
     if entra:
         salida["entra_con"] = entra                   # visual-anclado: desde qué palabras de la voz
+    try:
+        voz_ini = normalizar_entra_con(crudo.get("entra_voz"))
+    except ValueError:
+        voz_ini = ""
+    if voz_ini:
+        # visual-anclado (17-12): marca INTERNA, no la escribe el dueño: el
+        # principio de la voz de su escena (ver `casar`). No cuenta como marca
+        salida["entra_voz"] = voz_ini
     gente = crudo.get("personajes")
     if isinstance(gente, list):
         gente = [_texto(x, 60) for x in gente if _texto(x, 60)][:8]
@@ -320,12 +328,9 @@ def parrilla_sin_anclas_malas(params, bloques):
         return None, []
     if gv.get("planos") or gv.get("origen") != "parrilla" or not gv.get("visuales"):
         return None, []
-    planos, avisos = casar(gv["visuales"], bloques)
-    malas = anclas_sin_casar(planos, bloques)
-    if not malas:
+    planos, otros, de_marcas = _casar(gv["visuales"], bloques)
+    if not de_marcas:
         return None, []
-    # `casar` pone los avisos de las marcas al final, uno por marca
-    otros = avisos[:len(avisos) - len(malas)]
     limpios, quitadas = [], []
     for pl in planos:
         if pl.get("entra_con") and anclas_sin_casar([pl], bloques):
@@ -334,7 +339,7 @@ def parrilla_sin_anclas_malas(params, bloques):
         limpios.append(pl)
     orden = [str(b.get("id") or "").upper() for b in (bloques or [])]
     indices = [orden.index(pl["bloque"]) for pl in limpios if pl["bloque"] in orden]
-    if otros or len(indices) != len(limpios) or indices != sorted(indices):
+    if otros or len(indices) != len(limpios) or indices != sorted(indices) or len(limpios) > MAX_PLANOS:
         return None, []
     return [{"id": f"V{i + 1:03d}", **pl} for i, pl in enumerate(limpios)], quitadas
 
@@ -453,9 +458,54 @@ def casar(visuales, bloques):
     -> (planos, avisos). Cada linea «Visual:» es un plano del bloque cuya voz
     mas se parece a la de su escena (por palabras compartidas). Una escena sin
     voz va al bloque de la escena anterior. Si no hay guion todavia, nada."""
+    planos, avisos, de_marcas = _casar(visuales, bloques)
+    return planos, avisos + de_marcas
+
+
+def _bloque_de_inicio(escena, entras, bolsas_texto, orden, asignado):
+    """El bloque donde empieza la voz de una escena con marca: el de su primera
+    marca o uno ANTERIOR. -> (bloque, palabras de entrada) o (None, "").
+
+    Visual-anclado, vídeo largo (17-12, árbitro): la escena empieza en un
+    bloque y su marca está en el siguiente. Se busca hacia atrás desde el
+    bloque de la marca (la escena empieza poco antes que ella) y nunca antes
+    de la última línea puesta. Solo si ese bloque tiene palabras para las
+    líneas que recibe (unas 3 por línea). Las líneas de antes de la marca van
+    ahí, y la primera lleva la marca interna con esas palabras."""
+    if entras[0]:
+        return None, ""
+    abre = " ".join(subtitulos._palabras_llanas(escena.get("voz") or "")[:4])
+    primera = next((e for e in entras if e), "")
+    de_marca = _bloque_unico([primera], bolsas_texto)
+    if not abre or not de_marca:
+        return None, ""
+    lineas = entras.index(primera)                 # las que van antes de la marca
+    tope = orden.get(asignado, 0)
+    pal_marca = bolsas_texto[orden[de_marca]][1]
+    en_marca = buscar_ancla(pal_marca, primera)
+    p = buscar_ancla(pal_marca, abre, 0, max(0, en_marca))
+    if p >= 0:
+        # EMPIEZA EN EL BLOQUE DE LA MARCA: ahí van, y la primera entra cuando
+        # empieza su voz (no al principio del bloque, con la escena de antes)
+        if orden[de_marca] >= tope and en_marca - p >= 3 * lineas:
+            return de_marca, abre
+        return None, ""
+    for k in range(orden[de_marca] - 1, tope - 1, -1):
+        bid, pal = bolsas_texto[k]
+        p = buscar_ancla(pal, abre)       # la misma que buscará el corte
+        if p < 0:
+            continue
+        if len(pal) - p < 3 * lineas:
+            return None, ""
+        return bid, abre
+    return None, ""
+
+
+def _casar(visuales, bloques):
+    """`casar`, con los avisos de las marcas aparte. -> (planos, avisos, avisos de marcas)"""
     bloques = [b for b in (bloques or []) if str(b.get("id") or "").strip()]
     if not bloques or not visuales:
-        return [], []
+        return [], [], []
     bolsas = [(str(b["id"]).upper(), set(_palabras(b.get("texto")))) for b in bloques]
     # visual-anclado: las palabras de cada bloque, para buscar los «entra con»
     bolsas_texto = [(str(b["id"]).upper(), re.sub(r"<[^>]*>", " ", str(b.get("texto") or "")).split())
@@ -480,20 +530,17 @@ def casar(visuales, bloques):
         estado = _etiqueta(escena.get("estado"))
         marca = _marca(escena.get("marca"))
         actual = elegido
+        voz_ini = ""
         if any(entras):
             # LA ESCENA EMPIEZA EN UN BLOQUE Y SU MARCA ESTÁ EN EL SIGUIENTE
             # (vídeo largo, 17-12): las líneas de ANTES de la marca van con el
-            # bloque donde empieza su voz. Si no, se apretaban en las pocas
-            # palabras que hay delante de la marca, quedaban de menos de 1 s y la
-            # marca se perdía. Solo con marcas: sin ellas, todo como siempre
-            abre = " ".join(subtitulos._palabras_llanas(escena.get("voz") or "")[:4])
-            # el primer bloque, desde el de la última línea puesta, con esas palabras
-            inicio = next((bid for bid, pal in bolsas_texto[orden.get(asignado, 0):]
-                           if abre and buscar_ancla(pal, abre) >= 0), None)
-            primera = next((e for e in entras if e), "")
-            de_marca = _bloque_unico([primera], bolsas_texto)
-            if inicio and de_marca and orden.get(asignado, 0) <= orden[inicio] < orden[de_marca] \
-                    and entras[0] == "":
+            # bloque donde empieza su voz, y la primera lleva una marca INTERNA
+            # (`entra_voz`) con las palabras con las que empieza: entra justo
+            # ahí, ni antes (repartido, entraba hasta 7 s antes, árbitro) ni
+            # apretada delante de la marca (<1 s, y la marca se perdía). Solo
+            # con marcas: sin ellas, todo como siempre
+            inicio, voz_ini = _bloque_de_inicio(escena, entras, bolsas_texto, orden, asignado)
+            if inicio:
                 actual = inicio
         for i, linea in enumerate(escena.get("visual") or []):
             entra = entras[i] if i < len(entras) else ""
@@ -509,6 +556,8 @@ def casar(visuales, bloques):
             asignado = actual
             if entra:
                 plano["entra_con"] = entra         # visual-anclado
+            elif i == 0 and voz_ini:
+                plano["entra_voz"] = voz_ini       # la marca interna (no la escribe el dueño)
             if estado:
                 plano["estado"] = estado           # el estado de su escena (parrilla-estados)
             if marca:
@@ -517,10 +566,10 @@ def casar(visuales, bloques):
         if escena.get("visual"):
             ultimo = asignado                      # sin marcas, es `elegido` (como siempre)
     # un «entra con» que no está en la voz de su bloque no se aprueba solo
-    for mala in anclas_sin_casar(planos, bloques):
-        avisos.append(f"«entra con «{mala['entra_con']}»» no está en la voz de {mala['bloque']}: "
-                      f"esa imagen entraría en otro momento; corrígelo")
-    return planos, avisos
+    de_marcas = [f"«entra con «{mala['entra_con']}»» no está en la voz de {mala['bloque']}: "
+                 f"esa imagen entraría en otro momento; corrígelo"
+                 for mala in anclas_sin_casar(planos, bloques)]
+    return planos, avisos, de_marcas
 
 
 # ------------------------------------------------------------ el corte
@@ -567,7 +616,7 @@ def segmentos(palabras, bloque_de, planos):
                 pendiente = ini                # van con el primer plano que haya
             continue
         usados.add(bid)
-        if not any(pl.get("entra_con") for pl in suyas):
+        if not any(pl.get("entra_con") or pl.get("entra_voz") for pl in suyas):
             # SIN NINGUN «ENTRA CON», EL CORTE DE SIEMPRE, cifra a cifra (regla 1)
             n = min(len(suyas), fin - ini)
             if n < len(suyas):
@@ -613,11 +662,16 @@ def _las_que_caben(suyas, n_palabras, bid, avisos):
         for k in range(len(quedan) - 1, -1, -1):
             if len(quedan) <= n_palabras:
                 break
-            if bool(quedan[k].get("entra_con")) == quitar_ancladas:
+            if bool(quedan[k].get("entra_con") or quedan[k].get("entra_voz")) == quitar_ancladas:
                 del quedan[k]
     avisos.append(f"el bloque {bid} tiene {len(suyas)} planos y solo "
                   f"{n_palabras} palabra(s): se quedan {len(quedan)}")
     return quedan
+
+
+def _es_interna(plano):
+    """Si el plano solo trae la marca interna (`entra_voz`), no una del dueño."""
+    return not plano.get("entra_con") and bool(plano.get("entra_voz"))
 
 
 def _duracion(palabras, a, b):
@@ -641,15 +695,18 @@ def _corte_anclado(palabras, ini, fin, suyas, hay_anterior, avisos):
     desde = ini
     for k, pl in enumerate(suyas):
         entra = pl.get("entra_con")
+        interna = not entra and bool(pl.get("entra_voz"))
+        entra = entra or pl.get("entra_voz")
         if not entra:
             continue
         i = buscar_ancla(textos, entra, desde, fin)
         if i < 0:
-            avisos.append(f"«{entra}» no está en la voz de {pl.get('bloque') or ''} "
-                          f"(o va antes que la imagen anterior): esa imagen entra repartida como siempre")
+            if not interna:                        # la interna no la escribió nadie: sin aviso
+                avisos.append(f"«{entra}» no está en la voz de {pl.get('bloque') or ''} "
+                              f"(o va antes que la imagen anterior): esa imagen entra repartida como siempre")
             continue
         if k == 0 and not hay_anterior:
-            if i != ini:
+            if i != ini and not interna:
                 avisos.append(f"«{entra}» es de la primera imagen del vídeo: empieza al principio "
                               f"y no espera a esas palabras")
             continue
@@ -662,7 +719,9 @@ def _corte_anclado(palabras, ini, fin, suyas, hay_anterior, avisos):
         for (ka, ia), (kb, ib) in zip(fijos, fijos[1:]):
             m = kb - ka
             if ib - ia < m:
-                malo = kb if kb < n else ka
+                culpables = [x for x in (ka, kb) if x < n and pos[x] is not None]
+                malo = next((x for x in culpables if _es_interna(suyas[x])),
+                            kb if kb < n else ka)
                 break
             for j in range(m):
                 trozos.append((ia + (ib - ia) * j // m, ia + (ib - ia) * (j + 1) // m))
@@ -674,11 +733,10 @@ def _corte_anclado(palabras, ini, fin, suyas, hay_anterior, avisos):
                 if _duracion(palabras, a, b) >= MIN_TROZO_S:
                     continue
                 ka, kb = grupo[k]
-                if pos[ka] is not None:
-                    malo = ka
-                    break
-                if kb < n and pos[kb] is not None:
-                    malo = kb
+                culpables = [x for x in (ka, kb) if x < n and pos[x] is not None]
+                if culpables:
+                    # antes la marca interna que la del dueño
+                    malo = next((x for x in culpables if _es_interna(suyas[x])), culpables[0])
                     break
         if malo is None:
             break
@@ -688,8 +746,9 @@ def _corte_anclado(palabras, ini, fin, suyas, hay_anterior, avisos):
                           f"sus imágenes entran repartidas como siempre")
             pos = [None] * n
             continue
-        avisos.append(f"«{suyas[malo].get('entra_con')}» dejaría una imagen de menos de "
-                      f"{MIN_TROZO_S:g} s (o sin palabras): esa imagen entra repartida como siempre")
+        if not _es_interna(suyas[malo]):
+            avisos.append(f"«{suyas[malo].get('entra_con')}» dejaría una imagen de menos de "
+                          f"{MIN_TROZO_S:g} s (o sin palabras): esa imagen entra repartida como siempre")
         pos[malo] = None
     inicio = pos[0] if (pos[0] is not None and hay_anterior) else None
     return trozos, inicio

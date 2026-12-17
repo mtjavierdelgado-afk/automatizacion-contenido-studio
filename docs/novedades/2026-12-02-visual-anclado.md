@@ -20,12 +20,16 @@
   líneas de la Parrilla sin esa marca (esa imagen entra repartida) y lo deja
   en «Para revisar»; antes le pedía a Claude un guion visual nuevo y se
   perdían todas (17 de diciembre).
-- Una marca con una cifra de más de 20 («los 150 azulejos») se avisa al pasar
+- Una marca con una cifra de más de 20 («los 150 azulejos»), con decimales
+  («1,5»), ordinales («3er») o símbolos («15%», «S/ 20») se avisa al pasar
   al Encargo: aun con «Uso: exacto», Claude escribe las cifras con letras y
   la marca ya no casaría. Escríbela con letras.
-- En un vídeo largo, una escena que empieza en un trozo del guion y tiene la
-  marca en el siguiente ya no pierde la marca: las imágenes de antes de la
-  marca van con el trozo donde empieza su voz (17 de diciembre).
+- En una escena con marca, la primera imagen entra justo cuando empieza la voz
+  de esa escena: ni antes, sobre la voz de la escena anterior, ni después. Y
+  si la escena empieza en un trozo del guion y su marca está en el siguiente,
+  la marca ya no se pierde: las imágenes de antes de la marca van con el trozo
+  donde empieza su voz (17 de diciembre). Lo hace una marca interna que el
+  Studio pone solo y que no se cuenta entre las tuyas.
 - La Parrilla lo avisa al pasar al Encargo, y con «Uso: adaptar» recuerda que
   Claude puede reescribir esas palabras (mejor «Uso: exacto»).
 - Añadir o cambiar una marca no paga imágenes: los dibujos son los mismos,

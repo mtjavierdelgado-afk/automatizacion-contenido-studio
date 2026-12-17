@@ -617,6 +617,57 @@ def prueba_un_video_largo():
           "cada una de las 6 imágenes marcadas empieza justo en sus palabras")
     ok(min(s[1] - s[0] for s in segs) >= G.MIN_TROZO_S, "ningún plano dura menos de 1 s")
     igual(sum(len(s[2]) for s in segs), len(palabras), "ninguna palabra se pierde ni se repite")
+    # LA PRIMERA IMAGEN DE CADA ESCENA CON MARCA ENTRA CUANDO EMPIEZA SU VOZ
+    # (árbitro, 17-12): repartida a partes iguales en el bloque donde empieza
+    # la escena, entraba varios segundos antes, con la voz de la escena de antes
+    inicio_voz, k = [], 0
+    for v in voces:
+        inicio_voz.append(palabras[k]["s"])
+        k += len(v.split())
+    primeras = {}
+    for s, l in zip(segs, lineas):
+        n = next((i for i, e in enumerate(visuales) if l["visual"] in e["visual"]), None)
+        primeras.setdefault(n, s[0])
+    desfases = {n + 1: round(primeras[n] - inicio_voz[n], 2) for n in primeras if (n + 1) in _ANCLAS}
+    igual(desfases, {n: 0.0 for n in _ANCLAS},
+          "la primera imagen de cada escena con marca empieza justo con su voz (ni antes ni después)")
+    ok(not any("entra_voz" in pl and pl.get("entra_con") for pl in planos),
+       "la marca interna no se mezcla con las del dueño")
+    igual(sum(1 for pl in planos if pl.get("entra_con")), 6, "y las del dueño siguen siendo 6")
+
+    seccion("8a] la marca interna, con poco sitio o con frases repetidas")
+    # B1: la escena 1 y el principio de la 2 («vamos al patio», 3 palabras);
+    # B2: el resto de la 2 con su marca. Con 2 líneas antes de la marca, B1
+    # no tiene sitio (3 palabras < 6): no se mueven y nada baja de 1 s
+    b_poco = [{"id": "B001", "texto": "uno dos tres cuatro cinco seis siete ocho nueve diez once doce "
+                                      "vamos al patio"},
+              {"id": "B002", "texto": "a ver las plantas que crecen junto al muro alto y luego "
+                                      "riega las macetas grandes con calma hasta el final"}]
+    vis_poco = G.normalizar_visuales([
+        {"voz": "uno dos tres cuatro cinco seis siete ocho nueve diez once doce", "visual": ["a", "b"]},
+        {"voz": "vamos al patio a ver las plantas que crecen junto al muro alto y luego riega las "
+                "macetas grandes con calma hasta el final", "visual": ["c", "d", "e"],
+         "entra_con": ["", "", "riega las macetas"]}])
+    pl_poco, av_poco = G.casar(vis_poco, b_poco)
+    igual([p["bloque"] for p in pl_poco], ["B001", "B001", "B002", "B002", "B002"],
+          "si el bloque donde empieza la escena no tiene palabras para sus líneas, no se mueven")
+    pal_p, bd_p, _t = _reloj_de(b_poco)
+    sg, ln, av = G.segmentos(pal_p, bd_p, [dict(p, id=f"V{i}") for i, p in enumerate(pl_poco)])
+    ok(min(s[1] - s[0] for s in sg) >= G.MIN_TROZO_S and len(sg) == 5, "y ningún plano baja de 1 s ni se pierde")
+    # la frase con la que empieza la escena sale también en un bloque anterior
+    # a la última línea puesta: se busca hacia atrás desde la marca, no ahí
+    b_rep = [{"id": "B001", "texto": "mira el jardin ahora con calma porque hoy toca"},
+             {"id": "B002", "texto": "podar los rosales viejos del fondo y luego mira el jardin ahora"},
+             {"id": "B003", "texto": "que esta limpio y abre la puerta verde para salir al camino largo"}]
+    vis_rep = G.normalizar_visuales([
+        {"voz": "mira el jardin ahora con calma porque hoy toca podar los rosales viejos del fondo y luego",
+         "visual": ["a", "b"]},
+        {"voz": "mira el jardin ahora que esta limpio y abre la puerta verde para salir",
+         "visual": ["c", "d"], "entra_con": ["", "abre la puerta verde"]}])
+    pl_rep, _a = G.casar(vis_rep, b_rep)
+    igual([(p["bloque"], p.get("entra_voz", "")) for p in pl_rep][2:],
+          [("B002", "mira el jardin ahora"), ("B003", "")],
+          "una frase de entrada repetida en un bloque anterior no se lleva la escena hacia atrás")
 
     seccion("8b] lo que Claude toca aun con «Uso: exacto»: cifras con letras")
     texto150, voces150 = _guion_largo({7: "mira los 150 azulejos"})
@@ -625,6 +676,13 @@ def prueba_un_video_largo():
     ok(any("«mira los 150 azulejos» lleva una cifra" in a for a in enc150["avisos"]),
        "una marca con una cifra de más de 20 se avisa al pasar al Encargo")
     ok(not any("lleva una cifra" in a for a in enc["avisos"]), "«el paso doce» (hasta 20) no se avisa")
+    for marca, avisa in (("el 15%", True), ("mide 1,5 metros", True), ("el 3er paso", True),
+                         ("cuesta S/ 20", True), ("el 2do piso", True), ("el paso 3 ya", False)):
+        g = P.leer_guion("GUION 1 — x\nDuración: 30 s\nUso: exacto\nImágenes: guion\n\nESCENA 1\nVisual: a\n"
+                         f"Voz: «hola»\n\nESCENA 2\nVisual: b\nVisual (entra con «{marca}»): c\n"
+                         f"Voz: «hoy {marca} y listo»\n")
+        igual(any("lleva una cifra" in a for a in P.encargo_de(g)["avisos"]), avisa,
+              f"«{marca}» {'se avisa' if avisa else 'no se avisa'} (decimales, ordinales, %, S/)")
     vis150 = G.normalizar_visuales(enc150["visuales"])
     voces150 = [v.replace("mira la encimera blanca", "mira los 150 azulejos") for v in voces]
     b150 = _bloques_exacto(voces150, {"150": "ciento cincuenta"})
@@ -640,6 +698,15 @@ def prueba_un_video_largo():
                                                 "visuales": [{k: v for k, v in e.items() if k != "entra_con"}
                                                              for e in visuales]}}
     igual(G.parrilla_sin_anclas_malas(sin, bloques), (None, []), "sin marcas, tampoco")
+    muchas = G.normalizar_visuales([{"voz": "hola a todos y bienvenidos", "visual": [f"l{i}" for i in range(401)],
+                                     "entra_con": [""] * 400 + ["esto no esta"]}])
+    p_muchas = {"imagenes": "guion", "guion_visual": {"origen": "parrilla", "planos": [], "visuales": muchas}}
+    igual(G.parrilla_sin_anclas_malas(p_muchas, [{"id": "B001", "texto": "hola a todos y bienvenidos"}]),
+          (None, []), "con más de MAX_PLANOS líneas el rescate no hace nada (no se podrían guardar)")
+    pl_c, av_c, mar_c = G._casar(vis150, b150)
+    igual(G.casar(vis150, b150), (pl_c, av_c + mar_c),
+          "casar da los mismos avisos que antes: los de las marcas, al final")
+    igual(len(mar_c), 1, "y los de las marcas se saben aparte, sin contar avisos")
     p_voz = dict(p150, imagenes="voz")
     igual(G.parrilla_sin_anclas_malas(p_voz, b150), (None, []), "ni en modo voz")
     return vis150, b150
@@ -675,6 +742,45 @@ def prueba_el_piloto(vis150, b150):
         ok(any("mira los 150 azulejos" in q for q, _t in notas), "y deja para revisar la marca que quitó")
         planos_ef, origen = G.efectivo(ctx.estado.params("assets"), b150)
         igual((origen, len(planos_ef or [])), ("aprobado", 46), "y p6 ya puede cortar con ellas")
+        ok(sum(1 for pl in gv["planos"] if pl.get("entra_voz")) > 0,
+           "y la marca interna se guarda con ellas (el corte de después es el mismo)")
+
+        # MIENTRAS SE ESPERABA EL CERROJO, OTRO DEJÓ UN GUION VISUAL QUE VALE:
+        # ni rescate ni Claude, se aprueba ese
+        pid2 = Proyecto.crear(base, "visual anclado piloto 2").id
+        Estado(servidor.contexto(pid2).proyecto)
+        ctx2 = servidor.contexto(pid2)
+        servidor._opciones_al_crear(ctx2, "", {"imagenes": "guion", "visuales": vis150})
+        del notas[:]
+        real_cerrojo = servidor._cerrojo_de_cadena
+        otro = [{"bloque": "B001", "visual": "lo que dejó otro"}]
+
+        def cerrojo_tardio(p):
+            actual = G.normalizar((ctx2.estado.params("assets") or {}).get("guion_visual"))
+            if not actual.get("planos"):
+                ctx2.estado.actualizar_params("assets", {"guion_visual": dict(actual, origen="manual",
+                                                                              planos=otro)})
+            return real_cerrojo(p)
+        servidor._cerrojo_de_cadena = cerrojo_tardio
+        try:
+            servidor._piloto_vistos_buenos(lambda *a, **k: None, ctx2, base, "X02", "seguir")
+        finally:
+            servidor._cerrojo_de_cadena = real_cerrojo
+        gv2 = G.normalizar((ctx2.estado.params("assets") or {}).get("guion_visual"))
+        igual(llamadas, [], "si otro dejó un guion visual que vale mientras tanto, no se llama a Claude")
+        igual(([pl["visual"] for pl in gv2["planos"]], gv2["aprobado"]), (["lo que dejó otro"], True),
+              "ni se pisa con el rescate: se aprueba el que había")
+        ok(not any("marca(s)" in q for q, _t in notas), "y no dice que quitó marcas que no quitó")
+
+        # la marca interna cuenta para proteger los bloques retocados a mano
+        con_voz = [{"bloque": "B002", "visual": "a", "entra_voz": "vamos al patio"}]
+        sin_voz = [{"bloque": "B002", "visual": "a"}]
+        igual(servidor._bloques_con_entra_cambiado(con_voz, sin_voz), {"B002"},
+              "quitar la marca interna mueve el corte de su bloque (y se protege igual)")
+        igual(servidor._bloques_con_entra_cambiado(con_voz, copy.deepcopy(con_voz)), set(),
+              "y guardarla tal cual no mueve nada")
+        igual(G.normalizar({"planos": con_voz})["planos"][0].get("entra_voz"), "vamos al patio",
+              "se guarda con el plano (el editor la devuelve tal cual)")
     finally:
         servidor._bloques_del_guion, servidor._correr_proponer_gv, piloto.apuntar_revision = reales
         shutil.rmtree(base, ignore_errors=True)

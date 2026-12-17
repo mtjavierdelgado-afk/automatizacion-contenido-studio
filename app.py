@@ -6732,7 +6732,10 @@ def _bloques_con_entra_cambiado(antes, despues):
         salida = {}
         for pl in planos or []:
             bid = str(pl.get("bloque") or "").upper()
-            salida.setdefault(bid, []).append(pl.get("entra_con") or "")
+            # y la marca interna (`entra_voz`, el principio de la voz de su
+            # escena): también mueve el corte de su bloque
+            interna = pl.get("entra_voz") or ""
+            salida.setdefault(bid, []).append((pl.get("entra_con") or "") + (f"\x00{interna}" if interna else ""))
         return salida
 
     def de_antes(planos, bid):
@@ -23928,18 +23931,24 @@ def _piloto_vistos_buenos(avisar, ctx, raiz, vid, modo):
                 # quedan las líneas de la Parrilla sin esas marcas; sin esto se
                 # le pedía a Claude otro guion visual y se perdían todas
                 rescate, quitadas = gv.parrilla_sin_anclas_malas(params_a, bloques)
+                rescatado = False
                 if rescate:
                     with _cerrojo_de_cadena(ctx.id):
                         # otra vez dentro del cerrojo: lo de fuera pudo cambiar
                         frescos = ctx.estado.params("assets") or {}
                         rescate, quitadas = gv.parrilla_sin_anclas_malas(frescos, bloques)
                         actual = gv.normalizar(frescos.get("guion_visual"))
-                        if rescate and not actual.get("planos") and actual.get("origen") == "parrilla":
+                        if actual.get("planos") and not gv.fuera_de_la_voz(
+                                actual["planos"], [b.get("id") for b in bloques]):
+                            # otro ya dejó planos que valen mientras se esperaba el
+                            # cerrojo: ni rescate ni Claude
+                            rescate, limpio = None, True
+                        elif rescate and actual.get("origen") == "parrilla":
                             ctx.estado.actualizar_params("assets", {"guion_visual": dict(
                                 actual, planos=[{k: v for k, v in pl.items() if k != "id"}
                                                 for pl in rescate], aprobado=False)})
-                            limpio = True
-                    if limpio:
+                            limpio = rescatado = True
+                    if rescatado:
                         P.apuntar_revision(raiz, vid, f"{len(quitadas)} marca(s) «entra con» ya no estaban en "
                                                       f"la voz ({', '.join(quitadas[:3])}): esas imágenes entran "
                                                       "repartidas como siempre", "Guion visual",

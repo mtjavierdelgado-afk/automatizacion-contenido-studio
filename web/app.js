@@ -8811,6 +8811,19 @@ function pintarBloquesExtraDelPaso(donde, paso) {
   });
 }
 
+/* Repinta UN bloque del Encargo del vídeo abierto, en su sitio, sin rehacer
+   el formulario (se puede estar escribiendo en otro campo). */
+function repintarBloqueDelEncargo(id) {
+  const viejo = document.querySelector(`.light-encargo [data-bloque="${id}"]`);
+  const ficha = BLOQUES_DEL_ENCARGO.find(b => b.id === id);
+  const v = APP.light.video;
+  if (!viejo || !ficha || !v.pedido) return;
+  const nodo = ficha.pinta({ nuevo: false, v, e: v.pedido.copia, ficha: fichaLight(v.estilo) });
+  if (!nodo) return;
+  if (nodo.dataset) nodo.dataset.bloque = id;
+  viejo.replaceWith(nodo);
+}
+
 function pintarBloquesDelEncargo(caja, c) {
   BLOQUES_DEL_ENCARGO.forEach(b => {
     const nodo = b.pinta(c);
@@ -10507,7 +10520,13 @@ async function volcarEncargoLight(pedido) {
     /* «Clase» donde ya no haría nada (se eligió con 5 min y se bajó a 90 s
        antes de guardar) no viaja: el servidor contestaría 409 una y otra vez
        y se llevaría por delante las demás claves del guion (formato-clase) */
-    if (campo.clave === 'estructura' && copia.estructura === 'clase' && !claseAplica(copia)) continue;
+    if (campo.clave === 'estructura' && copia.estructura === 'clase' && !claseAplica(copia)) {
+      /* y el selector vuelve a «Relato», que es lo que de verdad hay: la copia
+         queda igual que la foto, así que esto no escribe nada */
+      copia.estructura = '';
+      if (APP.light.video.pid === pid) repintarBloqueDelEncargo('estructura');
+      continue;
+    }
     porPaso[campo.paso] = porPaso[campo.paso] || {};
     porPaso[campo.paso][campo.param] = JSON.parse(JSON.stringify(copia[campo.clave]));
   }

@@ -106,6 +106,10 @@ def formato_clase(navegador, datos):
         ok("estructura" not in _params(api, clase, "guion"), "(3d) y «Clase» no se manda (sin 409)")
         ok(_params(api, clase, "brief").get("duracion_objetivo_s") == 90, "(3d) la duración también se guarda")
         ok(not any("no se ha podido guardar" in a for a in pg.avisos()), "(3d) sin ningún error al guardar")
+        ok(_bloque(pg).locator("select").first.input_value() == ""
+           and pg.p.evaluate("() => APP.light.video.pedido.copia.estructura") == "",
+           "(3d) y el selector vuelve a mostrar «Relato», que es lo guardado")
+        ok(pg.visible(".estructura-guion .pista", "está apagada"), "(3d) con la pista de por qué")
         _bloque(pg).scroll_into_view_if_needed()
         pg.captura("formato_clase_encargo")
         pg.sin_errores("«La estructura del guion» en el Encargo")

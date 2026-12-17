@@ -676,9 +676,12 @@ def prueba_pantalla_y_guia():
               "el aviso no sale donde no se puede cambiar")
     comprobar("params('brief').idioma_salida" in aviso and "params('voz')" in aviso,
               "y su precio usa la voz y el idioma del vídeo")
-    volcar = js[js.index("async function volcarEncargoLight"):][:1500]
-    comprobar("if (campo.clave === 'estructura' && copia.estructura === 'clase' && !claseAplica(copia)) continue;"
-              in volcar, "el autoguardado no manda «Clase» si el vídeo ya no la admite (sin 409 en bucle)")
+    volcar = js[js.index("async function volcarEncargoLight"):][:2500]
+    comprobar("if (campo.clave === 'estructura' && copia.estructura === 'clase' && !claseAplica(copia)) {"
+              in volcar and "      continue;" in volcar, "el autoguardado no manda «Clase» si el vídeo ya no la admite (sin 409 en bucle)")
+    comprobar("copia.estructura = '';" in volcar and "repintarBloqueDelEncargo('estructura')" in volcar
+              and js.count("function repintarBloqueDelEncargo(") == 1,
+              "y pone el selector en «Relato» repintando solo ese bloque")
     comprobar("e.estructura = r.estructura === 'clase' ? 'clase' : '';" in js,
               "«Pasar al Encargo» deja la estructura del guion de la Parrilla (o ninguna)")
     comprobar("Math.floor((Number(segundos) || 0) / 150 + 0.5)" in js,

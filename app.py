@@ -2484,6 +2484,21 @@ def fijar_params(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     # nunca, y el guion quedaba obsoleto para siempre sin haber cambiado nada.
     # Quitandola, ida y vuelta deja la firma exactamente donde estaba (regla 1).
     nuevos, quitar = _estructura_al_guardar(paso_id, nuevos)
+    # Y «CLASE» DONDE NO HARIA NADA SE RECHAZA (409, no se ignora): en un corto
+    # o con «Esto YA es el guion» el guion sale igual y solo se moveria su
+    # firma. Rechazar y no callarlo: quien llama se entera de que no se guardo
+    # (la pantalla ni lo manda: la opcion sale apagada). Volver a «Relato»
+    # (quitar la clave) vale siempre.
+    if paso_id == "guion" and nuevos.get("estructura") == "clase":
+        guardados = ctx.estado.params("guion") or {}
+        datos_clase = {
+            "duracion_objetivo_s": (ctx.estado.params("brief") or {}).get("duracion_objetivo_s"),
+            "guion_propio": (nuevos.get("guion_propio") if "guion_propio" in nuevos
+                             else guardados.get("guion_propio"))}
+        if not _clase_aplica(datos_clase) and guardados.get("estructura") != "clase":
+            raise ErrorApi(409, "«Clase» no se guarda en este vídeo: dura 2 minutos o "
+                                "menos o tiene «Esto YA es el guion», y ahí el guion "
+                                "saldría igual. Sube la duración o desmarca esa casilla.")
 
     antes = {p["id"]: ctx.estado.estado_de(p["id"]) for p in PASOS}
     try:

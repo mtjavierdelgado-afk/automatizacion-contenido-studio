@@ -108,6 +108,14 @@ def formato_clase(navegador, datos):
         ok(_params(api, datos["video"], "guion") == antes, "(4) enseñar el aviso no escribe nada")
         _bloque(pg).scroll_into_view_if_needed()
         pg.captura("formato_clase_aviso_voz")
+        # (4b) un corto de 90 s con voz: no se puede cambiar, así que sin aviso
+        pg.js("APP.light.video.pedido.copia.duracion_objetivo_s = 90; pintarLight();")
+        pg.p.wait_for_timeout(600)
+        ok(pg.visible(".estructura-guion .pista", "está apagada") and not pg.visible(".aviso-estructura"),
+           "(4b) en un corto de 90 s con voz, «Clase» apagada y sin aviso de precio")
+        pg.js("APP.light.video.pedido.copia.duracion_objetivo_s = APP.light.video.pedido.guardado.duracion_objetivo_s; pintarLight();")
+        pg.p.wait_for_timeout(1500)
+        ok(_params(api, datos["video"], "guion") == antes, "(4b) y no se ha escrito nada")
     finally:
         for pid in creados:
             if pid:

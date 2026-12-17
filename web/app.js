@@ -8722,19 +8722,27 @@ function bloqueEstructuraLight(c) {
    nada. Solo se lee: no escribe ningún param. */
 function avisoCambioDeEstructura(c) {
   if (c.nuevo || !c.v || !c.v.audio) return null;
+  /* donde no se puede cambiar (corto o guion propio, sin «Clase» puesta) no
+     hay nada que avisar */
+  if (!claseAplica(c.e) && c.e.estructura !== 'clase') return null;
   const linea = h('div', { clase: 'pista aviso-estructura' },
     'Cambiar la estructura reescribe el guion ENTERO. Después hay que volver a grabar '
     + 'toda la voz y redibujar casi todas las imágenes. Calculando cuánto cuesta…');
   const params = paso => (((c.v.fichas || {})[paso] || {}).params || {});
   const estilo = (params('assets').estilo || {});
   const ficha = fichaLight(c.v.estilo) || {};
-  const voz = ((ficha.datos || {}).voz || {});
+  /* la voz, la velocidad y el idioma DEL VÍDEO (sus params de voz y de brief);
+     si no los tiene, los de su estilo */
+  const delEstilo = ((ficha.datos || {}).voz || {});
+  const delVideo = params('voz');
+  const valor = clave => (delVideo[clave] !== undefined && delVideo[clave] !== '' && delVideo[clave] !== null
+    ? delVideo[clave] : delEstilo[clave]);
   estimacionDe({
     duracion_objetivo_s: c.e.duracion_objetivo_s,
-    idioma: ficha.idioma || 'es',
-    velocidad: voz.velocidad || 'normal',
-    voz: voz.voz_id || '',
-    hueco_minimo: voz.hueco_minimo,
+    idioma: params('brief').idioma_salida || ficha.idioma || 'es',
+    velocidad: valor('velocidad') || 'normal',
+    voz: valor('voz_id') || '',
+    hueco_minimo: valor('hueco_minimo'),
     min_s: params('assets').min_s,
     max_s: params('assets').max_s,
     calidad: params('assets').calidad,

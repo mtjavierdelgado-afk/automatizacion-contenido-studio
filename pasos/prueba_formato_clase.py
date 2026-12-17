@@ -513,6 +513,36 @@ def prueba_ida_y_vuelta_de_la_firma():
     r = cliente.put(ruta, json={"params": {"estructura": "rara"}})
     igual(r.status_code, 400, "una estructura que no existe es un 400")
 
+    # «CLASE» DONDE NO HARIA NADA: 409, y no se guarda; volver a «Relato» siempre
+    corto = Proyecto.crear(A.raiz_proyectos(), "Clase en un corto")
+    ruta_c = f"/api/proyectos/{corto.id}/pasos/guion/params"
+    cliente.put(f"/api/proyectos/{corto.id}/pasos/brief/params",
+                json={"params": {"duracion_objetivo_s": 60}})
+    ctx_c = A.contexto(corto.id)
+    firma_c = ctx_c.estado.firma("guion")
+    r = cliente.put(ruta_c, json={"params": {"estructura": "clase"}})
+    igual(r.status_code, 409, "en un corto, guardar «Clase» es un 409")
+    comprobar("2 minutos" in str(r.json()), "con un mensaje claro en español")
+    comprobar("estructura" not in ctx_c.estado.params("guion")
+              and ctx_c.estado.firma("guion") == firma_c, "y no se guarda nada ni se mueve la firma")
+    igual(cliente.put(ruta_c, json={"params": {"estructura": ""}}).status_code, 200,
+          "volver a «Relato» en un corto vale")
+    cliente.put(f"/api/proyectos/{corto.id}/pasos/brief/params",
+                json={"params": {"duracion_objetivo_s": 600}})
+    cliente.put(ruta_c, json={"params": {"guion_propio": True}})
+    igual(cliente.put(ruta_c, json={"params": {"estructura": "clase"}}).status_code, 409,
+          "con «Esto YA es el guion», también 409")
+    igual(cliente.put(ruta_c, json={"params": {"guion_propio": False, "estructura": "clase"}}).status_code,
+          200, "desmarcarla en la misma petición deja guardar «Clase»")
+    igual(ctx_c.estado.params("guion").get("estructura"), "clase", "y se guarda")
+    cliente.put(f"/api/proyectos/{corto.id}/pasos/brief/params",
+                json={"params": {"duracion_objetivo_s": 60}})
+    igual(cliente.put(ruta_c, json={"params": {"estructura": "clase"}}).status_code, 200,
+          "si ya la tenía, reenviarla no falla (no cambia nada)")
+    r = cliente.put(ruta_c, json={"params": {"estructura": None}})
+    comprobar(r.status_code == 200 and "estructura" not in ctx_c.estado.params("guion"),
+              "y volver a «Relato» funciona aunque el vídeo se haya quedado corto")
+
 
 # ------------------------------------------------------- los capitulos
 
@@ -620,6 +650,11 @@ def prueba_pantalla_y_guia():
     comprobar("function avisoCambioDeEstructura(c)" in js and "reescribe el guion ENTERO" in js
               and "estimacionDe({" in js[js.index("function avisoCambioDeEstructura"):][:1500],
               "en un video con voz, avisa de lo que cuesta cambiarla, con el cotizador")
+    aviso = js[js.index("function avisoCambioDeEstructura"):][:2500]
+    comprobar("if (!claseAplica(c.e) && c.e.estructura !== 'clase') return null;" in aviso,
+              "el aviso no sale donde no se puede cambiar")
+    comprobar("params('brief').idioma_salida" in aviso and "params('voz')" in aviso,
+              "y su precio usa la voz y el idioma del vídeo")
     comprobar("e.estructura = r.estructura === 'clase' ? 'clase' : '';" in js,
               "«Pasar al Encargo» deja la estructura del guion de la Parrilla (o ninguna)")
     comprobar("Math.floor((Number(segundos) || 0) / 150 + 0.5)" in js,

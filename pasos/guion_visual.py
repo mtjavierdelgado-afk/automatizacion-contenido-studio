@@ -160,6 +160,10 @@ def normalizar(crudo, bloques_validos=None):
         limpio = _plano(plano, bloques_validos)
         limpio = {"id": f"V{i + 1:03d}", **limpio}
         limpios.append(limpio)
+    if not any(pl.get("entra_con") for pl in limpios):
+        # sin ninguna marca del dueño no queda ninguna interna (visual-anclado,
+        # árbitro 17-12): quitar todas las marcas vuelve al corte de siempre
+        limpios = [{k: v for k, v in pl.items() if k != "entra_voz"} for pl in limpios]
     salida = {"origen": origen, "planos": limpios,
               "aprobado": bool(crudo.get("aprobado")) and bool(limpios)}
     visuales = crudo.get("visuales")
@@ -585,6 +589,7 @@ def segmentos(palabras, bloque_de, planos):
     -> (segmentos [(inicio, fin, palabras)], lineas [plano], avisos)."""
     if not palabras:
         return [], [], []
+    planos = internas_validas(planos)
     # UNA PALABRA SIN BLOQUE (el redondeo del t_in deja la primera fuera, o un
     # hueco entre dos bloques) va con su vecino: si no, partiria un bloque en
     # dos y sus lineas saldrian repetidas (revision del 22-10)
@@ -650,6 +655,50 @@ def segmentos(palabras, bloque_de, planos):
                                  "ahora: vuelve a revisarlo y aprobarlo"]
     segs = [(palabras[a]["s"], palabras[b - 1]["e"], palabras[a:b]) for a, b in cortes]
     return segs, lineas, avisos
+
+
+def internas_validas(planos):
+    """Los planos con solo las marcas internas (`entra_voz`) que valen. -> lista
+
+    Una interna es el principio de la voz de una escena con marca (`casar`).
+    Vale solo si hay alguna marca del dueño y la siguiente marca de la lista
+    es una del dueño (la de su escena). Si no, se quita: sin marcas del dueño,
+    el corte de siempre pase lo que pase con lo guardado (árbitro, 17-12).
+    Sin ninguna interna, la MISMA lista (regla 1)."""
+    planos = list(planos or [])
+    if not any(pl.get("entra_voz") for pl in planos):
+        return planos
+    salida = []
+    for i, pl in enumerate(planos):
+        if pl.get("entra_voz") and not pl.get("entra_con"):
+            siguiente = next((x for x in planos[i + 1:] if x.get("entra_con") or x.get("entra_voz")), None)
+            if not siguiente or not siguiente.get("entra_con"):
+                pl = {k: v for k, v in pl.items() if k != "entra_voz"}
+        salida.append(pl)
+    return salida
+
+
+def internas_que_siguen(antes, despues):
+    """Al guardar a mano: las internas que siguen en su sitio. -> lista
+
+    Una interna solo se queda si su plano ya la tenía, en el mismo bloque, con
+    el mismo texto y detrás del mismo plano: si el dueño lo mueve, lo reordena
+    o la escribe de su mano, se quita (entraría con la voz de otra escena)."""
+    def clave(pl):
+        return (str((pl or {}).get("bloque") or "").upper(), str((pl or {}).get("visual") or ""))
+    antes = list(antes or [])
+    sitios = {}
+    for j, pl in enumerate(antes):
+        if pl.get("entra_voz"):
+            sitios.setdefault((clave(pl), pl["entra_voz"]), set()).add(clave(antes[j - 1]) if j else None)
+    salida = []
+    for i, pl in enumerate(despues or []):
+        if pl.get("entra_voz"):
+            previo = clave(despues[i - 1]) if i else None
+            if previo not in sitios.get((clave(pl), pl["entra_voz"]), set()):
+                pl = {k: v for k, v in pl.items() if k != "entra_voz"}
+        salida.append(pl)
+    return salida
 
 
 def _las_que_caben(suyas, n_palabras, bid, avisos):

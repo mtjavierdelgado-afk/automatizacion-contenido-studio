@@ -1018,7 +1018,7 @@ def _avisos_entra_con(escenas, uso, imagenes=""):
                 avisos.append(f"escena {e.get('n')}: «{entra}» no está en su «Voz:»; esa imagen "
                               f"entraría en otro momento: corrígelo")
             elif (re.search(r"[%€$]|\bS/", entra) or re.search(r"\d[,.]\d", entra)
-                  or re.search(r"\d+\s*(?:er|ro|ra|do|da|to|ta|vo|va|no|na|mo|ma|[ºª°])(?![a-záéíóúñ])", entra, re.I)
+                  or re.search(r"\d+(?:er|ro|ra|do|da|to|ta|vo|va|no|na|mo|ma)\b|\d+\s*[ºª°]", entra, re.I)
                   or any(int(x) > 20 for x in re.findall(r"\d+", entra))):
                 # con «Uso: exacto» Claude escribe las cifras con letras: «150»
                 # sale «ciento cincuenta» y la marca ya no casa (hasta 20 sí);

@@ -6709,6 +6709,8 @@ def guardar_guion_visual(pid: str, cuerpo: dict = Body(default=None)):
         # líneas de la Parrilla casadas con el guion (las que valen solas)
         vigentes = antes.get("planos") or (gv.casar(antes["visuales"], _bloques_del_guion(ctx))[0]
                                            if antes.get("visuales") else [])
+        # la marca interna (entra_voz) solo sigue si su plano no se movió
+        nuevo["planos"] = gv.normalizar({"planos": gv.internas_que_siguen(vigentes, nuevo["planos"])})["planos"]
         # en modo voz las marcas no mueven ningún corte: nada que proteger
         tocados = (_bloques_con_entra_cambiado(vigentes, nuevo["planos"])
                    if gv.modo_de(params) == "guion" else set())

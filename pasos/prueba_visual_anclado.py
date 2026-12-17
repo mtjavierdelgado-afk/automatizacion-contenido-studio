@@ -635,6 +635,41 @@ def prueba_un_video_largo():
        "la marca interna no se mezcla con las del dueño")
     igual(sum(1 for pl in planos if pl.get("entra_con")), 6, "y las del dueño siguen siendo 6")
 
+    seccion("8a] la marca interna: el dueño quita sus marcas, mueve o reordena")
+    # EL DUEÑO QUITA TODAS SUS MARCAS EN EL EDITOR (que copia los planos tal
+    # cual, con la interna): el corte vuelve a ser el de siempre
+    sin_dueno = [{k: v for k, v in pl.items() if k != "entra_con"} for pl in planos]
+    ok(any(pl.get("entra_voz") for pl in sin_dueno), "(el editor devolvería las internas)")
+    sin_nada = [{k: v for k, v in pl.items() if k != "entra_voz"} for pl in sin_dueno]
+    igual([(a, b) for a, b, _p in G.segmentos(palabras, bloque_de, sin_dueno)[0]],
+          [(a, b) for a, b, _p in G.segmentos(palabras, bloque_de, sin_nada)[0]],
+          "sin ninguna marca del dueño, las internas no mueven el corte")
+    ok(not any(pl.get("entra_voz") for pl in G.normalizar({"planos": sin_dueno})["planos"]),
+       "y al guardar se quitan")
+    # una interna cuya siguiente marca es otra interna (su escena perdió la marca) no vale
+    huerfana = copy.deepcopy(planos)
+    k_voz = [i for i, pl in enumerate(huerfana) if pl.get("entra_voz")]
+    siguiente = next(i for i in range(k_voz[0] + 1, len(huerfana)) if huerfana[i].get("entra_con"))
+    huerfana[siguiente].pop("entra_con")
+    validas = G.internas_validas(huerfana)
+    ok(not validas[k_voz[0]].get("entra_voz") and all(validas[i].get("entra_voz") for i in k_voz[1:]
+                                                       if huerfana[i].get("entra_voz")),
+       "una interna cuya escena ya no tiene marca se ignora; las demás siguen")
+    # MOVER O REORDENAR en el editor: la interna no viaja con su plano
+    igual(G.internas_que_siguen(planos, copy.deepcopy(planos)), copy.deepcopy(planos),
+          "guardar tal cual conserva las internas")
+    i0 = k_voz[0]
+    movido = copy.deepcopy(planos)
+    movido[i0]["bloque"] = planos[i0 - 1]["bloque"] if planos[i0 - 1]["bloque"] != planos[i0]["bloque"] else "B001"
+    ok(not G.internas_que_siguen(planos, movido)[i0].get("entra_voz"), "moverla de bloque la quita")
+    reordenado = copy.deepcopy(planos)
+    reordenado[i0], reordenado[i0 + 1] = reordenado[i0 + 1], reordenado[i0]
+    ok(not any(pl.get("entra_voz") and pl["visual"] == planos[i0]["visual"]
+               for pl in G.internas_que_siguen(planos, reordenado)), "reordenar su escena la quita")
+    escrita = copy.deepcopy(planos)
+    escrita[0]["entra_voz"] = "una cosa inventada"
+    ok(not G.internas_que_siguen(planos, escrita)[0].get("entra_voz"), "una escrita de fuera no se acepta")
+
     seccion("8a] la marca interna, con poco sitio o con frases repetidas")
     # B1: la escena 1 y el principio de la 2 («vamos al patio», 3 palabras);
     # B2: el resto de la 2 con su marca. Con 2 líneas antes de la marca, B1
@@ -677,7 +712,8 @@ def prueba_un_video_largo():
        "una marca con una cifra de más de 20 se avisa al pasar al Encargo")
     ok(not any("lleva una cifra" in a for a in enc["avisos"]), "«el paso doce» (hasta 20) no se avisa")
     for marca, avisa in (("el 15%", True), ("mide 1,5 metros", True), ("el 3er paso", True),
-                         ("cuesta S/ 20", True), ("el 2do piso", True), ("el paso 3 ya", False)):
+                         ("cuesta S/ 20", True), ("el 2do piso", True), ("el paso 3 ya", False),
+                         ("son 3 no 4", False), ("los 2 da igual", False)):
         g = P.leer_guion("GUION 1 — x\nDuración: 30 s\nUso: exacto\nImágenes: guion\n\nESCENA 1\nVisual: a\n"
                          f"Voz: «hola»\n\nESCENA 2\nVisual: b\nVisual (entra con «{marca}»): c\n"
                          f"Voz: «hoy {marca} y listo»\n")
@@ -772,6 +808,20 @@ def prueba_el_piloto(vis150, b150):
               "ni se pisa con el rescate: se aprueba el que había")
         ok(not any("marca(s)" in q for q, _t in notas), "y no dice que quitó marcas que no quitó")
 
+        # GUARDAR A MANO con el plano de la interna reordenado: se quita
+        f = servidor._ficha_guion_visual(ctx)
+        actuales = f["guion_visual"]["planos"]
+        k = next(i for i, pl in enumerate(actuales) if pl.get("entra_voz"))
+        cambiados = copy.deepcopy(actuales)
+        cambiados[k], cambiados[k + 1] = cambiados[k + 1], cambiados[k]
+        f = servidor.guardar_guion_visual(pid, {"planos": cambiados})
+        ok(not any(pl.get("entra_voz") and pl["visual"] == actuales[k]["visual"]
+                   for pl in f["guion_visual"]["planos"]),
+           "al guardar a mano con su plano reordenado, la interna se quita")
+        sin = [{kk: v for kk, v in pl.items() if kk != "entra_con"} for pl in actuales]
+        f = servidor.guardar_guion_visual(pid, {"planos": sin})
+        ok(not any(pl.get("entra_voz") for pl in f["guion_visual"]["planos"]),
+           "y al quitar todas las marcas del dueño no queda ninguna interna guardada")
         # la marca interna cuenta para proteger los bloques retocados a mano
         con_voz = [{"bloque": "B002", "visual": "a", "entra_voz": "vamos al patio"}]
         sin_voz = [{"bloque": "B002", "visual": "a"}]
@@ -779,8 +829,9 @@ def prueba_el_piloto(vis150, b150):
               "quitar la marca interna mueve el corte de su bloque (y se protege igual)")
         igual(servidor._bloques_con_entra_cambiado(con_voz, copy.deepcopy(con_voz)), set(),
               "y guardarla tal cual no mueve nada")
-        igual(G.normalizar({"planos": con_voz})["planos"][0].get("entra_voz"), "vamos al patio",
-              "se guarda con el plano (el editor la devuelve tal cual)")
+        con_marca = con_voz + [{"bloque": "B002", "visual": "b", "entra_con": "las plantas"}]
+        igual(G.normalizar({"planos": con_marca})["planos"][0].get("entra_voz"), "vamos al patio",
+              "con marcas del dueño, se guarda con el plano (el editor la devuelve tal cual)")
     finally:
         servidor._bloques_del_guion, servidor._correr_proponer_gv, piloto.apuntar_revision = reales
         shutil.rmtree(base, ignore_errors=True)

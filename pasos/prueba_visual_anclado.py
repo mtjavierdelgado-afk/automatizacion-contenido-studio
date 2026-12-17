@@ -683,6 +683,56 @@ def prueba_un_video_largo():
     ok(not G.internas_que_siguen(planos, escrita)[0].get("entra_voz"), "una escrita de fuera no se acepta")
 
     seccion("8a] la marca interna, con poco sitio o con frases repetidas")
+    # UNA MARCA DEL DUEÑO QUE TAMBIÉN SALE EN LA VOZ DE LA ESCENA DE ANTES, en
+    # el mismo bloque: entra en la de SU escena, detrás de la interna, y la
+    # Parrilla avisa de que sale dos veces (árbitro, 4.ª vuelta)
+    voz_a = ("uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce abre el horno "
+             "ahora quince dieciseis diecisiete dieciocho diecinueve veinte")
+    voz_b = "vamos con el paso segundo de la receta ahora mismo y luego abre el horno ahora para terminar bien la cena"
+    b_dos = [{"id": "B001", "texto": "intro de todo el video con muchas palabras aqui mismo y mas"},
+             {"id": "B002", "texto": voz_a + " " + voz_b}]
+    vis_dos = [{"voz": b_dos[0]["texto"], "visual": ["i1"]}, {"voz": voz_a, "visual": ["a1", "a2"]},
+               {"voz": voz_b, "visual": ["b1", "b2", "b3"], "entra_con": ["", "", "abre el horno ahora"]}]
+    pl_d, _a = G.casar(G.normalizar_visuales(vis_dos), b_dos)
+    pal_d, bd_d, _t = _reloj_de(b_dos)
+    sg, ln, av = G.segmentos(pal_d, bd_d, [dict(p, id=f"V{i}") for i, p in enumerate(pl_d)])
+    empieza = {l["visual"]: " ".join(w["w"] for w in s_[2][:6]) for s_, l in zip(sg, ln)}
+    igual((empieza["b1"], empieza["b3"]), ("vamos con el paso segundo de", "abre el horno ahora para terminar"),
+          "una marca que sale también en la escena de antes entra en la de SU escena")
+    ok(empieza["a2"].split()[0] != "abre", "y la escena de antes no se queda sin su trozo")
+    g_dos = P.leer_guion("GUION 1 — x\nDuración: 30 s\nUso: exacto\nImágenes: guion\n\nESCENA 1\nVisual: i\n"
+                         f"Voz: «hola»\n\nESCENA 2\nVisual: a\nVoz: «{voz_a}»\n\nESCENA 3\nVisual: b\n"
+                         f"Visual (entra con «abre el horno ahora»): c\nVoz: «{voz_b}»\n")
+    ok(any("sale 2 veces en la voz del vídeo" in a for a in P.encargo_de(g_dos)["avisos"]),
+       "la Parrilla avisa de una marca que sale más de una vez en la voz (pide alargarla)")
+    ok(not any("veces en la voz" in a for a in P.encargo_de(P.leer_guion(GUION))["avisos"]),
+       "y no avisa si sale una sola vez")
+    # LA ESCENA EMPIEZA CON SOLO 3 PALABRAS AL FINAL DE UN BLOQUE: también se encuentra
+    b_tres = [{"id": "B001", "texto": "intro uno dos tres cuatro cinco seis siete ocho nueve diez once doce pon la mesa"},
+              {"id": "B002", "texto": "con platos blancos y luego sirve la sopa caliente para todos los invitados hoy"}]
+    vis_tres = G.normalizar_visuales([
+        {"voz": "intro uno dos tres cuatro cinco seis siete ocho nueve diez once doce", "visual": ["x"]},
+        {"voz": "pon la mesa con platos blancos y luego sirve la sopa caliente para todos los invitados hoy",
+         "visual": ["a", "b"], "entra_con": ["", "sirve la sopa caliente"]}])
+    pl_t, _a = G.casar(vis_tres, b_tres)
+    igual([(p["bloque"], p.get("entra_voz", "")) for p in pl_t][1:2], [("B001", "pon la mesa")],
+          "una escena que empieza con 3 palabras al final de un bloque se encuentra (apertura corta)")
+    pal_t, bd_t, _t = _reloj_de(b_tres)
+    sg, ln, av = G.segmentos(pal_t, bd_t, [dict(p, id=f"V{i}") for i, p in enumerate(pl_t)])
+    igual([" ".join(w["w"] for w in s_[2][:3]) for s_ in sg][1:], ["pon la mesa", "sirve la sopa"],
+          "y su primera imagen entra justo ahí")
+    # CLAUDE REESCRIBIÓ LA APERTURA y coincide con otra cosa de un bloque anterior:
+    # sin palabras de la escena detrás, ese bloque no se la lleva
+    b_otra = [{"id": "B001", "texto": "hola amigos hoy vamos a cocinar algo rico mira el jardin ahora porque las "
+                                      "rosas florecen pronto"},
+              {"id": "B002", "texto": "observa el jardin que esta limpio y abre la puerta verde para salir"}]
+    vis_otra = G.normalizar_visuales([
+        {"voz": "hola amigos hoy vamos a cocinar algo rico", "visual": ["x"]},
+        {"voz": "mira el jardin ahora que esta limpio y abre la puerta verde para salir", "visual": ["a", "b"],
+         "entra_con": ["", "abre la puerta verde"]}])
+    pl_o, _a = G.casar(vis_otra, b_otra)
+    igual([(p["bloque"], p.get("entra_voz", "")) for p in pl_o][1:], [("B002", ""), ("B002", "")],
+          "una apertura que coincide con otra frase de un bloque anterior no se lleva las líneas allí")
     # DOS ESCENAS DEL MISMO BLOQUE QUE EMPIEZAN IGUAL: la interna de la segunda
     # no se engancha en la primera (árbitro, 3.ª vuelta)
     b_igual = [{"id": "B001", "texto": "hola y bienvenidos a casa"},

@@ -995,6 +995,16 @@ def huella_material(texto):
     return hashlib.sha1(normal.encode("utf-8")).hexdigest()[:16] if normal else ""
 
 
+def _veces(gv, palabras, frase):
+    """Cuántas veces empieza `frase` en `palabras` (visual-anclado)."""
+    n, i = 0, 0
+    while True:
+        i = gv.buscar_ancla(palabras, frase, i)
+        if i < 0:
+            return n
+        n, i = n + 1, i + 1
+
+
 def _avisos_entra_con(escenas, uso, imagenes=""):
     """Lo que hay que decir de los «entra con» de un guion (rama visual-anclado)."""
     try:
@@ -1003,6 +1013,7 @@ def _avisos_entra_con(escenas, uso, imagenes=""):
         import guion_visual as gv
     avisos, hay = [], False
     primera = next((e for e in escenas if e.get("visual")), None)
+    toda_la_voz = " ".join(_sin_comillas(e.get("voz")) for e in escenas).split()
     for e in escenas:
         voz = _sin_comillas(e.get("voz"))
         for k, entra in enumerate(e.get("entra_con") or []):
@@ -1025,6 +1036,11 @@ def _avisos_entra_con(escenas, uso, imagenes=""):
                 # igual con decimales («1,5»), ordinales («3er») y símbolos (%, S/)
                 avisos.append(f"escena {e.get('n')}: «{entra}» lleva una cifra que la voz dirá con "
                               f"letras: escríbela con letras en la marca y en la «Voz:», o elige otras palabras")
+            elif _veces(gv, toda_la_voz, entra) > 1:
+                # sale más de una vez (también en la voz de otra escena): el corte
+                # la busca desde donde empieza su escena, pero mejor que no dude
+                avisos.append(f"escena {e.get('n')}: «{entra}» sale {_veces(gv, toda_la_voz, entra)} veces "
+                              f"en la voz del vídeo: alárgala con alguna palabra más para que no se confunda")
             elif k == 0 and e is primera:
                 avisos.append(f"escena {e.get('n')}: «{entra}» es de la primera imagen del vídeo, "
                               f"que siempre empieza al principio")

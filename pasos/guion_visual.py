@@ -514,23 +514,52 @@ def _bloque_de_inicio(escena, entras, bolsas_texto, orden, asignado):
                 return frase, i
             anterior = (frase, ultima)
         return anterior
+
+    def cortada(k):
+        """La escena empieza con menos de 4 palabras al FINAL del bloque k y
+        sigue al principio del k+1 (árbitro, 4.ª vuelta). -> (frase, i) o ("", -1)"""
+        pal = bolsas_texto[k][1]
+        if k + 1 >= len(bolsas_texto):
+            return "", -1
+        sigue = [w for t in bolsas_texto[k + 1][1][:4] for w in subtitulos._palabras_llanas(t)]
+        cola = [w for t in pal[-4:] for w in subtitulos._palabras_llanas(t)]
+        for n in (3, MIN_ENTRA):
+            if len(llanas) > n + 1 and cola[-n:] == llanas[:n] and sigue[:2] == llanas[n:n + 2]:
+                frase = " ".join(llanas[:n])
+                i = _ultima(pal, frase)
+                if i >= 0 and i + n >= len(pal) - 1:
+                    return frase, i
+        return "", -1
+
+    resto = {w for w in llanas[4:] if len(w) > 3}
+
+    def es_suya(k, p, n):
+        """Detrás de la apertura, en el bloque, hay palabras de la escena (o el
+        bloque se acaba ahí): no es otra escena que empieza igual."""
+        detras = [w for t in bolsas_texto[k][1][p + n:] for w in subtitulos._palabras_llanas(t)]
+        return not detras or bool(resto & set(detras))
+
     lineas = entras.index(primera)                 # las que van antes de la marca
     tope = orden.get(asignado, 0)
     pal_marca = bolsas_texto[orden[de_marca]][1]
-    en_marca = buscar_ancla(pal_marca, primera)
-    abre, p = unica(pal_marca, max(0, en_marca))
+    # la marca puede salir también antes, en la voz de la escena anterior: la
+    # apertura se busca antes de su ÚLTIMA aparición y la marca, DESPUÉS de ella
+    abre, p = unica(pal_marca, max(0, _ultima(pal_marca, primera)))
     if p >= 0:
         # EMPIEZA EN EL BLOQUE DE LA MARCA: ahí van, y la primera entra cuando
         # empieza su voz (no al principio del bloque, con la escena de antes)
-        if orden[de_marca] >= tope and en_marca - p >= 3 * lineas:
+        en_marca = buscar_ancla(pal_marca, primera, p + 1)
+        if orden[de_marca] >= tope and en_marca >= 0 and en_marca - p >= 3 * lineas:
             return de_marca, abre
         return None, ""
     for k in range(orden[de_marca] - 1, tope - 1, -1):
         bid, pal = bolsas_texto[k]
         abre, p = unica(pal)
         if p < 0:
+            abre, p = cortada(k)
+        if p < 0:
             continue
-        if len(pal) - p < 3 * lineas:
+        if len(pal) - p < 3 * lineas or not es_suya(k, p, len(abre.split())):
             return None, ""
         return bid, abre
     return None, ""
@@ -788,9 +817,11 @@ def _corte_anclado(palabras, ini, fin, suyas, hay_anterior, avisos):
         if not entra:
             continue
         if interna:
-            # la ÚLTIMA aparición antes de la siguiente marca del dueño del bloque
+            # la ÚLTIMA aparición antes de la ÚLTIMA de la siguiente marca del
+            # dueño del bloque (esa marca puede salir también en la voz de la
+            # escena de antes); la marca se busca después, desde la interna
             sig = next((x.get("entra_con") for x in suyas[k + 1:] if x.get("entra_con")), "")
-            tope = buscar_ancla(textos, sig, desde, fin) if sig else -1
+            tope = _ultima(textos, sig, desde, fin) if sig else -1
             i = _ultima(textos, entra, desde, tope if tope >= 0 else fin)
         else:
             i = buscar_ancla(textos, entra, desde, fin)

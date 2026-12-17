@@ -38,7 +38,12 @@
   quita. Si quitas la marca de una escena y la siguiente marca tuya es de otra
   escena, la interna se queda y su imagen sigue entrando con su voz. Dos
   escenas de un mismo trozo que empiezan con las mismas palabras ya no se
-  confunden.
+  confunden, y una escena que empieza con solo dos o tres palabras al final de
+  un trozo también se encuentra.
+- Si tu marca sale más de una vez en la voz del vídeo (por ejemplo, también
+  en la escena de antes), la imagen entra en la de su escena, y la Parrilla te
+  avisa al pasar al Encargo para que la alargues con alguna palabra más. Es
+  solo un aviso: no frena el vídeo.
 - La Parrilla lo avisa al pasar al Encargo, y con «Uso: adaptar» recuerda que
   Claude puede reescribir esas palabras (mejor «Uso: exacto»).
 - Añadir o cambiar una marca no paga imágenes: los dibujos son los mismos,

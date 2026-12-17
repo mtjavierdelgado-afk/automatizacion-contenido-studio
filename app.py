@@ -2397,6 +2397,13 @@ def _validar_params(paso_id, nuevos, ctx=None):
     # ranura que no es un objeto no es "un guion a medias mientras se escribe",
     # es un valor imposible. Guardarlo y enterarse al redactar seria enterarse
     # despues de haber pagado la llamada al CLI.
+    # LA ESTRUCTURA DEL GUION (rama formato-clase), por lo mismo: un valor que
+    # no existe se dice al guardarlo, no al redactar
+    if (paso_id == "guion" and "estructura" in (nuevos or {}) and PASOS_MODULOS is not None
+            and nuevos["estructura"] != guardados.get("estructura")):
+        valor = str(nuevos["estructura"] or "").strip().lower()
+        if valor not in PASOS_MODULOS.p3_guion.ESTRUCTURAS:
+            raise ErrorApi(400, "estructura: vacía (la de siempre) o «clase»")
     if paso_id == "guion" and "cta" in (nuevos or {}) and PASOS_MODULOS is not None:
         try:
             PASOS_MODULOS.cta.normalizar(nuevos["cta"], estricto=True)
@@ -2418,6 +2425,73 @@ def _validar_params(paso_id, nuevos, ctx=None):
                                     f"Las {comose} son: {', '.join(catalogo)}")
 
 
+def _estructura_preparada(ctx, paso_id, nuevos):
+    """La clave `estructura` del guion lista para guardar, en TODA ruta que
+    guarde params del guion (el PUT y el «ejecutar» con params). -> (nuevos, quitar)
+
+    Normaliza «clase», devuelve en `quitar` la clave vacia para BORRARLA (no
+    se escribe "") y rechaza con 409 «clase» donde no haria nada."""
+    nuevos, quitar = _estructura_al_guardar(paso_id, nuevos)
+    # Y «CLASE» DONDE NO HARIA NADA SE RECHAZA (409, no se ignora): en un corto
+    # o con «Esto YA es el guion» el guion sale igual y solo se moveria su
+    # firma. Rechazar y no callarlo: quien llama se entera de que no se guardo
+    # (la pantalla ni lo manda: la opcion sale apagada). Volver a «Relato»
+    # (quitar la clave) vale siempre.
+    if paso_id == "guion" and nuevos.get("estructura") == "clase":
+        guardados = ctx.estado.params("guion") or {}
+        datos_clase = {
+            "duracion_objetivo_s": (ctx.estado.params("brief") or {}).get("duracion_objetivo_s"),
+            "guion_propio": (nuevos.get("guion_propio") if "guion_propio" in nuevos
+                             else guardados.get("guion_propio"))}
+        if not _clase_aplica(datos_clase) and guardados.get("estructura") != "clase":
+            raise ErrorApi(409, "«Clase» no se guarda en este vídeo: dura 2 minutos o "
+                                "menos o tiene «Esto YA es el guion», y ahí el guion "
+                                "saldría igual. Sube la duración o desmarca esa casilla.")
+    return nuevos, quitar
+
+
+def _mezclar_params(ctx, paso_id, nuevos, quitar=()):
+    """`actualizar_params`, o la version que borra las claves de `quitar`."""
+    if quitar:
+        return _actualizar_quitando(ctx, paso_id, nuevos, quitar)
+    return ctx.estado.actualizar_params(paso_id, nuevos)
+
+
+def _estructura_al_guardar(paso_id, nuevos):
+    """La clave `estructura` del guion tal como se guarda. -> (nuevos, quitar)
+
+    «clase» (o «Clase», con espacios) se guarda como «clase»; vacia o null no
+    se guarda: se devuelve en `quitar` para BORRARLA de lo guardado. En los
+    demas pasos, o sin la clave, todo sigue igual."""
+    if paso_id != "guion" or not isinstance(nuevos, dict) or "estructura" not in nuevos:
+        return nuevos, ()
+    nuevos = dict(nuevos)
+    valor = str(nuevos.get("estructura") or "").strip().lower()
+    if valor:
+        nuevos["estructura"] = valor
+        return nuevos, ()
+    nuevos.pop("estructura")
+    return nuevos, ("estructura",)
+
+
+def _actualizar_quitando(ctx, paso_id, nuevos, quitar):
+    """`actualizar_params` que ademas BORRA las claves de `quitar`, todo dentro
+    del cerrojo del estado (leer y escribir juntos, como `actualizar_params`)."""
+    with ctx.estado._lock:
+        params = ctx.estado.params(paso_id)
+        for clave in quitar:
+            params.pop(clave, None)
+        for clave, valor in (nuevos or {}).items():
+            if clave == "unidades" and isinstance(valor, dict):
+                bloque = params.get("unidades")
+                bloque = dict(bloque) if isinstance(bloque, dict) else {}
+                bloque.update(valor)
+                params["unidades"] = bloque
+            else:
+                params[clave] = valor
+        return ctx.estado.set_params(paso_id, params)
+
+
 @app.put("/api/proyectos/{pid}/pasos/{paso}/params")
 def fijar_params(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     """Actualiza los parametros del paso; la obsolescencia cae en cascada sola."""
@@ -2436,13 +2510,19 @@ def fijar_params(pid: str, paso: str, cuerpo: dict = Body(default=None)):
         nuevos = {k: v for k, v in datos.items() if k != "reemplazar"}
 
     _validar_params(paso_id, nuevos, ctx)
+    # LA ESTRUCTURA DEL GUION VACIA SE QUITA, NO SE ESCRIBE (rama formato-clase).
+    # `actualizar_params` no borra claves: elegir «Clase» y volver a «Relato»
+    # dejaba `estructura: ""`, que es otra firma que la de no haberla tenido
+    # nunca, y el guion quedaba obsoleto para siempre sin haber cambiado nada.
+    # Quitandola, ida y vuelta deja la firma exactamente donde estaba (regla 1).
+    nuevos, quitar = _estructura_preparada(ctx, paso_id, nuevos)
 
     antes = {p["id"]: ctx.estado.estado_de(p["id"]) for p in PASOS}
     try:
         if reemplazar:
             cambiado = ctx.estado.set_params(paso_id, nuevos)
         else:
-            cambiado = ctx.estado.actualizar_params(paso_id, nuevos)
+            cambiado = _mezclar_params(ctx, paso_id, nuevos, quitar)
     except ValueError as fallo:
         # un param suelto indexado por unidad: es culpa de quien llama, no del
         # servidor, y decirlo con un 500 lo escondería detrás de una traza
@@ -2495,7 +2575,10 @@ def ejecutar_paso(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     datos = _cuerpo(cuerpo)
     if isinstance(datos.get("params"), dict):
         _validar_params(paso_id, datos["params"], ctx)     # como el PUT (R2)
-        ctx.estado.actualizar_params(paso_id, datos["params"])
+        # y la estructura del guion, como el PUT (rama formato-clase): vacia
+        # se quita, «clase» donde no haria nada es un 409
+        nuevos, quitar = _estructura_preparada(ctx, paso_id, datos["params"])
+        _mezclar_params(ctx, paso_id, nuevos, quitar)
         if paso_id == "assets" and PASOS_MODULOS is not None:
             try:
                 PASOS_MODULOS.p6_assets.propagar_dependencias(ctx.estado, del_propio_paso=False)
@@ -4642,6 +4725,45 @@ def _bloques_del_guion(ctx):
                             # bloque: lo marca el redactor
                             "personaje": bool(bloque.get("personaje"))})
     return limpios
+
+
+def _secciones_de_clase(ctx):
+    """Las secciones del guion si se escribio como CLASE (rama formato-clase):
+    [{bloque, titulo}] en orden, o None si no es una clase o no se puede leer.
+
+    Se lee del DOCUMENTO del guion activo y no de los params: lo que cuenta es
+    como se escribio el guion que hay, no lo que se haya pedido despues."""
+    try:
+        medios = PASOS_MODULOS.medios
+        ruta = medios.salida_de(ctx.proyecto, "guion",
+                                claves=("guion",), patrones=(r"guion\.json",))
+        documento = medios.leer_json(ruta, {}) if ruta else {}
+    except Exception:                                       # noqa: BLE001
+        return None
+    if not isinstance(documento, dict) or documento.get("estructura") != "clase":
+        return None
+    secciones = [s for s in (documento.get("secciones") or [])
+                 if isinstance(s, dict) and str(s.get("bloque") or "").strip()]
+    return secciones or None
+
+
+def _escenas_con_capitulos(escenas, secciones):
+    """Las escenas con `capitulo` en el primer plano de cada seccion de una
+    clase (copias). Sin secciones, la MISMA lista, sin tocar."""
+    if not secciones:
+        return escenas
+    # la PRIMERA seccion (la apertura) no: el primer plano es la promesa de la
+    # clase, y una portada encima la taparia
+    titulos = {str(s.get("bloque") or "").strip().upper(): str(s.get("titulo") or "").strip()
+               for s in secciones[1:]}
+    vistos, salida = set(), []
+    for escena in escenas:
+        bloque = str(((escena.get("origen") or {}).get("bloque")) or "").strip().upper()
+        if bloque in titulos and bloque not in vistos and titulos[bloque]:
+            vistos.add(bloque)
+            escena = dict(escena, capitulo=titulos[bloque])
+        salida.append(escena)
+    return salida
 
 
 def _espacio_fijo_guardado(ctx):
@@ -7588,6 +7710,11 @@ def _correr_plan_cartelas(avisar, ctx, ajuste, aplicar=False):
         raise RuntimeError("no hay planos todavia y no se ha podido cortar la "
                            "narracion: comprueba que la voz haya dejado su "
                            "audio_meta.json")
+    # EN UNA CLASE (rama formato-clase), el primer plano de cada seccion va
+    # marcado como «empieza capitulo: <titulo>» para el agente, que tiene la
+    # plantilla «La portada de capitulo» justo para eso. Sobre COPIAS: el plan
+    # no se toca. Sin clase, las escenas son las de siempre y el prompt tambien.
+    escenas = _escenas_con_capitulos(escenas, _secciones_de_clase(ctx))
     ficha = cartelas.proponer(
         escenas, params=assets, ajuste=ajuste, avisar=avisar,
         proyecto_id=ctx.id, cwd=ctx.proyecto.raiz,
@@ -19991,6 +20118,8 @@ def crear_video_light(preset_id: str, cuerpo: dict = Body(default=None)):
     _espacio_fijo_pedido(datos.get("opciones"))
     # y el tipo de relato (rama tipo-de-relato), por lo mismo
     _tipo_relato_pedido(datos.get("opciones"))
+    # y la estructura del guion (rama formato-clase), por lo mismo
+    _estructura_pedida(datos)
 
     nombre = str(datos.get("nombre") or "").strip()
     if not nombre:
@@ -20089,8 +20218,10 @@ def _montaje_al_crear(ctx, datos, pedido):
     Un video de hasta 2 minutos nace con el montaje de los cortos (movimiento
     vivo, subtitulos de redes, gancho, cifras y barra) y en ritmo rapido si su
     estilo va mas lento, salvo que el encargo diga otra cosa. Uno largo, con lo
-    de siempre. Es un video nuevo: escribir aqui no deja nada obsoleto, y lo
-    que es igual a lo de siempre NO se escribe (regla 1).
+    de siempre; y uno largo con «Estructura del guion: clase», con movimiento
+    vivo, cifras y barra encima de lo del estilo (rama formato-clase). Es un
+    video nuevo: escribir aqui no deja nada obsoleto, y lo que es igual a lo de
+    siempre NO se escribe (regla 1).
     """
     camara = PASOS_MODULOS.camara
     light = _light()
@@ -20103,6 +20234,14 @@ def _montaje_al_crear(ctx, datos, pedido):
     montaje = pedido.get("montaje")
     if montaje is None and corto:
         montaje = camara.normalizar_montaje(camara.MONTAJE_CORTOS)
+    # UNA CLASE LARGA nace con un montaje mas vivo (rama formato-clase):
+    # movimiento vivo, cifras y barra, ENCIMA de lo que traiga el estilo y sin
+    # una imagen mas (ver `camara.MONTAJE_CLASE`). Solo si el encargo no pide
+    # otro montaje y el video es largo: en un corto manda el de los cortos.
+    elif (montaje is None and not corto and _estructura_pedida(datos) == "clase"
+          and _clase_aplica(datos)):
+        montaje = camara.montaje_de_clase(
+            (ctx.estado.params("callouts") or {}).get("montaje"))
     guardar = camara.para_guardar(montaje) if montaje is not None else None
     if guardar:
         ctx.estado.actualizar_params("callouts", {"montaje": guardar})
@@ -20371,6 +20510,14 @@ def _sembrar_video_light(ctx, datos):
     # HECHOS y esto es COMO contarlos --, y no se pisa lo que ya hubiera escrito.
     if datos.get("indicaciones") is not None:
         guion["prompt_general"] = str(datos["indicaciones"] or "")
+    # LA ESTRUCTURA DEL GUION (rama formato-clase): solo si se eligio «clase».
+    # La de siempre NO se escribe (regla 1): sin la clave, el guion y su firma
+    # son los de antes de que existiera.
+    # Y SOLO SI HACE ALGO: en un corto o con «Esto YA es el guion» la clase no
+    # se aplica (`p3_guion.es_clase`), y escribirla solo moveria la firma.
+    estructura = _estructura_pedida(datos)
+    if estructura and _clase_aplica(datos):
+        guion["estructura"] = estructura
     if ingesta:
         _validar_params("ingesta", ingesta, ctx)
         ctx.estado.actualizar_params("ingesta", ingesta)
@@ -20381,6 +20528,28 @@ def _sembrar_video_light(ctx, datos):
         _validar_params("guion", guion, ctx)
         ctx.estado.actualizar_params("guion", guion)
     return avisos
+
+
+def _estructura_pedida(datos):
+    """La estructura del guion que pide el encargo de un video NUEVO. -> "clase" o ""
+
+    "" (o que no venga) es la de siempre. Un valor que no existe es un 400: se
+    dice al crear el video, que es cuando hay alguien mirando."""
+    crudo = (datos or {}).get("estructura")
+    valor = str(crudo or "").strip().lower()
+    if valor and valor not in PASOS_MODULOS.p3_guion.ESTRUCTURAS:
+        raise ErrorApi(400, "estructura: vacía (la de siempre) o «clase»")
+    return valor
+
+
+def _clase_aplica(datos):
+    """Si la estructura «clase» haria algo en este encargo: video de mas de dos
+    minutos (o sin duracion, que se trata como largo) y sin «Esto YA es el
+    guion». La MISMA condicion que `p3_guion.es_clase` y que `claseAplica` en
+    la pantalla."""
+    brief = {"duracion_objetivo_s": (datos or {}).get("duracion_objetivo_s")}
+    return (not PASOS_MODULOS.p3_guion.es_corto(brief)
+            and not bool((datos or {}).get("guion_propio")))
 
 
 def _cta():
@@ -21641,7 +21810,10 @@ def _info_para_publicar(ctx):
         "instrucciones": str((ctx.estado.params("brief") or {}).get("instrucciones") or ""),
         "cta": (ctx.estado.params("guion") or {}).get("cta") or {},
         "guion": bloques,
-        "capitulos_base": P.capitulos_base(plan.get("escenas") or [], duracion),
+        # en una clase, un capitulo por SECCION con su titulo (rama
+        # formato-clase); en lo demas, lo de siempre (`secciones` None)
+        "capitulos_base": P.capitulos_base(plan.get("escenas") or [], duracion,
+                                           secciones=_secciones_de_clase(ctx)),
         # extras-youtube: la pista de subtitulos, de lo mismo que se dibuja.
         # El idioma es el de la VOZ (otro-idioma, 12-11): una copia traducida
         # conserva el brief del original a proposito (su firma), y con
@@ -23798,7 +23970,10 @@ def _piloto_crear_video(raiz, vid):
               "material": encargo["material"], "guion_propio": bool(encargo.get("guion_propio")),
               "indicaciones": encargo.get("indicaciones") or "",
               "cta": encargo.get("cta") or _cta_vacia(),
-              "opciones": _piloto_opciones(encargo)}
+              "opciones": _piloto_opciones(encargo),
+              # la estructura del guion (rama formato-clase), si el guion de
+              # la Parrilla la trae; sin ella, la de siempre y nada que escribir
+              **({"estructura": encargo["estructura"]} if encargo.get("estructura") else {})}
     hecho = crear_video_light(ficha["estilo"], cuerpo)
     pid = (hecho.get("proyecto") or {}).get("id")
     if not pid:

@@ -93,6 +93,19 @@ def formato_clase(navegador, datos):
            "(3c) volver a «Relato» se guarda solo, quitando la clave (no escribe «»)")
         ok((_params(api, clase, "callouts").get("montaje") or {}).get("barra") is True,
            "(3c) y el montaje del vídeo sigue como estaba")
+        # (3d) LA CARRERA: «Clase» elegida y, antes de que se guarde, la duración
+        # baja a 90 s. No viaja «Clase» (sería un 409 en bucle) y lo demás sí
+        pg.js("const c = APP.light.video.pedido.copia; c.estructura = 'clase'; "
+              "c.duracion_objetivo_s = 90; c.indicaciones = 'Más ejemplos, por favor.'; "
+              "programarGuardadoEncargo();")
+        fin = time.time() + 8
+        while time.time() < fin and _params(api, clase, "guion").get("prompt_general") != "Más ejemplos, por favor.":
+            time.sleep(0.5)
+        ok(_params(api, clase, "guion").get("prompt_general") == "Más ejemplos, por favor.",
+           "(3d) bajar a 90 s con «Clase» elegida: las demás claves del guion se guardan")
+        ok("estructura" not in _params(api, clase, "guion"), "(3d) y «Clase» no se manda (sin 409)")
+        ok(_params(api, clase, "brief").get("duracion_objetivo_s") == 90, "(3d) la duración también se guarda")
+        ok(not any("no se ha podido guardar" in a for a in pg.avisos()), "(3d) sin ningún error al guardar")
         _bloque(pg).scroll_into_view_if_needed()
         pg.captura("formato_clase_encargo")
         pg.sin_errores("«La estructura del guion» en el Encargo")

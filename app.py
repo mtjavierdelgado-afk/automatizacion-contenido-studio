@@ -2425,6 +2425,38 @@ def _validar_params(paso_id, nuevos, ctx=None):
                                     f"Las {comose} son: {', '.join(catalogo)}")
 
 
+def _estructura_preparada(ctx, paso_id, nuevos):
+    """La clave `estructura` del guion lista para guardar, en TODA ruta que
+    guarde params del guion (el PUT y el «ejecutar» con params). -> (nuevos, quitar)
+
+    Normaliza «clase», devuelve en `quitar` la clave vacia para BORRARLA (no
+    se escribe "") y rechaza con 409 «clase» donde no haria nada."""
+    nuevos, quitar = _estructura_al_guardar(paso_id, nuevos)
+    # Y «CLASE» DONDE NO HARIA NADA SE RECHAZA (409, no se ignora): en un corto
+    # o con «Esto YA es el guion» el guion sale igual y solo se moveria su
+    # firma. Rechazar y no callarlo: quien llama se entera de que no se guardo
+    # (la pantalla ni lo manda: la opcion sale apagada). Volver a «Relato»
+    # (quitar la clave) vale siempre.
+    if paso_id == "guion" and nuevos.get("estructura") == "clase":
+        guardados = ctx.estado.params("guion") or {}
+        datos_clase = {
+            "duracion_objetivo_s": (ctx.estado.params("brief") or {}).get("duracion_objetivo_s"),
+            "guion_propio": (nuevos.get("guion_propio") if "guion_propio" in nuevos
+                             else guardados.get("guion_propio"))}
+        if not _clase_aplica(datos_clase) and guardados.get("estructura") != "clase":
+            raise ErrorApi(409, "«Clase» no se guarda en este vídeo: dura 2 minutos o "
+                                "menos o tiene «Esto YA es el guion», y ahí el guion "
+                                "saldría igual. Sube la duración o desmarca esa casilla.")
+    return nuevos, quitar
+
+
+def _mezclar_params(ctx, paso_id, nuevos, quitar=()):
+    """`actualizar_params`, o la version que borra las claves de `quitar`."""
+    if quitar:
+        return _actualizar_quitando(ctx, paso_id, nuevos, quitar)
+    return ctx.estado.actualizar_params(paso_id, nuevos)
+
+
 def _estructura_al_guardar(paso_id, nuevos):
     """La clave `estructura` del guion tal como se guarda. -> (nuevos, quitar)
 
@@ -2483,31 +2515,14 @@ def fijar_params(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     # dejaba `estructura: ""`, que es otra firma que la de no haberla tenido
     # nunca, y el guion quedaba obsoleto para siempre sin haber cambiado nada.
     # Quitandola, ida y vuelta deja la firma exactamente donde estaba (regla 1).
-    nuevos, quitar = _estructura_al_guardar(paso_id, nuevos)
-    # Y «CLASE» DONDE NO HARIA NADA SE RECHAZA (409, no se ignora): en un corto
-    # o con «Esto YA es el guion» el guion sale igual y solo se moveria su
-    # firma. Rechazar y no callarlo: quien llama se entera de que no se guardo
-    # (la pantalla ni lo manda: la opcion sale apagada). Volver a «Relato»
-    # (quitar la clave) vale siempre.
-    if paso_id == "guion" and nuevos.get("estructura") == "clase":
-        guardados = ctx.estado.params("guion") or {}
-        datos_clase = {
-            "duracion_objetivo_s": (ctx.estado.params("brief") or {}).get("duracion_objetivo_s"),
-            "guion_propio": (nuevos.get("guion_propio") if "guion_propio" in nuevos
-                             else guardados.get("guion_propio"))}
-        if not _clase_aplica(datos_clase) and guardados.get("estructura") != "clase":
-            raise ErrorApi(409, "«Clase» no se guarda en este vídeo: dura 2 minutos o "
-                                "menos o tiene «Esto YA es el guion», y ahí el guion "
-                                "saldría igual. Sube la duración o desmarca esa casilla.")
+    nuevos, quitar = _estructura_preparada(ctx, paso_id, nuevos)
 
     antes = {p["id"]: ctx.estado.estado_de(p["id"]) for p in PASOS}
     try:
         if reemplazar:
             cambiado = ctx.estado.set_params(paso_id, nuevos)
-        elif quitar:
-            cambiado = _actualizar_quitando(ctx, paso_id, nuevos, quitar)
         else:
-            cambiado = ctx.estado.actualizar_params(paso_id, nuevos)
+            cambiado = _mezclar_params(ctx, paso_id, nuevos, quitar)
     except ValueError as fallo:
         # un param suelto indexado por unidad: es culpa de quien llama, no del
         # servidor, y decirlo con un 500 lo escondería detrás de una traza
@@ -2560,7 +2575,10 @@ def ejecutar_paso(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     datos = _cuerpo(cuerpo)
     if isinstance(datos.get("params"), dict):
         _validar_params(paso_id, datos["params"], ctx)     # como el PUT (R2)
-        ctx.estado.actualizar_params(paso_id, datos["params"])
+        # y la estructura del guion, como el PUT (rama formato-clase): vacia
+        # se quita, «clase» donde no haria nada es un 409
+        nuevos, quitar = _estructura_preparada(ctx, paso_id, datos["params"])
+        _mezclar_params(ctx, paso_id, nuevos, quitar)
         if paso_id == "assets" and PASOS_MODULOS is not None:
             try:
                 PASOS_MODULOS.p6_assets.propagar_dependencias(ctx.estado, del_propio_paso=False)

@@ -10504,6 +10504,10 @@ async function volcarEncargoLight(pedido) {
   const porPaso = {};
   for (const campo of CAMPOS_ENCARGO) {
     if (igual(copia[campo.clave], guardado[campo.clave])) continue;
+    /* «Clase» donde ya no haría nada (se eligió con 5 min y se bajó a 90 s
+       antes de guardar) no viaja: el servidor contestaría 409 una y otra vez
+       y se llevaría por delante las demás claves del guion (formato-clase) */
+    if (campo.clave === 'estructura' && copia.estructura === 'clase' && !claseAplica(copia)) continue;
     porPaso[campo.paso] = porPaso[campo.paso] || {};
     porPaso[campo.paso][campo.param] = JSON.parse(JSON.stringify(copia[campo.clave]));
   }

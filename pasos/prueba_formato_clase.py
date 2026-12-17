@@ -543,6 +543,27 @@ def prueba_ida_y_vuelta_de_la_firma():
     comprobar(r.status_code == 200 and "estructura" not in ctx_c.estado.params("guion"),
               "y volver a «Relato» funciona aunque el vídeo se haya quedado corto")
 
+    # «EJECUTAR» CON PARAMS guarda igual que el PUT. NO SE LANZA NADA: este
+    # proyecto no tiene material, asi que el guion esta bloqueado y la ruta
+    # contesta 409 «bloqueado» DESPUES de guardar los params y antes de llamar
+    # a Claude (se comprueba abajo que es ese 409 y no otro)
+    ejecutar = f"/api/proyectos/{corto.id}/pasos/guion/ejecutar"
+    firma_c = ctx_c.estado.firma("guion")
+    r = cliente.post(ejecutar, json={"params": {"estructura": "clase"}})
+    igual(r.status_code, 409, "en un corto, ejecutar el guion con «Clase» es un 409")
+    comprobar("2 minutos" in str(r.json()), "el de la estructura, no el de «bloqueado»")
+    comprobar("estructura" not in ctx_c.estado.params("guion")
+              and ctx_c.estado.firma("guion") == firma_c, "y no la guarda")
+    A._mezclar_params(ctx_c, "guion", *A._estructura_preparada(ctx_c, "guion", {"estructura": ""}))
+    comprobar("estructura" not in ctx_c.estado.params("guion"),
+              "la ruta común con «» no escribe «»")
+    ctx_c.estado.actualizar_params("guion", {"estructura": "clase"})
+    r = cliente.post(ejecutar, json={"params": {"estructura": ""}})
+    comprobar(r.status_code == 409 and "bloqueado" in str(r.json()),
+              "(el guion de prueba esta bloqueado: no se lanza nada)")
+    comprobar("estructura" not in ctx_c.estado.params("guion"),
+              "ejecutar con «» QUITA la clave (no escribe «»)")
+
 
 # ------------------------------------------------------- los capitulos
 
@@ -655,6 +676,9 @@ def prueba_pantalla_y_guia():
               "el aviso no sale donde no se puede cambiar")
     comprobar("params('brief').idioma_salida" in aviso and "params('voz')" in aviso,
               "y su precio usa la voz y el idioma del vídeo")
+    volcar = js[js.index("async function volcarEncargoLight"):][:1500]
+    comprobar("if (campo.clave === 'estructura' && copia.estructura === 'clase' && !claseAplica(copia)) continue;"
+              in volcar, "el autoguardado no manda «Clase» si el vídeo ya no la admite (sin 409 en bucle)")
     comprobar("e.estructura = r.estructura === 'clase' ? 'clase' : '';" in js,
               "«Pasar al Encargo» deja la estructura del guion de la Parrilla (o ninguna)")
     comprobar("Math.floor((Number(segundos) || 0) / 150 + 0.5)" in js,

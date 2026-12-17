@@ -32,8 +32,13 @@
   Studio pone solo y que no se cuenta entre las tuyas. Solo existe si el
   guion tiene alguna marca tuya, y también ajusta las escenas que empiezan en
   el mismo trozo que su marca: los prompts son los mismos y no se paga nada
-  (0 $). Si quitas todas tus marcas, el corte vuelve a ser el de siempre, y si
-  mueves o reordenas en el editor la imagen que la lleva, se quita.
+  (0 $). Si quitas todas tus marcas, el corte vuelve a ser el de siempre; si
+  mueves o reordenas en el editor la imagen que la lleva (o borras o metes una
+  delante en su trozo), se quita. Retocar la descripción de esa imagen no la
+  quita. Si quitas la marca de una escena y la siguiente marca tuya es de otra
+  escena, la interna se queda y su imagen sigue entrando con su voz. Dos
+  escenas de un mismo trozo que empiezan con las mismas palabras ya no se
+  confunden.
 - La Parrilla lo avisa al pasar al Encargo, y con «Uso: adaptar» recuerda que
   Claude puede reescribir esas palabras (mejor «Uso: exacto»).
 - Añadir o cambiar una marca no paga imágenes: los dibujos son los mismos,

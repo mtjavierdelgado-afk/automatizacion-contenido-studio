@@ -666,11 +666,42 @@ def prueba_un_video_largo():
     reordenado[i0], reordenado[i0 + 1] = reordenado[i0 + 1], reordenado[i0]
     ok(not any(pl.get("entra_voz") and pl["visual"] == planos[i0]["visual"]
                for pl in G.internas_que_siguen(planos, reordenado)), "reordenar su escena la quita")
+    retocado = copy.deepcopy(planos)
+    retocado[i0]["visual"] += " (retocado)"
+    retocado[i0 - 1]["visual"] += " (retocado)"
+    igual(G.internas_que_siguen(planos, retocado)[i0].get("entra_voz"), planos[i0]["entra_voz"],
+          "retocar la descripción de su línea o de la de antes NO la quita (árbitro, 3.ª vuelta)")
+    cuatro = [{"bloque": "B001", "visual": "a"}, {"bloque": "B002", "visual": "b"},
+              {"bloque": "B002", "visual": "c", "entra_voz": "vamos al patio"},
+              {"bloque": "B002", "visual": "d", "entra_con": "las plantas"}]
+    sin_b = copy.deepcopy(cuatro[:1] + cuatro[2:])
+    ok(not G.internas_que_siguen(cuatro, sin_b)[1].get("entra_voz"), "borrar el plano de delante en su bloque la quita")
+    otro_delante = copy.deepcopy(cuatro[:2] + [{"bloque": "B002", "visual": "nuevo"}] + cuatro[2:])
+    ok(not G.internas_que_siguen(cuatro, otro_delante)[3].get("entra_voz"), "meter uno delante en su bloque la quita")
     escrita = copy.deepcopy(planos)
     escrita[0]["entra_voz"] = "una cosa inventada"
     ok(not G.internas_que_siguen(planos, escrita)[0].get("entra_voz"), "una escrita de fuera no se acepta")
 
     seccion("8a] la marca interna, con poco sitio o con frases repetidas")
+    # DOS ESCENAS DEL MISMO BLOQUE QUE EMPIEZAN IGUAL: la interna de la segunda
+    # no se engancha en la primera (árbitro, 3.ª vuelta)
+    b_igual = [{"id": "B001", "texto": "hola y bienvenidos a casa"},
+               {"id": "B002", "texto": "ahora mira esto con calma porque la cocina es amplia y luminosa "
+                                       "ahora mira esto con calma porque el salon tiene una ventana grande "
+                                       "que da al jardin y abre la puerta de cristal para salir"}]
+    vis_igual = G.normalizar_visuales([
+        {"voz": "hola y bienvenidos a casa", "visual": ["x"]},
+        {"voz": "ahora mira esto con calma porque la cocina es amplia y luminosa", "visual": ["a", "b"]},
+        {"voz": "ahora mira esto con calma porque el salon tiene una ventana grande que da al jardin y "
+                "abre la puerta de cristal para salir", "visual": ["c", "d"],
+         "entra_con": ["", "abre la puerta de cristal"]}])
+    pl_ig, _a = G.casar(vis_igual, b_igual)
+    pal_i, bd_i, _t = _reloj_de(b_igual)
+    sg, ln, av = G.segmentos(pal_i, bd_i, [dict(p, id=f"V{i}") for i, p in enumerate(pl_ig)])
+    empieza = {l["visual"]: " ".join(w["w"] for w in s_[2][:8]) for s_, l in zip(sg, ln)}
+    igual(empieza["c"], "ahora mira esto con calma porque el salon",
+          "dos escenas del mismo bloque que empiezan igual: la segunda entra en SU principio")
+    igual(av, [], "sin avisos")
     # B1: la escena 1 y el principio de la 2 («vamos al patio», 3 palabras);
     # B2: el resto de la 2 con su marca. Con 2 líneas antes de la marca, B1
     # no tiene sitio (3 palabras < 6): no se mueven y nada baja de 1 s
@@ -822,6 +853,32 @@ def prueba_el_piloto(vis150, b150):
         f = servidor.guardar_guion_visual(pid, {"planos": sin})
         ok(not any(pl.get("entra_voz") for pl in f["guion_visual"]["planos"]),
            "y al quitar todas las marcas del dueño no queda ninguna interna guardada")
+        # RETOCAR EL TEXTO de la línea con interna en un bloque con imágenes
+        # insertadas a mano: ni se pierde la interna ni da 409 (no se tocó ninguna marca)
+        pid3 = Proyecto.crear(base, "visual anclado retocar").id
+        Estado(servidor.contexto(pid3).proyecto)
+        ctx3 = servidor.contexto(pid3)
+        servidor._bloques_del_guion = lambda _ctx: b150
+        servidor._opciones_al_crear(ctx3, "", {"imagenes": "guion", "visuales": vis150})
+        f3 = servidor._ficha_guion_visual(ctx3)
+        prop = f3["propuesta"]
+        k3 = next(i for i, pl in enumerate(prop) if pl.get("entra_voz"))
+        with open(os.path.join(ctx3.proyecto.raiz, "planos_insertados.json"), "w", encoding="utf-8") as fh:
+            json.dump({"insertados": [{"texto": "x", "n": 0, "palabra": 0, "id": "S001", "que": "x",
+                                       "direccion": "x", "bloque": prop[k3]["bloque"]}]}, fh)
+        real_ret = servidor._bloques_con_retoques
+        servidor._bloques_con_retoques = lambda _ctx: {prop[k3]["bloque"], prop[k3 - 1]["bloque"]}
+        try:
+            retoque = copy.deepcopy(prop)
+            retoque[k3]["visual"] += " con mejor luz"
+            f3 = servidor.guardar_guion_visual(pid3, {"planos": retoque})
+            igual(f3["guion_visual"]["planos"][k3].get("entra_voz"), prop[k3]["entra_voz"],
+                  "retocar el texto de su línea en el editor conserva la interna")
+            ok(True, "y no da 409 en un bloque con imágenes insertadas a mano")
+        except servidor.ErrorApi as fallo:
+            ok(False, f"retocar el texto no debería dar 409 ({fallo})")
+        finally:
+            servidor._bloques_con_retoques = real_ret
         # la marca interna cuenta para proteger los bloques retocados a mano
         con_voz = [{"bloque": "B002", "visual": "a", "entra_voz": "vamos al patio"}]
         sin_voz = [{"bloque": "B002", "visual": "a"}]

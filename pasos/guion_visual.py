@@ -466,6 +466,20 @@ def casar(visuales, bloques):
     return planos, avisos + de_marcas
 
 
+def _ultima(palabras, frase, desde=0, hasta=None):
+    """La ÚLTIMA vez que empieza `frase` en palabras[desde:hasta]. -> indice o -1.
+
+    Para la marca interna: dos escenas de un mismo bloque pueden empezar igual,
+    y la de la segunda no debe engancharse en la primera (árbitro, 3.ª vuelta)."""
+    hasta = len(palabras) if hasta is None else hasta
+    i, ultima = desde, -1
+    while True:
+        i = buscar_ancla(palabras, frase, i, hasta)
+        if i < 0:
+            return ultima
+        ultima, i = i, i + 1
+
+
 def _bloque_de_inicio(escena, entras, bolsas_texto, orden, asignado):
     """El bloque donde empieza la voz de una escena con marca: el de su primera
     marca o uno ANTERIOR. -> (bloque, palabras de entrada) o (None, "").
@@ -478,16 +492,33 @@ def _bloque_de_inicio(escena, entras, bolsas_texto, orden, asignado):
     ahí, y la primera lleva la marca interna con esas palabras."""
     if entras[0]:
         return None, ""
-    abre = " ".join(subtitulos._palabras_llanas(escena.get("voz") or "")[:4])
+    llanas = subtitulos._palabras_llanas(escena.get("voz") or "")
     primera = next((e for e in entras if e), "")
     de_marca = _bloque_unico([primera], bolsas_texto)
-    if not abre or not de_marca:
+    if len(llanas) < MIN_ENTRA or not de_marca:
         return None, ""
+
+    def unica(pal, hasta=None):
+        """Las primeras 4 a 8 palabras de la escena, las justas para salir UNA
+        sola vez en pal[:hasta] (dos escenas pueden empezar igual). Si ni con
+        8 es única, la ÚLTIMA vez que sale (la escena va detrás de las otras),
+        que es la que buscará el corte. -> (frase, i); i = -1 si no sale"""
+        anterior = ("", -1)
+        for n in range(4, min(MAX_ENTRA, len(llanas)) + 1):
+            frase = " ".join(llanas[:n])
+            i = buscar_ancla(pal, frase, 0, hasta)
+            if i < 0:
+                return anterior
+            ultima = _ultima(pal, frase, 0, hasta)
+            if ultima == i:
+                return frase, i
+            anterior = (frase, ultima)
+        return anterior
     lineas = entras.index(primera)                 # las que van antes de la marca
     tope = orden.get(asignado, 0)
     pal_marca = bolsas_texto[orden[de_marca]][1]
     en_marca = buscar_ancla(pal_marca, primera)
-    p = buscar_ancla(pal_marca, abre, 0, max(0, en_marca))
+    abre, p = unica(pal_marca, max(0, en_marca))
     if p >= 0:
         # EMPIEZA EN EL BLOQUE DE LA MARCA: ahí van, y la primera entra cuando
         # empieza su voz (no al principio del bloque, con la escena de antes)
@@ -496,7 +527,7 @@ def _bloque_de_inicio(escena, entras, bolsas_texto, orden, asignado):
         return None, ""
     for k in range(orden[de_marca] - 1, tope - 1, -1):
         bid, pal = bolsas_texto[k]
-        p = buscar_ancla(pal, abre)       # la misma que buscará el corte
+        abre, p = unica(pal)
         if p < 0:
             continue
         if len(pal) - p < 3 * lineas:
@@ -662,8 +693,11 @@ def internas_validas(planos):
 
     Una interna es el principio de la voz de una escena con marca (`casar`).
     Vale solo si hay alguna marca del dueño y la siguiente marca de la lista
-    es una del dueño (la de su escena). Si no, se quita: sin marcas del dueño,
-    el corte de siempre pase lo que pase con lo guardado (árbitro, 17-12).
+    es una del dueño. Si no, se quita: sin marcas del dueño, el corte de
+    siempre pase lo que pase con lo guardado (árbitro, 17-12). OJO: si el
+    dueño quita la marca de su escena pero la siguiente marca del dueño es de
+    OTRA escena, la interna se mantiene: su imagen sigue entrando justo con su
+    voz, que es lo que se quiere (no puede adelantarse a nada).
     Sin ninguna interna, la MISMA lista (regla 1)."""
     planos = list(planos or [])
     if not any(pl.get("entra_voz") for pl in planos):
@@ -681,22 +715,27 @@ def internas_validas(planos):
 def internas_que_siguen(antes, despues):
     """Al guardar a mano: las internas que siguen en su sitio. -> lista
 
-    Una interna solo se queda si su plano ya la tenía, en el mismo bloque, con
-    el mismo texto y detrás del mismo plano: si el dueño lo mueve, lo reordena
-    o la escribe de su mano, se quita (entraría con la voz de otra escena)."""
-    def clave(pl):
-        return (str((pl or {}).get("bloque") or "").upper(), str((pl or {}).get("visual") or ""))
-    antes = list(antes or [])
-    sitios = {}
-    for j, pl in enumerate(antes):
-        if pl.get("entra_voz"):
-            sitios.setdefault((clave(pl), pl["entra_voz"]), set()).add(clave(antes[j - 1]) if j else None)
+    Una interna solo se queda si su plano está en el MISMO SITIO: el mismo
+    bloque, la misma posición dentro de él y el mismo bloque en el plano de
+    delante. NO mira el texto: retocar la descripción de esa línea o de la de
+    antes no la quita (árbitro, 3.ª vuelta: se perdía y daba un 409 sin haber
+    tocado ninguna marca). Si el dueño lo mueve de bloque, lo reordena, borra
+    o mete uno delante en su bloque, o la escribe de su mano, se quita
+    (entraría con la voz de otra escena)."""
+    def sitios_de(planos):
+        salida, cuenta = [], {}
+        for j, pl in enumerate(planos):
+            bid = str((pl or {}).get("bloque") or "").upper()
+            previo = str((planos[j - 1] or {}).get("bloque") or "").upper() if j else None
+            salida.append((bid, cuenta.get(bid, 0), previo))
+            cuenta[bid] = cuenta.get(bid, 0) + 1
+        return salida
+    antes, despues = list(antes or []), list(despues or [])
+    validas = {(sitio, pl["entra_voz"]) for sitio, pl in zip(sitios_de(antes), antes) if pl.get("entra_voz")}
     salida = []
-    for i, pl in enumerate(despues or []):
-        if pl.get("entra_voz"):
-            previo = clave(despues[i - 1]) if i else None
-            if previo not in sitios.get((clave(pl), pl["entra_voz"]), set()):
-                pl = {k: v for k, v in pl.items() if k != "entra_voz"}
+    for sitio, pl in zip(sitios_de(despues), despues):
+        if pl.get("entra_voz") and (sitio, pl["entra_voz"]) not in validas:
+            pl = {k: v for k, v in pl.items() if k != "entra_voz"}
         salida.append(pl)
     return salida
 
@@ -748,7 +787,13 @@ def _corte_anclado(palabras, ini, fin, suyas, hay_anterior, avisos):
         entra = entra or pl.get("entra_voz")
         if not entra:
             continue
-        i = buscar_ancla(textos, entra, desde, fin)
+        if interna:
+            # la ÚLTIMA aparición antes de la siguiente marca del dueño del bloque
+            sig = next((x.get("entra_con") for x in suyas[k + 1:] if x.get("entra_con")), "")
+            tope = buscar_ancla(textos, sig, desde, fin) if sig else -1
+            i = _ultima(textos, entra, desde, tope if tope >= 0 else fin)
+        else:
+            i = buscar_ancla(textos, entra, desde, fin)
         if i < 0:
             if not interna:                        # la interna no la escribió nadie: sin aviso
                 avisos.append(f"«{entra}» no está en la voz de {pl.get('bloque') or ''} "

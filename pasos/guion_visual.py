@@ -544,12 +544,21 @@ def _bloque_de_inicio(escena, entras, bolsas_texto, orden, asignado):
     pal_marca = bolsas_texto[orden[de_marca]][1]
     # la marca puede salir también antes, en la voz de la escena anterior: la
     # apertura se busca antes de su ÚLTIMA aparición y la marca, DESPUÉS de ella
-    abre, p = unica(pal_marca, max(0, _ultima(pal_marca, primera)))
+    # (la apertura puede pisar la marca: «vamos ya abre el» con «abre el horno»)
+    ultima_marca = max(0, _ultima(pal_marca, primera))
+    abre, p = unica(pal_marca, min(len(pal_marca), ultima_marca + MAX_ENTRA))
+    if p >= ultima_marca:
+        abre, p = "", -1
     if p >= 0:
         # EMPIEZA EN EL BLOQUE DE LA MARCA: ahí van, y la primera entra cuando
         # empieza su voz (no al principio del bloque, con la escena de antes)
         en_marca = buscar_ancla(pal_marca, primera, p + 1)
-        if orden[de_marca] >= tope and en_marca >= 0 and en_marca - p >= 3 * lineas:
+        # AUNQUE NO QUEPA (la escena empieza muy poco antes de su marca), la
+        # interna va igual: el corte busca la marca DESDE ella, así que una
+        # marca que también sale en la escena de antes no se engancha allí; y si
+        # la imagen quedara de menos de 1 s, el corte quita antes la interna que
+        # la marca del dueño (árbitro, 5.ª vuelta)
+        if orden[de_marca] >= tope and en_marca >= 0:
             return de_marca, abre
         return None, ""
     for k in range(orden[de_marca] - 1, tope - 1, -1):
@@ -822,7 +831,12 @@ def _corte_anclado(palabras, ini, fin, suyas, hay_anterior, avisos):
             # escena de antes); la marca se busca después, desde la interna
             sig = next((x.get("entra_con") for x in suyas[k + 1:] if x.get("entra_con")), "")
             tope = _ultima(textos, sig, desde, fin) if sig else -1
-            i = _ultima(textos, entra, desde, tope if tope >= 0 else fin)
+            if tope >= 0:
+                # la apertura puede pisar la marca («vamos ya abre el» / «abre el horno»)
+                i = _ultima(textos, entra, desde, min(fin, tope + len(entra.split())))
+                i = i if i < tope else -1
+            else:
+                i = _ultima(textos, entra, desde, fin)
         else:
             i = buscar_ancla(textos, entra, desde, fin)
         if i < 0:

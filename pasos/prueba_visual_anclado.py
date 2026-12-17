@@ -707,6 +707,21 @@ def prueba_un_video_largo():
        "la Parrilla avisa de una marca que sale más de una vez en la voz (pide alargarla)")
     ok(not any("veces en la voz" in a for a in P.encargo_de(P.leer_guion(GUION))["avisos"]),
        "y no avisa si sale una sola vez")
+    # Y SI SU ESCENA EMPIEZA SOLO 2 PALABRAS ANTES DE LA MARCA (la interna no
+    # cabe): la marca sigue entrando en la de SU escena, sin perderse ni avisar
+    # (árbitro, 5.ª vuelta)
+    rel = lambda p_, n: " ".join(f"{p_}{i}" for i in range(n))      # noqa: E731
+    voz_a5 = rel("a", 10) + " abre el horno ahora " + rel("a", 10)
+    voz_b5 = "vamos ya abre el horno ahora " + rel("b", 12)
+    b_cinco = [{"id": "B001", "texto": rel("i", 12)}, {"id": "B002", "texto": voz_a5 + " " + voz_b5}]
+    pl_5, _a = G.casar(G.normalizar_visuales([
+        {"voz": rel("i", 12), "visual": ["i1"]}, {"voz": voz_a5, "visual": ["a1", "a2"]},
+        {"voz": voz_b5, "visual": ["b1", "b2", "b3"], "entra_con": ["", "", "abre el horno ahora"]}]), b_cinco)
+    pal_5, bd_5, _t = _reloj_de(b_cinco)
+    sg, ln, av = G.segmentos(pal_5, bd_5, [dict(p, id=f"V{i}") for i, p in enumerate(pl_5)])
+    b3 = next(" ".join(w["w"] for w in s_[2][:5]) for s_, l in zip(sg, ln) if l["visual"] == "b3")
+    igual((b3, av), ("abre el horno ahora b0", []),
+          "con la escena empezando 2 palabras antes de una marca repetida, la marca entra en SU escena y no se pierde")
     # LA ESCENA EMPIEZA CON SOLO 3 PALABRAS AL FINAL DE UN BLOQUE: también se encuentra
     b_tres = [{"id": "B001", "texto": "intro uno dos tres cuatro cinco seis siete ocho nueve diez once doce pon la mesa"},
               {"id": "B002", "texto": "con platos blancos y luego sirve la sopa caliente para todos los invitados hoy"}]

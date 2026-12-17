@@ -43,7 +43,8 @@
 - Si tu marca sale más de una vez en la voz del vídeo (por ejemplo, también
   en la escena de antes), la imagen entra en la de su escena, y la Parrilla te
   avisa al pasar al Encargo para que la alargues con alguna palabra más. Es
-  solo un aviso: no frena el vídeo.
+  solo un aviso: no frena el vídeo. Vale también cuando su escena empieza
+  apenas un par de palabras antes de la marca.
 - La Parrilla lo avisa al pasar al Encargo, y con «Uso: adaptar» recuerda que
   Claude puede reescribir esas palabras (mejor «Uso: exacto»).
 - Añadir o cambiar una marca no paga imágenes: los dibujos son los mismos,

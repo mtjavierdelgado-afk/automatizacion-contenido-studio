@@ -1208,6 +1208,19 @@ def _asignar_cartas(escenas, p, texto=""):
     """
     forzadas = {e["id"]: str(_ajustes_unidad(p, f"escena:{e['id']}").get("carta")
                              or "") for e in escenas}
+    if sin_personas(p):
+        # SIN PERSONAS (rama direccion-al-dia): su escalera y nada mas. Ver
+        # `encuadres.ESCALERA_SIN_GENTE` y `_prompt_visual`.
+        cartas = encuadres.repartir(
+            escenas, semilla=p.get("semilla", 0),
+            forzadas={k: v for k, v in forzadas.items() if v}, sin_gente=True)
+        for escena in escenas:
+            escena["sin_personas"] = True
+            carta = cartas.get(escena["id"])
+            if carta:
+                escena["carta"] = carta["id"]
+                escena["encuadre"] = carta["encuadre"]
+        return cartas
     # DIAGRAMAS POR CONTENIDO (rama diagramas-por-contenido). Solo con el ajuste
     # guardado: sin el, `extra` sale vacio y el reparto es la llamada de siempre.
     # En ilustracion, el «diagrama» deja de salir por sorteo y sale en los
@@ -2384,7 +2397,34 @@ def _marcar_edicion(escena, beat, relato, principal, modo, bases_rel):
         escena.pop("base", None)
 
 
+def sin_personas(p):
+    """Si este video no lleva personas en sus imagenes (param `sin_personas`
+    de assets). Sin el param, todo como siempre."""
+    return bool((p or {}).get("sin_personas"))
+
+
+#: Lo que se pega al final de cada plano de un video `sin_personas`. Va al
+#: final, despues del SHOT TYPE, para que sea lo ultimo que lee el generador.
+SIN_PERSONAS = ("No people anywhere in the frame: no person, no figure, no "
+                "silhouette of a person, no hands, no faces, no reflections of "
+                "people. Only the place and its objects.")
+
+
 def _prompt_visual(escena, beat, catalogo, modo="ilustracion"):
+    """El prompt de un plano. Ver `_prompt_visual_base`; con `sin_personas`
+    se le quita el reparto y se le pega la prohibicion al final."""
+    if escena.get("sin_personas"):
+        # SE QUITA EN EL PLANO, no en una copia: el plano es el que luego decide
+        # que hojas de reparto se adjuntan y de que assets depende, y una hoja
+        # adjunta es una persona que el generador dibuja (y tokens que se pagan)
+        if escena.get("personajes"):
+            escena["personajes"] = []
+        escena.pop("primer_termino", None)
+        return _unir(_prompt_visual_base(escena, beat, catalogo, modo=modo), SIN_PERSONAS)
+    return _prompt_visual_base(escena, beat, catalogo, modo=modo)
+
+
+def _prompt_visual_base(escena, beat, catalogo, modo="ilustracion"):
     """Descripcion del plano para el modelo de imagen.
 
     La frase narrada entra SIEMPRE, y es lo mas importante de esta funcion. El

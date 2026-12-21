@@ -228,8 +228,47 @@ def prueba_personas():
        "video sin 2.5D: el montaje del plano no cambia")
 
 
+def prueba_sin_personas():
+    seccion("5] sin_personas: ni en el tipo de plano ni en el prompt")
+    import re  # noqa: PLC0415
+    import encuadres  # noqa: PLC0415
+    gente = re.compile(r"people|person|figures?\b|hands|portrait|their|them\b", re.I)
+    con_gente = [c["id"] for c in encuadres.ESCALERA_FOTO_GENERAL if gente.search(c["encuadre"])]
+    ok(len(con_gente) >= 10, f"EL FALLO: {len(con_gente)} de 12 cartas de foto meten personas")
+    malas = [c["id"] for c in encuadres.ESCALERA_SIN_GENTE
+             if gente.search(c["encuadre"].replace("nobody in the frame", "")
+                             .replace("empty of people", ""))]
+    ok(not malas, f"la escalera sin gente no nombra a nadie {malas}")
+    escenas = [{"id": f"S{i:03d}"} for i in range(1, 40)]
+    antes = {k: v["id"] for k, v in encuadres.repartir(escenas, modo="foto").items()}
+    otra = {k: v["id"] for k, v in encuadres.repartir(escenas, modo="foto").items()}
+    ok(antes == otra, "sin el ajuste el reparto es el de siempre (determinista)")
+    sg = encuadres.repartir(escenas, modo="foto", sin_gente=True,
+                            forzadas={"S003": "foto_g_retrato", "S004": "sg_detalle"})
+    ok(all(c["id"].startswith("sg_") for c in sg.values()),
+       "con sin_gente todas las cartas son sin gente (una forzada con gente no vale)")
+    ok(sg["S004"]["id"] == "sg_detalle", "una forzada sin gente si manda")
+    familias = [c["familia"] for c in encuadres.repartir(escenas, modo="foto", sin_gente=True).values()]
+    ok(all(familias[i] != familias[i + 1] for i in range(len(familias) - 1)),
+       "nunca dos familias seguidas (el ritmo de siempre)")
+    # el prompt
+    p = {"sin_personas": True}
+    esc = [{"id": "S001", "narracion": "hola", "personajes": ["ana"]}]
+    P6._asignar_cartas(esc, p)            # noqa: SLF001
+    ok(esc[0].get("sin_personas") and esc[0]["carta"].startswith("sg_"),
+       "_asignar_cartas con sin_personas reparte la escalera sin gente")
+    prompt = P6._prompt_visual(esc[0], {}, {"sets": {}, "componentes": {}}, modo="foto")  # noqa: SLF001
+    ok(prompt.endswith(P6.SIN_PERSONAS), "el prompt termina prohibiendo personas, manos y caras")
+    ok(esc[0]["personajes"] == [] and "ana" not in prompt,
+       "el reparto se quita del plano (ni se cita ni se adjunta su hoja)")
+    normal = {"id": "S001", "narracion": "hola", "encuadre": "x", "direccion": "The bulb glows warm."}
+    ok(not P6._prompt_visual(dict(normal), {}, {"sets": {}, "componentes": {}}).endswith(  # noqa: SLF001
+        P6.SIN_PERSONAS), "sin el ajuste el prompt no cambia")
+
+
 def main():
     prueba_direccion_vigente()
+    prueba_sin_personas()
     prueba_al_dia()
     prueba_personas()
     print(f"\n{_cuenta[0]} comprobaciones, {len(_fallos)} fallos")

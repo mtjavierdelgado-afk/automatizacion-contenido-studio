@@ -279,6 +279,51 @@ ESCALERA_FOTO_GENERAL = (
 POR_ID_FOTO = {carta["id"]: carta
                for carta in ESCALERA_FOTO + ESCALERA_FOTO_GENERAL}
 
+#: LA ESCALERA SIN GENTE (21-12-2026, rama direccion-al-dia). Para los videos
+#: con `sin_personas` en assets. Las demas escaleras meten personas en casi
+#: todas sus cartas («a candid head-and-shoulders portrait of one person», «the
+#: people in silhouette», «a close-up of hands»): en la clase de la sala, 11 de
+#: las 12 cartas de foto llevaban gente y el SHOT TYPE es obligatorio, asi que
+#: salian personas que ningun guion pedia y la 2.5D les torcia la cara. Las
+#: mismas familias (lejos, medio, cerca, luz, angulo) para que el ritmo de
+#: siempre se mantenga; el texto vale para foto y para ilustracion.
+ESCALERA_SIN_GENTE = (
+    {"id": "sg_general", "familia": "lejos", "peso": 2, "nombre": "plano general vacío",
+     "encuadre": ("a wide establishing shot of the whole place taken from a "
+                  "corner at standing height, empty of people, the setting "
+                  "clearly readable")},
+
+    {"id": "sg_picado", "familia": "lejos", "peso": 1, "nombre": "picado vacío",
+     "encuadre": ("a high-angle shot looking down on the place and its key "
+                  "objects, nobody in the frame")},
+
+    {"id": "sg_medio", "familia": "medio", "peso": 3, "nombre": "plano medio del objeto",
+     "encuadre": ("a medium shot of the key object or corner of the scene at "
+                  "eye level, the setting soft behind it")},
+
+    {"id": "sg_frontal", "familia": "medio", "peso": 2, "nombre": "frontal",
+     "encuadre": ("a straight-on frontal view of the key object or wall of the "
+                  "scene, calm and balanced, the frame parallel to it")},
+
+    {"id": "sg_detalle", "familia": "cerca", "peso": 3, "nombre": "detalle",
+     "encuadre": ("a close detail of the key object of the scene resting where "
+                  "it belongs, its material and texture readable")},
+
+    {"id": "sg_primer_termino", "familia": "cerca", "peso": 2,
+     "nombre": "objeto en primer término",
+     "encuadre": ("the key object of the scene large and sharp in the "
+                  "foreground, the empty room soft behind it")},
+
+    {"id": "sg_contraluz", "familia": "luz", "peso": 1, "nombre": "contraluz del objeto",
+     "encuadre": ("the key objects in silhouette against a bright window or "
+                  "light source, the light wrapping around the outline of the objects")},
+
+    {"id": "sg_bajo", "familia": "angulo", "peso": 1, "nombre": "a ras de suelo",
+     "encuadre": ("a low angle from near the floor looking up at the objects "
+                  "and the setting, nobody in the frame")},
+)
+POR_ID_SIN_GENTE = {carta["id"]: carta for carta in ESCALERA_SIN_GENTE}
+
 
 def escalera_de(modo="ilustracion"):
     """La escalera de cartas de ese modo de imagen. -> tupla de cartas
@@ -362,7 +407,7 @@ def _repartidas(escalera=ESCALERA):
 
 
 def carta_de(sid, previas=(), semilla=0, forzada="", modo="ilustracion",
-             servicios=None, dominio=None):
+             servicios=None, dominio=None, sin_gente=False):
     """Que clase de plano es este. Determinista, y nunca la familia de al lado.
 
     'previas' son los ids de carta de los planos que van justo antes, en orden.
@@ -382,8 +427,12 @@ def carta_de(sid, previas=(), semilla=0, forzada="", modo="ilustracion",
     como si no se hubiera forzado. Forzar a mano si salta el filtro de
     servicios: es una decision tomada mirando.
     """
-    lookup = por_id_de(modo)
-    if modo == "foto" and dominio is not None and dominio.get("escalera"):
+    if sin_gente:
+        # (ver ESCALERA_SIN_GENTE) una carta forzada con gente no vale aqui
+        lookup, escalera = POR_ID_SIN_GENTE, ESCALERA_SIN_GENTE
+    else:
+        lookup, escalera = por_id_de(modo), None
+    if not sin_gente and modo == "foto" and dominio is not None and dominio.get("escalera"):
         # las cartas propias de un negocio también tienen familia: sin esto la
         # regla de «nunca dos familias seguidas» no las veía (Etapa Foto C)
         lookup = dict(lookup, **{c["id"]: c for c in dominio["escalera"]})
@@ -394,7 +443,7 @@ def carta_de(sid, previas=(), semilla=0, forzada="", modo="ilustracion",
                for p in previas[-VENTANA_FAMILIA:]}
     vetadas.discard(None)
     recientes = set(previas[-VENTANA_CARTA:])
-    fondo = _repartidas(escalera_para(modo, servicios, dominio))
+    fondo = _repartidas(escalera or escalera_para(modo, servicios, dominio))
     arranque = medios.desempatar(semilla, sid, "carta") % len(fondo)
     orden = [fondo[(arranque + i) % len(fondo)] for i in range(len(fondo))]
     libres = [c for c in orden if c["familia"] not in vetadas]
@@ -405,7 +454,7 @@ def carta_de(sid, previas=(), semilla=0, forzada="", modo="ilustracion",
 
 
 def repartir(escenas, semilla=0, forzadas=None, modo="ilustracion",
-             servicios=None, dominio=None):
+             servicios=None, dominio=None, sin_gente=False):
     """Una carta por plano, en orden y con las dos reglas puestas.
 
     Va aparte de `carta_de` porque el reparto depende del ORDEN -- cada plano
@@ -418,7 +467,8 @@ def repartir(escenas, semilla=0, forzadas=None, modo="ilustracion",
         if not sid:
             continue
         carta = carta_de(sid, previas, semilla, forzadas.get(sid, ""),
-                         modo=modo, servicios=servicios, dominio=dominio)
+                         modo=modo, servicios=servicios, dominio=dominio,
+                         **({"sin_gente": True} if sin_gente else {}))
         cartas[sid] = carta
         previas.append(carta["id"])
     return cartas

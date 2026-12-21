@@ -1551,7 +1551,7 @@ def planificar(proyecto, params, inventario=None, replantear=False,
     # lo que hace que escribir uno ensucie SU plano y no los 299.
     for escena in escenas:
         ajustes = {} if escena.get("linea_gv") else _ajustes_unidad(p, f"escena:{escena['id']}")
-        linea = " ".join(str(ajustes.get("direccion") or "").split())
+        linea = direccion_vigente(ajustes, escena)
         if linea:
             escena["direccion"] = linea
         else:
@@ -2712,6 +2712,36 @@ def _unir(base, trozo):
 #: salio dibujando 1925; otro que decia «Argentina lleva decadas en ello»
 #: llevaba la calle del Berlin de 1923, que era el sitio del tramo anterior.
 MARCA_OTRO_SITIO = "EN OTRO SITIO:"
+
+
+def huella_de_frase(escena):
+    """La frase de un plano, normalizada: para saber si una direccion es SUYA.
+
+    Ver `direccion_vigente`. Vacia si el plano no tiene narracion."""
+    escena = escena or {}
+    # `narracion_imagen` primero: un plano partido (insertar) o que absorbio a
+    # otro (quitar) cambia su `narracion`, pero su direccion se escribio --y se
+    # compara al planificar, antes de partir o juntar-- con la frase entera
+    frase = escena.get("narracion_imagen") or escena.get("narracion") or ""
+    return " ".join(str(frase).split()).lower()
+
+
+def direccion_vigente(ajustes, escena):
+    """La direccion guardada de un plano si es de ESA frase, o "" si es de otra.
+
+    La escribe `direccion` por id de plano, y un id se reutiliza cuando cambia
+    el corte. Junto a ella va `direccion_de`, la frase para la que se escribio
+    (desde el 21-12-2026); si no casa con la frase de ahora, la direccion es de
+    otro momento del video y pintarla da una imagen que no va con la voz. Sin
+    `direccion_de` (las de antes) se usa como siempre: el prompt de los videos
+    hechos sale identico.
+    """
+    linea = " ".join(str((ajustes or {}).get("direccion") or "").split())
+    de = (ajustes or {}).get("direccion_de")
+    if linea and de and huella_de_frase(escena) and \
+            " ".join(str(de).split()).lower() != huella_de_frase(escena):
+        return ""
+    return linea
 
 
 def _en_otro_sitio(escena):

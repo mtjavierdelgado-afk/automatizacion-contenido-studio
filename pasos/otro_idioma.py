@@ -796,8 +796,15 @@ def preparar_copia(copia, estado, datos, traduccion, idioma, voz_id="", origen=N
             cartela["ancla"] = por_trozo[indice]
         bloque["cartela"] = cartela
         unidades[uid] = bloque
+    # LA FRASE DE CADA DIRECCION (rama direccion-al-dia) es la del idioma de
+    # antes: con ella, `direccion_vigente` daria por ajenas TODAS las de la
+    # copia. Sin ella cuentan como las de siempre, que es lo que son.
+    sin_frase = [uid for uid, b in unidades.items()
+                 if isinstance(b, dict) and "direccion_de" in b]
+    for uid in sin_frase:
+        unidades[uid] = {k: v for k, v in unidades[uid].items() if k != "direccion_de"}
     cambios_assets = {}
-    if tocadas:
+    if tocadas or sin_frase:
         cambios_assets["unidades"] = unidades
     # EL GUION VISUAL SE QUEDA (si el vídeo dibujaba «lo que dice el guion»): el
     # corte va por sus líneas, bloque a bloque, y eso no depende del idioma, así

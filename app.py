@@ -7928,7 +7928,7 @@ def leer_direccion(pid: str):
     }
 
 
-def _guardar_direccion_por_unidad(ctx, plan):
+def _guardar_direccion_por_unidad(ctx, plan, escenas=None, conservar=False):
     """Escribe la dirección en `unidades` de assets, FUSIONANDO.
 
     `actualizar_params` sustituye el diccionario de la unidad entero, así que
@@ -7950,16 +7950,42 @@ def _guardar_direccion_por_unidad(ctx, plan):
         limpio[sid] = linea
     antes = _plan_de_direccion(ctx)
     previos = (ctx.estado.params("assets") or {}).get("unidades") or {}
+    # LA FRASE PARA LA QUE SE ESCRIBIO (21-12-2026, rama direccion-al-dia). La
+    # direccion va por id de plano, y los ids se reutilizan cuando cambia el
+    # corte: en la clase de la sala, al pasar de 30 a 71 planos, S015 «la
+    # primera capa es la luz general» heredo «las tres capas encendidas y dos
+    # taburetes para invitados», que se escribio para otra frase. Con la frase
+    # guardada al lado, `p6_assets.direccion_vigente` descarta la que ya no es
+    # de ese plano en vez de pagar una imagen de otro momento.
+    if escenas is None:
+        escenas = _escenas_que_va_a_rodar(ctx)
+    frases = {str(e.get("id") or "").upper(): PASOS_MODULOS.p6_assets.huella_de_frase(e)
+              for e in escenas if isinstance(e, dict)}
     bloque = {}
-    for sid in set(limpio) | set(antes):
+    # `conservar` (desde la receta): solo se escribe lo pedido y lo que el
+    # modelo no devolvio NO se borra -- ni la escrita a mano ni la de un plano
+    # ya dibujado (ver `_planos_sin_direccion`)
+    for sid in set(limpio) | (set() if conservar else set(antes)):
         uid = f"escena:{sid}"
         actual = previos.get(uid)
         actual = dict(actual) if isinstance(actual, dict) else {}
         if sid in limpio:
+            # LA FRASE SOLO SI CAMBIA EL TEXTO (o ya la llevaba): entra en la
+            # firma de la unidad, y apuntarla en un plano de antes que nadie
+            # toco lo dejaria obsoleto con callouts y render detras (regla 1)
+            # (la receta solo escribe los que faltan: ahi se sella siempre)
+            if actual.get("direccion") != limpio[sid] or conservar:
+                if frases.get(sid):
+                    actual["direccion_de"] = frases[sid]
+                else:
+                    actual.pop("direccion_de", None)
             actual["direccion"] = limpio[sid]
         else:
             actual.pop("direccion", None)
+            actual.pop("direccion_de", None)
         bloque[uid] = actual
+    if not bloque:
+        return len(limpio), avisos
     ctx.estado.actualizar_params("assets", {"unidades": bloque})
     return len(limpio), avisos
 
@@ -8114,6 +8140,12 @@ def _correr_direccion(avisar, ctx, ajuste, aplicar=False):
     # imagen, los sitios con su descripción literal, el reparto y la acción del
     # tramo de cada plano. Es lo que le permite escribir SABIENDO cómo se va a
     # dibujar, en vez de adivinar — y lo que hace que pueda no contradecirlo.
+    if aplicar and _plan_de_direccion(ctx) and not _planos_sin_direccion(ctx, escenas):
+        # DESDE LA RECETA Y SIN NADA QUE ESCRIBIR, no se llama a Claude: el
+        # resultado no se usaria (solo se escriben los planos que faltan)
+        avisar(1.0, "todos los planos ya tienen su direccion")
+        return {"plan": {}, "avisos": [], "planos": len(escenas), "dirigidos": 0,
+                "aplicado": True, "escritos": []}
     ficha = direccion.proponer(
         escenas, ajuste=ajuste, avisar=avisar, proyecto_id=ctx.id,
         titulo=(assets.get("titulo") or ctx.proyecto.id),
@@ -8134,8 +8166,20 @@ def _correr_direccion(avisar, ctx, ajuste, aplicar=False):
     # Desde una receta se APLICA, o la tanda paga la llamada y sigue como si no
     # hubiera pasado nada. Es la misma regla que el plan de cartelas.
     if aplicar and isinstance(ficha.get("plan"), dict):
-        _guardar_direccion_por_unidad(ctx, ficha["plan"])
+        # DESDE LA RECETA SOLO LO QUE FALTA (21-12-2026): reescribirlo todo
+        # borraba la direccion escrita a mano y cambiaba la idea de planos ya
+        # dibujados, que quedaban obsoletos sin que nadie lo pidiera
+        # (la primera vez, sin ninguna direccion en el video, se escribe todo:
+        # lo de siempre, tambien en una tanda «todo» que va a redibujar)
+        if _plan_de_direccion(ctx):
+            faltan = _planos_sin_direccion(ctx, escenas)
+        else:
+            faltan = {str(sid).strip().upper() for sid in ficha["plan"]}
+        _guardar_direccion_por_unidad(
+            ctx, {sid: t for sid, t in ficha["plan"].items()
+                  if str(sid).strip().upper() in faltan}, escenas, conservar=True)
         ficha["aplicado"] = True
+        ficha["escritos"] = sorted(faltan & {str(s).strip().upper() for s in ficha["plan"]})
     avisar(1.0, f"{ficha.get('dirigidos')} de {ficha.get('planos')} planos dirigidos")
     return ficha
 
@@ -13603,8 +13647,7 @@ def _esta_al_dia(ctx, tarea):
         unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
         return any((u or {}).get("cartela") for u in unidades.values())
     if tid == "direccion":
-        unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
-        return any((u or {}).get("direccion") for u in unidades.values())
+        return _direccion_al_dia(ctx)
     if tid == "piezas":
         # las piezas viven dentro de assets: si assets esta al dia, estan
         return ctx.estado.al_dia("assets")
@@ -13613,6 +13656,103 @@ def _esta_al_dia(ctx, tarea):
     if tid == "efectos":
         return bool((ctx.estado.params("render") or {}).get("efectos"))
     return False
+
+
+def _direccion_al_dia(ctx):
+    """Si `direccion` ya esta hecha PARA EL CORTE DE AHORA.
+
+    Antes bastaba con que UN plano tuviera direccion, y eso costo dinero
+    (21-12-2026, clase de la sala): al cambiar el corte de 30 a 71 planos la
+    tarea se dio por hecha, 27 planos pintaron la direccion de otra frase y 44
+    se quedaron con la linea del bloque repetida. Ahora no esta al dia si:
+
+      - no hay ninguna direccion (lo de siempre);
+      - alguna se escribio para otra frase (`direccion_de` no casa); o
+      - hay planos SIN imagen todavia que tampoco tienen direccion: se van a
+        pagar ahora, y sin direccion repiten la linea de su bloque.
+
+    Un video ya hecho con direccion de antes (sin `direccion_de`) y todas sus
+    imagenes sigue al dia: rehacer su direccion cambiaria sus prompts y se
+    pagarian otra vez todas sus imagenes (regla 1 de CLAUDE.md).
+    """
+    unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
+    if not any((u or {}).get("direccion") for u in unidades.values() if isinstance(u, dict)):
+        return False
+    try:
+        return not _planos_sin_direccion(ctx, _escenas_que_va_a_rodar(ctx))
+    except Exception:       # noqa: BLE001 -- sin plan legible, lo de antes
+        return True
+
+
+def _planos_sin_direccion(ctx, escenas):
+    """Los planos que necesitan direccion AHORA. -> set de ids («S015»)
+
+    Uno dirigible (no cartela ni continuacion, no en modo guion) cuya direccion
+    es de otra frase, o que no tiene imagen ni direccion: se va a pagar en esta
+    tanda y sin direccion repite la linea de su bloque.
+    """
+    unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
+    hechas = set(ctx.estado.unidades_producidas("assets"))
+    p6 = PASOS_MODULOS.p6_assets
+    faltan = set()
+    for escena in escenas or []:
+        if not isinstance(escena, dict) or not escena.get("id"):
+            continue
+        if escena.get("linea_gv") or not PASOS_MODULOS.direccion.dirigible(escena):
+            continue        # en modo guion manda la linea del guion visual
+        uid = f"escena:{escena['id']}"
+        ajustes = unidades.get(uid) if isinstance(unidades.get(uid), dict) else {}
+        if ajustes.get("direccion") and not p6.direccion_vigente(ajustes, escena):
+            faltan.add(str(escena["id"]).upper())
+        elif (not ajustes.get("direccion") and uid not in hechas
+              and not escena.get("direccion") and not escena.get("redactado")
+              and not escena.get("insertada")):
+            # (una insertada lleva lo que se pidio al insertarla, y un plano
+            # redactado su parrafo: los dos mandan sobre la direccion)
+            faltan.add(str(escena["id"]).upper())
+    return faltan
+
+
+#: {proyecto: (clave, escenas)}: UNA entrada por proyecto. Planificar no paga
+#: nada pero lee la toma y reparte, y `_esta_al_dia` se pregunta varias veces
+#: por peticion. La clave es la firma de assets MAS los ficheros que viven
+#: fuera de los params (insertadas y quitados, que no mueven la firma).
+_ESCENAS_PLANIFICADAS = {}
+_ESCENAS_LOCK = threading.Lock()
+
+
+def _clave_del_corte(ctx):
+    mtimes = []
+    for nombre in ("planos_insertados.json", "planos_quitados.json"):
+        try:
+            mtimes.append(os.stat(os.path.join(ctx.proyecto.raiz, nombre)).st_mtime_ns)
+        except (OSError, AttributeError):
+            mtimes.append(0)
+    return (ctx.estado.firma("assets"), tuple(mtimes))
+
+
+def _escenas_que_va_a_rodar(ctx):
+    """Las escenas del corte que va a rodar la tanda (no la foto del ultimo
+    plan guardado: ver `_plan_de_planos`). Sin cortar ni escribir nada."""
+    p6 = PASOS_MODULOS.p6_assets
+    try:
+        clave = _clave_del_corte(ctx)
+    except Exception:       # noqa: BLE001
+        clave = None
+    with _ESCENAS_LOCK:
+        guardado = _ESCENAS_PLANIFICADAS.get(ctx.id)
+    if clave is not None and guardado and guardado[0] == clave:
+        return guardado[1]
+    try:
+        escenas = (p6.planificar(ctx.proyecto, ctx.estado.params("assets") or {}) or {}).get("escenas")
+    except Exception:       # noqa: BLE001 -- toma ilegible: el plan guardado
+        escenas = None
+    if not escenas:
+        escenas = (p6.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}).get("escenas") or []
+    if clave is not None and escenas:
+        with _ESCENAS_LOCK:
+            _ESCENAS_PLANIFICADAS[ctx.id] = (clave, escenas)
+    return escenas
 
 
 def _tramos_por_tiempo(ctx, tandas, modo):

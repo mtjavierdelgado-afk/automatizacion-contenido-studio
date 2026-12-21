@@ -202,6 +202,50 @@ def profundidad_de(montaje, indice=0):
             "empuje": ajustes["empuje"]}
 
 
+#: LA 2.5D DEFORMA LAS CARAS (21-12-2026, rama direccion-al-dia). El mapa de
+#: profundidad separa la cara del fondo y la desplaza, y una cara se nota
+#: torcida enseguida: el dueno lo vio en la clase de la sala («tres amigos
+#: charlando»). Un plano con personas no lleva 2.5D aunque el video la tenga;
+#: solo si se pidio en ESE plano (su diapositiva). Se mira el reparto del plano
+#: y las palabras de su prompt; las negaciones («no people», «nobody») se
+#: quitan antes, porque los prompts las llevan a menudo.
+_NEGACION_DE_PERSONAS = re.compile(
+    r"\b(?:no|without|nor|zero)\s+(?:\w+\s+){0,2}?"
+    r"(?:people|persons?|humans?|figures?|faces?|hands?|one|guests?|visitors?)\b"
+    r"|\bnobody\b|\bno-one\b|\bsin\s+(?:gente|personas?)\b", re.I)
+_PALABRAS_DE_PERSONA = re.compile(
+    r"\b(?:people|persons?|humans?|man|men|woman|women|girl|boys?|girls|child|"
+    r"children|kids?|friends?|couple|family|human faces?|portrait of a|"
+    r"teachers?|students?|crowd|customers?|workers?|audience|"
+    r"personas?|gente|hombres?|mujer(?:es)?|ni[nñ][oa]s?|amig[oa]s?|familia)\b", re.I)
+#: La frase narrada viaja DENTRO del prompt (`p6_assets._con_narracion`) y en
+#: espanol dice «personas», «familia»... sin que salga nadie: se quita antes.
+_FRASE_NARRADA = re.compile(r'This shot accompanies the narration line:\s*".*?"\.?', re.S)
+# Fuera a proposito «guests», «someone» o «reader»: en estos prompts casi siempre
+# nombran a alguien que NO sale («ready for guests, nobody there», «as if
+# someone just left»), y la 2.5D se quitaria de un plano vacio.
+
+
+def tiene_personas(escena):
+    """Si en este plano sale gente: reparto declarado o personas en su prompt."""
+    escena = escena or {}
+    if escena.get("personajes"):
+        return True
+    texto = " ".join(str(escena.get(k) or "") for k in ("prompt", "direccion", "redactado"))
+    texto = _FRASE_NARRADA.sub(" ", texto)
+    texto = _NEGACION_DE_PERSONAS.sub(" ", texto)
+    return bool(_PALABRAS_DE_PERSONA.search(texto))
+
+
+def profundidad_con_personas(montaje_video, propio, escena):
+    """El montaje del plano, sin 2.5D si salen personas y el plano no la pidio."""
+    del_plano = montaje_del_plano(montaje_video, propio)
+    if (del_plano.get("profundidad") and "profundidad" not in (propio or {})
+            and tiene_personas(escena)):
+        del_plano = dict(del_plano, profundidad=False)
+    return del_plano
+
+
 def ajustes_de(montaje):
     """Los parametros del nivel de movimiento, o None si es «sobrio»."""
     return AJUSTES_NIVEL.get(normalizar_montaje(montaje)["movimiento"])

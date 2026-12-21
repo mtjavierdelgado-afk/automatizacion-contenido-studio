@@ -27,6 +27,7 @@ Lo que se comprueba, sin pagar nada y sin llamar a Claude:
     python pasos/prueba_direccion_al_dia.py
 """
 import os
+os.environ.setdefault("ESTUDIO_SIMULAR", "1")
 import sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -310,6 +311,9 @@ def prueba_sin_personas():
         "Sharp in the foreground, a plain white wall switch": "sg_primer_termino",
         "the plant's leaves silhouetted against the window": "sg_contraluz",
         "Overhead the bare bulb glares from the ceiling centre.": "",
+        "the round oak side table top, hit hard from above. Behind it": "",
+        "One small point of light trying to cover the whole room": "",
+        "Detail at the foot of the uplighter; light bounced from above": "sg_detalle",
     }
     for texto, quiere in casos.items():
         ok(E.carta_por_direccion(texto) == quiere, f"la direccion pide {quiere or 'nada'}: {texto[:30]}")
@@ -333,11 +337,53 @@ def prueba_sin_personas():
         P6.SIN_PERSONAS), "sin el ajuste el prompt no cambia")
 
 
+def prueba_parrilla_personas():
+    """«Personas: no» en el guion de la Parrilla llega al video nuevo."""
+    import tempfile  # noqa: PLC0415
+    import parrilla as PAR  # noqa: PLC0415
+    guion = ("C01 — Prueba\nUso: exacto\nFormato: horizontal\nDuración: 60 s\nPersonas: no\n\n"
+             "ESCENA 1\nVoz: Hola sala.\nVisual: The empty room.\n")
+    enc = PAR.encargo_de(PAR.leer_guion(guion))
+    ok(enc.get("sin_personas") is True, "«Personas: no» viaja en el encargo")
+    ok("sin_personas" not in PAR.encargo_de(PAR.leer_guion(guion.replace("Personas: no\n", ""))),
+       "sin la linea, el encargo no lleva la clave (regla 1)")
+    ok("sin_personas" not in PAR.encargo_de(PAR.leer_guion(guion.replace("Personas: no", "Personas: sí"))),
+       "«Personas: sí» no elige nada")
+    raro = PAR.encargo_de(PAR.leer_guion(guion.replace("Personas: no", "Personas: quizá")))
+    ok("sin_personas" not in raro and any("Personas: quizá" in a for a in raro["avisos"]),
+       "un valor que no se entiende avisa y no elige")
+    try:
+        import app as servidor  # noqa: PLC0415
+        from nucleo.proyecto import Proyecto  # noqa: PLC0415
+        from nucleo.estado import Estado  # noqa: PLC0415
+    except ImportError as fallo:
+        print(f"  (omitida la parte del servidor: falta {fallo.name})")
+        return
+    ok(servidor._piloto_opciones(enc).get("sin_personas") is True,  # noqa: SLF001
+       "el piloto pasa «sin personas» al crear el video")
+    ok("sin_personas" not in servidor._piloto_opciones({}), "y sin ella no pasa nada")  # noqa: SLF001
+    base = tempfile.mkdtemp(prefix="estudio_dad_")
+    servidor.fijar_raiz_proyectos(base)
+    pid = Proyecto.crear(base, "sin personas").id
+    Estado(servidor.contexto(pid).proyecto)
+    ctx = servidor.contexto(pid)
+    servidor._opciones_al_crear(ctx, "", {"sin_personas": True})  # noqa: SLF001
+    ok((ctx.estado.params("assets") or {}).get("sin_personas") is True,
+       "al crear, «sin personas» queda en el video")
+    pid2 = Proyecto.crear(base, "con personas").id
+    Estado(servidor.contexto(pid2).proyecto)
+    ctx2 = servidor.contexto(pid2)
+    servidor._opciones_al_crear(ctx2, "", {})  # noqa: SLF001
+    ok("sin_personas" not in (ctx2.estado.params("assets") or {}),
+       "sin elegirlo no se escribe nada (regla 1)")
+
+
 def main():
     prueba_direccion_vigente()
     prueba_sin_personas()
     prueba_al_dia()
     prueba_personas()
+    prueba_parrilla_personas()
     print(f"\n{_cuenta[0]} comprobaciones, {len(_fallos)} fallos")
     sys.exit(1 if _fallos else 0)
 

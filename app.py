@@ -20532,6 +20532,10 @@ def _opciones_al_crear(ctx, preset_id, opciones):
     cambios = {}
     if imagenes:
         cambios["imagenes"] = imagenes
+    # SIN PERSONAS (rama direccion-al-dia): solo `True` se escribe; sin elegir,
+    # nada (regla 1)
+    if opciones.get("sin_personas") is True:
+        cambios["sin_personas"] = True
     if visuales:
         # las lineas «Visual:» del guion de la Parrilla se guardan siempre que
         # lleguen: si el estilo dice «guion», o se elige despues, no se pierden
@@ -24085,6 +24089,9 @@ def _piloto_opciones(encargo):
                                  if tr["modo"] == "espacio_que_cambia" else {"modo": tr["modo"]})
     if encargo.get("imagenes") in ("guion", "voz"):
         salida["imagenes"] = encargo["imagenes"]
+    # «Personas: no» de la Parrilla (rama direccion-al-dia)
+    if encargo.get("sin_personas") is True:
+        salida["sin_personas"] = True
     if isinstance(encargo.get("visuales"), list) and encargo["visuales"]:
         salida["visuales"] = encargo["visuales"][:400]
         # LOS ESTADOS DEL ESPACIO (rama piloto-estados, 07-11): viajan con las

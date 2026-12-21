@@ -4,3 +4,7 @@
 - El efecto 2.5D ya no se aplica a los planos donde salen personas, porque les deformaba la cara. Si en un plano concreto lo quieres igual, actívalo en su diapositiva.
 - Los vídeos ya hechos no se vuelven a pagar. Si se remonta uno con 2.5D, sus planos con personas saldrán sin ese efecto.
 - **Vídeos sin personas**: nuevo ajuste del vídeo («sin_personas»). Con él, el tipo de plano que se pide a cada imagen nunca lleva gente: plano general vacío, detalle, objeto en primer término, contraluz de los objetos, a ras de suelo, etc. Además, cada imagen termina prohibiendo personas, manos y caras. Antes, en modo foto, 11 de los 12 tipos de plano metían personas («retrato de una persona», «siluetas», «manos») aunque el guion no las pidiera. Por ahora se activa desde la API; el interruptor en pantalla viene después.
+
+- **«Personas: no» en el guion de la Parrilla, y la casilla «Sin personas» en el Encargo.** Un vídeo marcado así no lleva a nadie en sus imágenes: ni personas, ni manos, ni siluetas. Lo usan también «Pasar al Encargo» y el piloto automático. En ese vídeo no se adjuntan las referencias del estilo con caras o cuerpos. Los tipos de plano son los de un sitio vacío, y si la descripción de un plano ya dice cómo se ve («visto desde arriba», «plano abierto desde la puerta»), se usa ese encuadre.
+- **Ver los prompts sin pagar.** `GET /api/proyectos/<id>/planos/prompts` devuelve el texto exacto que recibiría la IA para cada plano, con sus referencias. Sirve para revisarlo antes de gastar.
+

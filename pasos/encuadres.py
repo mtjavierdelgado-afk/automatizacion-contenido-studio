@@ -334,9 +334,13 @@ POR_ID_SIN_GENTE = {carta["id"]: carta for carta in ESCALERA_SIN_GENTE}
 #: arriba» es un contraluz).
 CARTA_POR_DIRECCION = (
     ("sg_contraluz", r"\b(silhouett\w*|backlit|back-lit|against the (bright )?window|against the light)\b"),
-    ("sg_picado", r"\b(seen from above|from above|top-down|overhead view|bird'?s[- ]eye|high[- ]angle|looking down)\b"),
+    # «from above» A SECAS NO: «lit straight from above», «bounced from above»
+    # hablan de la luz, no de la camara (visto en S001, S014, S020)
+    ("sg_picado", r"\b((seen|viewed|shot|looking) (straight |directly )?(down )?from above|from directly above|top-down|overhead view|bird'?s[- ]eye|high[- ]angle|looking down (on|at|into))\b"),
     ("sg_bajo", r"\b(low view|low angle|low-angle|looking up|from the floor|floor level|from near the floor)\b"),
-    ("sg_general", r"\b(wide|whole room|entire room|from the doorway|establishing)\b"),
+    # «wide» o «whole room» a secas tampoco: «a broad wide fan of light»,
+    # «trying to cover the whole room» (S008)
+    ("sg_general", r"\b(wide (view|shot|angle|frame|from)|from the doorway|establishing|whole room in (the )?frame)\b"),
     ("sg_detalle", r"\b(close[- ]up|close detail|detail (at|of|on)|macro|tight on)\b"),
     ("sg_primer_termino", r"\b(sharp in the foreground|large and sharp|in the foreground, sharp|foreground:)"),
     ("sg_frontal", r"\b(straight[- ]on|frontal|head[- ]on|face[- ]on|square to the wall)\b"),

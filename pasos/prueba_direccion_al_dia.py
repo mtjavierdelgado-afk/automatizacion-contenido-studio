@@ -328,7 +328,7 @@ def prueba_sin_personas():
     ok(escenas[1]["carta"] == "sg_detalle", "una carta puesta a mano sigue mandando")
     luz = P6._prompt_completo({"id": "S1", "prompt": "x", "luz": "night, bare bulb", "sin_personas": True,  # noqa: SLF001
                                "direccion": "The bulb is off."}, [], {"modo": "foto"})
-    ok("the scene description wins" in luz and "must not drift" not in luz,
+    ok("ignore any fixture" in luz and "must not drift" not in luz,
        "sin personas y con direccion: la luz del plano gana a la del bloque")
     luz = P6._prompt_completo({"id": "S1", "prompt": "x", "luz": "night, bare bulb"}, [], {"modo": "foto"})  # noqa: SLF001
     ok("must not drift" in luz, "sin el param, la linea de luz de siempre")

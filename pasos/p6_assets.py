@@ -3627,9 +3627,12 @@ def _prompt_completo(escena, referencias, estilo, feedback="", idioma="",
         # foco y encender las lamparas a mitad de bloque: con «mandatory» el
         # generador recibia las dos ordenes. Solo en un video sin personas por
         # ahora, para no mover el prompt de los videos hechos (regla 1).
-        lineas.append(f"Time of day and lighting: {escena['luz']}. Keep this "
-                      f"time of day; where the scene description above says "
-                      f"which lights are on or off, the scene description wins.")
+        lineas.append(f"Time of day of this part of the video: {escena['luz']}. "
+                      f"Keep only its time of day. The fixtures, lamps and wall "
+                      f"surfaces that exist in this shot are the ones the scene "
+                      f"description above names, lit or unlit as it says; ignore "
+                      f"any fixture, lamp or surface in this line that the scene "
+                      f"description does not name.")
     elif escena.get("luz"):
         lineas.append(f"Time of day and lighting: {escena['luz']}. This is "
                       f"mandatory and must not drift from the previous shot.")

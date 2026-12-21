@@ -1,5 +1,4 @@
-## Vídeos que enseñan: «La estructura del guion: Clase» (17-12-2026)
-
+**Vídeos que enseñan: «La estructura del guion: Clase» (17-12-2026)**
 - **En el Encargo, «La estructura del guion»**: «Relato» (la de siempre) o **«Clase»**, para tutoriales, talleres y clases de 5 a 25 minutos. Con «Clase» el guion sale como una clase bien dada: para qué sirve y qué sabrás **hacer** al terminar, el mapa de la clase dicho en voz alta, de 2 a 7 partes según la duración (cada una con su idea, un ejemplo paso a paso y el error más común), una pregunta para comprobar lo aprendido con su respuesta, y el resumen que vuelve al objetivo, con tu llamada a la acción al final.
 - **Capítulos de YouTube por partes**: cada parte lleva un título (no se dice en voz alta) y al publicar en YouTube sale como capítulo con su hora, en vez de un capítulo por párrafo del guion. Si el vídeo usa cartelas, el primer plano de cada parte se propone como «portada de capítulo».
 - **Un montaje más vivo, gratis**: un vídeo nuevo de clase nace con movimiento vivo (la misma imagen se reencuadra cada pocos segundos), las cifras saltan en pantalla y una barra de progreso, sin pagar ninguna imagen más. Los subtítulos son los del estilo. Si eliges otro montaje en «Ajustes del montaje», manda el tuyo.

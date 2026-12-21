@@ -3167,7 +3167,10 @@ def frase_de_referencia(indice, ref, modo="ilustracion"):
                   "architecture, the same walls, floor and ceiling, the same "
                   "fixed furniture, materials and colours, so that a viewer "
                   "recognises it instantly as the same place. Match its "
-                + ("palette, colour grading and lighting. " if foto else
+                + ("palette and colour grading; which lamps are on and where "
+                   "the light falls come only from the scene description below. "
+                   if ref.get("sin_personas") and foto else
+                   "palette, colour grading and lighting. " if foto else
                    "palette, line weight and lighting. ")
                 + ("Everything else comes from the scene description below, and "
                    "this is a DIFFERENT MOMENT of the story, not the same one "

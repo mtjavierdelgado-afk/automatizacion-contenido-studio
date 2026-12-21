@@ -240,6 +240,23 @@ def prueba_sin_personas():
              if gente.search(c["encuadre"].replace("nobody in the frame", "")
                              .replace("empty of people", ""))]
     ok(not malas, f"la escalera sin gente no nombra a nadie {malas}")
+    contraluz = encuadres.POR_ID_SIN_GENTE["sg_contraluz"]["encuadre"]
+    ok("a lit lamp" in contraluz and "only if it is daytime" in contraluz,
+       "el contraluz sin gente no pide una ventana brillante de noche")
+    sorteadas = encuadres.repartir([{"id": f"S{i:03d}"} for i in range(1, 200)], sin_gente=True)
+    ok(all(c["id"] != "sg_contraluz" for c in sorteadas.values()),
+       "sin gente, el contraluz no sale por sorteo")
+    ok(encuadres.carta_de("S001", forzada="sg_contraluz", sin_gente=True)["id"] == "sg_contraluz",
+       "pero pedido (direccion o a mano) si")
+    ok(encuadres.carta_por_direccion("From low: the four fixtures all on") == "sg_bajo",
+       "«From low» es a ras de suelo")
+    ok(encuadres.carta_por_direccion("the chair stands as a dark outline against the lit wall")
+       == "sg_contraluz", "«dark outline against» es un contraluz")
+    frase = P6.frase_de_referencia(2, {"papel": "continuidad", "ruta": "x.png", "mismo_set": True,
+                                       "sin_personas": True}, "foto")
+    if True:
+        ok("lighting" not in frase.split("Everything else")[0] and "which lamps are on" in frase,
+           "sin personas: el plano anterior no impone su luz, la decide la descripcion")
     escenas = [{"id": f"S{i:03d}"} for i in range(1, 40)]
     antes = {k: v["id"] for k, v in encuadres.repartir(escenas, modo="foto").items()}
     otra = {k: v["id"] for k, v in encuadres.repartir(escenas, modo="foto").items()}

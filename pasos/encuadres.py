@@ -315,14 +315,23 @@ ESCALERA_SIN_GENTE = (
                   "foreground, the empty room soft behind it")},
 
     {"id": "sg_contraluz", "familia": "luz", "peso": 1, "nombre": "contraluz del objeto",
-     "encuadre": ("the key objects in silhouette against a bright window or "
-                  "light source, the light wrapping around the outline of the objects")},
+     # «CONTRA UNA VENTANA» NO: en un video de noche la ventana esta oscura y
+     # la guia lo dice; la carta pedia lo contrario (arbitro, ronda 3, 21-12)
+     "encuadre": ("the key objects in silhouette against the brightest light "
+                  "source of the scene (a lit lamp, or a bright window only if "
+                  "it is daytime), the light wrapping around the outline of the objects")},
 
     {"id": "sg_bajo", "familia": "angulo", "peso": 1, "nombre": "a ras de suelo",
      "encuadre": ("a low angle from near the floor looking up at the objects "
                   "and the setting, nobody in the frame")},
 )
 POR_ID_SIN_GENTE = {carta["id"]: carta for carta in ESCALERA_SIN_GENTE}
+
+#: EL CONTRALUZ NO SALE POR SORTEO en la escalera sin gente (arbitro, ronda 3,
+#: 21-12): pide montar el plano entero contra una luz, y caido al azar sobre
+#: «el plafon brilla parejo» o «la pared lavada de luz» es una orden contraria a
+#: la descripcion. Sale cuando la direccion lo pide (`carta_por_direccion`) o a mano.
+SOLO_SI_SE_PIDEN_SIN_GENTE = frozenset({"sg_contraluz"})
 
 
 #: LA CARTA QUE YA DICE LA DIRECCION (rama direccion-al-dia, 21-12-2026). En la
@@ -333,11 +342,11 @@ POR_ID_SIN_GENTE = {carta["id"]: carta for carta in ESCALERA_SIN_GENTE}
 #: que casa gana (el contraluz antes que el picado: «silueta vista desde
 #: arriba» es un contraluz).
 CARTA_POR_DIRECCION = (
-    ("sg_contraluz", r"\b(silhouett\w*|backlit|back-lit|against the (bright )?window|against the light)\b"),
+    ("sg_contraluz", r"\b(silhouett\w*|backlit|back-lit|against the (bright )?window|against the light|dark outlines? against)\b"),
     # «from above» A SECAS NO: «lit straight from above», «bounced from above»
     # hablan de la luz, no de la camara (visto en S001, S014, S020)
     ("sg_picado", r"\b((seen|viewed|shot|looking) (straight |directly )?(down )?from above|from directly above|top-down|overhead view|bird'?s[- ]eye|high[- ]angle|looking down (on|at|into))\b"),
-    ("sg_bajo", r"\b(low view|low angle|low-angle|looking up|from the floor|floor level|from near the floor)\b"),
+    ("sg_bajo", r"\b(low view|low angle|low-angle|looking up|from the floor|floor level|from near the floor|from low)\b"),
     # «wide» o «whole room» a secas tampoco: «a broad wide fan of light»,
     # «trying to cover the whole room» (S008)
     ("sg_general", r"\b(wide (view|shot|angle|frame|from)|from the doorway|establishing|whole room in (the )?frame)\b"),
@@ -479,6 +488,8 @@ def carta_de(sid, previas=(), semilla=0, forzada="", modo="ilustracion",
     vetadas.discard(None)
     recientes = set(previas[-VENTANA_CARTA:])
     fondo = _repartidas(escalera or escalera_para(modo, servicios, dominio))
+    if sin_gente:
+        fondo = [c for c in fondo if c["id"] not in SOLO_SI_SE_PIDEN_SIN_GENTE]
     arranque = medios.desempatar(semilla, sid, "carta") % len(fondo)
     orden = [fondo[(arranque + i) % len(fondo)] for i in range(len(fondo))]
     libres = [c for c in orden if c["familia"] not in vetadas]

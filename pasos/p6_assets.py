@@ -5068,6 +5068,13 @@ def _referencias_estilo(p, cache, escena=None):
     imagen = medios.motor("imagen_openai/imagen.py")
     rutas = [r for r in medios.reubicar_todas(p["estilo"].get("referencias"))
              if os.path.exists(r)]
+    if escena is not None and escena.get("sin_personas"):
+        # SIN PERSONAS TAMPOCO EN LA LAMINA (rama direccion-al-dia): la «cara» y
+        # los «cuerpos» del estilo son gente, y la lamina va pegada a cada
+        # plano. En la clase de la sala iban en las 71 imagenes.
+        sin_gente = [r for r in rutas if _eje_de_lamina(r) not in ("cara", "cuerpos")]
+        if sin_gente:
+            rutas = sin_gente
     if rutas and escena is not None:
         tile = moodboard.tile_para(escena, rutas, cache)
         if tile:

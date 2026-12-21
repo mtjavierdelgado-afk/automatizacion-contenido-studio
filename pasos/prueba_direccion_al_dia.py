@@ -261,6 +261,29 @@ def prueba_sin_personas():
     ok(prompt.endswith(P6.SIN_PERSONAS), "el prompt termina prohibiendo personas, manos y caras")
     ok(esc[0]["personajes"] == [] and "ana" not in prompt,
        "el reparto se quita del plano (ni se cita ni se adjunta su hoja)")
+    import tempfile  # noqa: PLC0415
+    carpeta = tempfile.mkdtemp()
+    refs = []
+    for nombre in ("cara_bcd0659802.png", "cuerpos_c849561d5f.png", "interior_bcc1b5b028.png"):
+        ruta = os.path.join(carpeta, nombre)
+        open(ruta, "wb").close()
+        refs.append(ruta)
+    vistas = []
+    original = P6.moodboard.tile_para
+    P6.moodboard.tile_para = lambda escena, rutas, cache: vistas.append(list(rutas)) or None
+    imagen_original = P6.medios.motor
+    P6.medios.motor = lambda *_a, **_k: type("I", (), {"normalizar": staticmethod(lambda r, c: r)})
+    try:
+        salida = P6._referencias_estilo({"estilo": {"referencias": refs}}, carpeta,  # noqa: SLF001
+                                        {"id": "S1", "sin_personas": True})
+    finally:
+        P6.moodboard.tile_para = original
+        P6.medios.motor = imagen_original
+    ok(vistas and all("cara_" not in os.path.basename(r) and "cuerpos_" not in os.path.basename(r)
+                      for r in vistas[0]),
+       "sin personas: la cara y los cuerpos del estilo no se adjuntan")
+    ok(salida and salida[0]["ruta"].endswith("interior_bcc1b5b028.png"),
+       "queda la lamina del interior")
     normal = {"id": "S001", "narracion": "hola", "encuadre": "x", "direccion": "The bulb glows warm."}
     ok(not P6._prompt_visual(dict(normal), {}, {"sets": {}, "componentes": {}}).endswith(  # noqa: SLF001
         P6.SIN_PERSONAS), "sin el ajuste el prompt no cambia")

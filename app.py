@@ -18033,6 +18033,60 @@ def leer_reglas_estilo(preset_id: str):
             "maximo": modulo.MAX_REGLAS}
 
 
+#: Los textos de la guia de estilo que se pueden reescribir a mano.
+CAMPOS_GUIA_A_MANO = ("guia", "camara", "luz", "color", "gente", "entorno",
+                      "composicion", "acabado", "evitar", "resumen_es")
+
+
+@app.put("/api/presets-light/{preset_id}/guia")
+def reescribir_guia_del_estilo(preset_id: str, cuerpo: dict = Body(default=None)):
+    """REESCRIBE A MANO LA GUIA DE UN ESTILO (rama direccion-al-dia, 21-12-2026).
+    {guia: {campo: texto}, quitar_referencias: [nombres de fichero]}. Gratis: es
+    texto. Sirve sobre todo en una copia («Duplicar»): la clase de la sala usaba
+    la guia de cocinas y banos de dia, que le pedia a la IA lo contrario. Solo
+    los campos de `CAMPOS_GUIA_A_MANO`; quitar laminas deja al menos una."""
+    presets = _presets()
+    ficha = _preset_o_400(lambda p: p.leer(preset_id))
+    if ficha.get("tipo") != "canal":
+        raise ErrorApi(400, "esto no es un estilo")
+    datos = _cuerpo(cuerpo)
+    nuevos = datos.get("guia") if isinstance(datos.get("guia"), dict) else {}
+    malos = [k for k in nuevos if k not in CAMPOS_GUIA_A_MANO]
+    if malos:
+        raise ErrorApi(400, "campos que no se pueden escribir: " + ", ".join(malos)
+                       + ". Valen: " + ", ".join(CAMPOS_GUIA_A_MANO))
+    contenido = copy.deepcopy(ficha.get("datos") or {})
+    estilo = dict(contenido.get("estilo") or {})
+    guia = dict(estilo.get("guia") or {}) if isinstance(estilo.get("guia"), dict) else {}
+    for clave, valor in nuevos.items():
+        texto = " ".join(str(valor or "").split())
+        if not texto:
+            raise ErrorApi(400, f"«{clave}» no puede quedar vacío")
+        if len(texto) > 4000:
+            raise ErrorApi(400, f"«{clave}» pasa de 4.000 letras")
+        guia[clave] = texto
+    if nuevos:
+        guia["palabras"] = len(str(guia.get("guia") or "").split())
+        guia["a_mano"] = True
+        estilo["guia"] = guia
+    quitar = {os.path.basename(str(x)) for x in (datos.get("quitar_referencias") or [])}
+    if quitar:
+        refs = [r for r in (estilo.get("referencias") or [])
+                if os.path.basename(str(r)) not in quitar]
+        if not refs:
+            raise ErrorApi(400, "el estilo se quedaría sin ninguna lámina: deja al menos una")
+        estilo["referencias"] = refs
+    contenido["estilo"] = estilo
+    try:
+        nueva = presets.guardar("canal", ficha.get("nombre") or "Estilo", contenido,
+                                nota=ficha.get("nota") or "",
+                                miniatura=ficha.get("miniatura") or "", pid=preset_id)
+    except presets.ErrorPreset as fallo:
+        raise ErrorApi(400, str(fallo))
+    return {"preset": nueva, "guia": guia,
+            "referencias": [os.path.basename(str(r)) for r in estilo.get("referencias") or []]}
+
+
 @app.put("/api/presets-light/{preset_id}/reglas")
 def guardar_reglas_estilo(preset_id: str, cuerpo: dict = Body(default=None)):
     """Guarda las reglas de un estilo: {reglas: [{id?, nombre, texto, palabras?,

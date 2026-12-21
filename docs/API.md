@@ -298,6 +298,7 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `PUT` | `/api/presets-light/{preset_id}/diagramas` | {diagramas: modo | null}: el ajuste por defecto de un estilo. null lo |
 | `PUT` | `/api/presets-light/{preset_id}/dominio` | Fija el negocio de un estilo: {dominio: id de un tipo (de fábrica o del |
 | `POST` | `/api/presets-light/{preset_id}/duplicar` | Una copia del estilo, con su taller. |
+| `PUT` | `/api/presets-light/{preset_id}/guia` | REESCRIBE A MANO LA GUIA DE UN ESTILO (rama direccion-al-dia, 21-12-2026). |
 | `GET` | `/api/presets-light/{preset_id}/imagenes` | Qué dibujan por defecto las imágenes de los vídeos de un estilo. |
 | `PUT` | `/api/presets-light/{preset_id}/imagenes` | {imagenes: "guion" | null}: el defecto de los vídeos NUEVOS de este estilo. |
 | `GET` | `/api/presets-light/{preset_id}/laminas` | Las laminas de un estilo, limpias y con lo que ensena cada una. |
@@ -622,4 +623,4 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 
 ---
 
-**508 endpoints.** Escrito por `generar_api.py` desde `app.py`.
+**509 endpoints.** Escrito por `generar_api.py` desde `app.py`.

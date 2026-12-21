@@ -82,6 +82,7 @@ $suites = @(
   'pasos\prueba_seo_real.py',
   'pasos\prueba_seo_canal.py',
   'herramientas\prueba_herramientas_prueba.py',
+  'herramientas\prueba_prueba_diagramas.py',
   'pasos\prueba_tipo_relato.py',
   'pasos\prueba_dominios.py',
   'pasos\prueba_traducciones.py',

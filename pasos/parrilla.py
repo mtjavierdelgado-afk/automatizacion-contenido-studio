@@ -168,7 +168,8 @@ _REGLAS = """REGLAS GENERALES
 10. "Imágenes: guion" solo si el original pide que las imágenes sigan las líneas «Visual:» y no lo que dice la voz (un guion de plano a plano, con su cámara); entonces cada línea «Visual:» es una imagen fija concreta, con quién, dónde, qué hace y desde dónde se ve. Si no lo pide, quita la línea.
 11. Con "Tipo de relato: espacio_que_cambia" y "Imágenes: guion", pon en cada ESCENA una línea "Estado:" con la etiqueta del estado del sitio en esa escena (corta, en minúsculas y sin espacios: antes, despues, paleta_1…) y la sección ESTADOS DEL ESPACIO con lo que cambia en cada estado respecto a la imagen base, EN INGLÉS y acumulado (el «después» dice todo lo que cambió, no solo lo último); el estado que es la base tal cual se deja vacío. Si no, quita las líneas «Estado:» y esa sección.
 12. PORTADA solo si el original habla de la portada o la miniatura, o si te la piden: "Texto" son las 2–5 palabras grandes que irán encima (en el idioma del vídeo, sin emojis) e "Imagen" describe la imagen de fondo en una frase concreta (quién o qué sale, dónde, el encuadre y la luz), SIN letras, logotipos ni marcas de agua: el texto lo pone el Studio aparte. Si no, quita esa sección.
-13. "Marca" solo si el original enseña en una escena lo que NO se debe hacer o lo que SÍ (un error y su solución, un antes y después, lo correcto frente a lo incorrecto): pon en esa ESCENA, después de «ESCENA n» y antes de «Visual», la línea "Marca: ✗" (lo que no se hace) o "Marca: ✓" (lo que sí). El Studio pone en sus planos una cruz roja o un check verde. Si no, quita la línea."""
+13. "Marca" solo si el original enseña en una escena lo que NO se debe hacer o lo que SÍ (un error y su solución, un antes y después, lo correcto frente a lo incorrecto): pon en esa ESCENA, después de «ESCENA n» y antes de «Visual», la línea "Marca: ✗" (lo que no se hace) o "Marca: ✓" (lo que sí). El Studio pone en sus planos una cruz roja o un check verde. Si no, quita la línea.
+14. "Entra con" solo con "Imágenes: guion" y "Uso: exacto", cuando una imagen tiene que verse justo cuando la voz dice algo (un paso de un tutorial, un botón, un objeto que se nombra): escribe esa línea como `Visual (entra con «palabras»): …`, con 2 a 8 palabras SEGUIDAS copiadas tal cual de la «Voz:» de esa escena. La primera línea Visual del vídeo no la lleva. Si no hace falta, escribe «Visual:» a secas."""
 
 _AJUSTE_RED = """AJUSTE POR RED (en "adaptar" aplícalo; en "exacto" solo avisa con ⚠ si algo no encaja)
 - TikTok / Reels / Shorts: vertical. Gancho en los primeros 2–3 s. Un cambio de plano cada 1–3 s. Texto en pantalla frecuente y grande, que refuerce la voz. CTA corto (comenta, guárdalo, link en bio, escríbenos). En TikTok, las palabras clave del tema dichas en la voz.
@@ -205,6 +206,7 @@ ESCENA 1 (tiempo, si lo hay)
 Estado: … (solo con ESTADOS DEL ESPACIO; si no, quita la línea)
 Marca: ✗ o ✓ (solo si la escena enseña lo que no se hace o lo que sí; si no, quita la línea)
 Visual: …
+Visual (entra con «palabras de la voz»): … (opcional: solo con «Imágenes: guion»; si no, «Visual:» a secas)
 Voz: «…»
 Texto en pantalla: …
 
@@ -539,7 +541,13 @@ def _uno_de(texto, opciones):
 
 
 def _nueva_escena(n, tiempo=""):
-    return {"n": n, "tiempo": tiempo, "visual": [], "voz": "", "texto_pantalla": "", "estado": "", "marca": ""}
+    return {"n": n, "tiempo": tiempo, "visual": [], "voz": "", "texto_pantalla": "", "estado": "", "marca": "",
+            "entra_con": []}
+
+
+#: «Visual (entra con «abre el menú»): …» (rama visual-anclado): esa imagen entra
+#: cuando la voz dice esas palabras. Las comillas pueden ser «», "" o “”.
+_RE_ENTRA_CON = re.compile(r"^Visual\s*\(\s*entra\s+con\s*:?\s*[«\"“]?(.*?)[»\"”]?\s*\)\s*:\s*(.*)$", re.I)
 
 
 _RE_ESCENA = re.compile(r"^ESCENA\s+(\d+)\s*(?:\((.*)\))?\s*[:.]?\s*(.*)$", re.I)
@@ -644,6 +652,13 @@ def leer_guion(texto):
                 g[clave] = valor
             continue
         if seccion == "escena":
+            anclada = _RE_ENTRA_CON.match(linea)
+            if anclada:
+                # visual-anclado: la línea Visual con su «entra con»
+                escena["visual"].append(anclada.group(2).strip())
+                escena["entra_con"].append(" ".join(anclada.group(1).split()))
+                clave_escena = "visual"
+                continue
             m = re.match(r"^(Visual|Voz|Texto en pantalla|Estado|Marca)\s*:\s*(.*)$", linea, re.I)
             if m and m.group(1).lower() == "marca" and marca_de_escena(m.group(2)) is None:
                 # «Marca: no mostrar el logo»: no es la cruz ni el check, es
@@ -662,6 +677,7 @@ def leer_guion(texto):
                     clave_escena = ""
                 elif clave_escena == "visual":
                     escena["visual"].append(valor)
+                    escena.setdefault("entra_con", []).append("")
                 elif clave_escena == "voz":
                     escena["voz"] = (escena["voz"] + " " + valor).strip()
                 else:
@@ -979,6 +995,63 @@ def huella_material(texto):
     return hashlib.sha1(normal.encode("utf-8")).hexdigest()[:16] if normal else ""
 
 
+def _veces(gv, palabras, frase):
+    """Cuántas veces empieza `frase` en `palabras` (visual-anclado)."""
+    n, i = 0, 0
+    while True:
+        i = gv.buscar_ancla(palabras, frase, i)
+        if i < 0:
+            return n
+        n, i = n + 1, i + 1
+
+
+def _avisos_entra_con(escenas, uso, imagenes=""):
+    """Lo que hay que decir de los «entra con» de un guion (rama visual-anclado)."""
+    try:
+        from . import guion_visual as gv
+    except ImportError:
+        import guion_visual as gv
+    avisos, hay = [], False
+    primera = next((e for e in escenas if e.get("visual")), None)
+    toda_la_voz = " ".join(_sin_comillas(e.get("voz")) for e in escenas).split()
+    for e in escenas:
+        voz = _sin_comillas(e.get("voz"))
+        for k, entra in enumerate(e.get("entra_con") or []):
+            if not entra:
+                continue
+            hay = True
+            try:
+                gv.normalizar_entra_con(entra)
+            except ValueError as error:
+                avisos.append(f"escena {e.get('n')}: {error}; esa línea entra repartida como siempre")
+                continue
+            if gv.buscar_ancla(voz.split(), entra) < 0:
+                avisos.append(f"escena {e.get('n')}: «{entra}» no está en su «Voz:»; esa imagen "
+                              f"entraría en otro momento: corrígelo")
+            elif (re.search(r"[%€$]|\bS/", entra) or re.search(r"\d[,.]\d", entra)
+                  or re.search(r"\d+(?:er|ro|ra|do|da|to|ta|vo|va|no|na|mo|ma)\b|\d+\s*[ºª°]", entra, re.I)
+                  or any(int(x) > 20 for x in re.findall(r"\d+", entra))):
+                # con «Uso: exacto» Claude escribe las cifras con letras: «150»
+                # sale «ciento cincuenta» y la marca ya no casa (hasta 20 sí);
+                # igual con decimales («1,5»), ordinales («3er») y símbolos (%, S/)
+                avisos.append(f"escena {e.get('n')}: «{entra}» lleva una cifra que la voz dirá con "
+                              f"letras: escríbela con letras en la marca y en la «Voz:», o elige otras palabras")
+            elif _veces(gv, toda_la_voz, entra) > 1:
+                # sale más de una vez (también en la voz de otra escena): el corte
+                # la busca desde donde empieza su escena, pero mejor que no dude
+                avisos.append(f"escena {e.get('n')}: «{entra}» sale {_veces(gv, toda_la_voz, entra)} veces "
+                              f"en la voz del vídeo: alárgala con alguna palabra más para que no se confunda")
+            elif k == 0 and e is primera:
+                avisos.append(f"escena {e.get('n')}: «{entra}» es de la primera imagen del vídeo, "
+                              f"que siempre empieza al principio")
+    if hay and imagenes != "guion":
+        avisos.append("el guion marca «entra con», pero solo cuenta con «Imágenes: guion»")
+    if hay and uso != "exacto":
+        avisos.append("el guion marca «entra con», pero con «Uso: adaptar» Claude reescribe la voz y "
+                      "esas palabras pueden no estar: usa «Uso: exacto» para que casen")
+    return avisos
+
+
 def encargo_de(guion, indice=0):
     """Lo que se pone en «Un vídeo nuevo»: {nombre, material, indicaciones, cta,
     duracion_objetivo_s, formato, guion_propio, espacio_fijo, avisos}.
@@ -1048,8 +1121,11 @@ def encargo_de(guion, indice=0):
     visuales = [dict({"voz": _sin_comillas(e.get("voz")), "visual": list(e.get("visual") or [])},
                      **({"estado": e["estado"]} if e.get("estado") else {}),
                      # la cruz o el check de la escena (rama parrilla-marca)
-                     **({"marca": e["marca"]} if e.get("marca") in ("si", "no") else {}))
+                     **({"marca": e["marca"]} if e.get("marca") in ("si", "no") else {}),
+                     # desde qué palabras de la voz entra cada línea (rama visual-anclado)
+                     **({"entra_con": list(e["entra_con"])} if any(e.get("entra_con") or []) else {}))
                 for e in g.get("escenas") or [] if e.get("visual")]
+    avisos.extend(_avisos_entra_con(g.get("escenas") or [], uso, g.get("imagenes") or ""))
     # LOS ESTADOS DEL ESPACIO (rama parrilla-estados, 03-11): viajan con las
     # lineas «Visual:» y, en un espacio que cambia, mandan sobre los que deduce
     # el catalogo. Una escena sin «Estado:» es la base tal cual.

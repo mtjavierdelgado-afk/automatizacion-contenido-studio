@@ -58,7 +58,7 @@ suites=(
   pasos/prueba_encuadres.py pasos/prueba_presets.py
   pasos/prueba_presets_light.py pasos/prueba_modo_foto.py
   pasos/prueba_publicar.py pasos/prueba_metricas_meta.py pasos/prueba_parrilla.py pasos/prueba_cuentas.py pasos/prueba_cuentas_gustan.py
-  pasos/prueba_espacio_fijo.py pasos/prueba_tipo_relato.py pasos/prueba_dominios.py pasos/prueba_guion_visual.py pasos/prueba_parrilla_estados.py pasos/prueba_parrilla_marca.py pasos/prueba_relato_sin_cortes.py pasos/prueba_portada_guion.py
+  pasos/prueba_espacio_fijo.py pasos/prueba_tipo_relato.py pasos/prueba_dominios.py pasos/prueba_guion_visual.py pasos/prueba_visual_anclado.py pasos/prueba_parrilla_estados.py pasos/prueba_parrilla_marca.py pasos/prueba_relato_sin_cortes.py pasos/prueba_portada_guion.py
   pasos/prueba_gv_sitios.py
   pasos/prueba_piloto_al_dia.py
   pasos/prueba_png_seguro.py

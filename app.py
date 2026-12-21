@@ -6624,6 +6624,12 @@ def _ficha_guion_visual(ctx):
             "guion_visual": guardado, "propuesta": propuesta, "avisos": avisos,
             "bloques": bloques, "estados": sorted(estados), "reparto": sorted(reparto),
             "comprobacion": comprobacion.get("avisos"),
+            # visual-anclado: los «entra con» que no están en la voz de su bloque
+            # (en la voz GRABADA si ya la hay: es donde busca el corte)
+            "entra_con_sin_casar": (gv.anclas_sin_casar(guardado.get("planos") or propuesta,
+                                                        _voz_por_bloque(ctx) or bloques)
+                                    if any(pl.get("entra_con") for pl in (guardado.get("planos") or propuesta))
+                                    else []),
             # bloques del guion visual que ya no estan en el guion: no vale hasta revisarlo
             "fuera_de_la_voz": fuera,
             # «parrilla»: las lineas de la Parrilla, aprobadas solas
@@ -6699,9 +6705,127 @@ def guardar_guion_visual(pid: str, cuerpo: dict = Body(default=None)):
                                    "sin_sorteo": antes.get("sin_sorteo") is True}, validos)
         except ValueError as fallo:
             raise ErrorApi(400, str(fallo))
+        # contra lo que CORTA hoy: lo guardado o, si aún no se guardó nada, las
+        # líneas de la Parrilla casadas con el guion (las que valen solas)
+        vigentes = antes.get("planos") or (gv.casar(antes["visuales"], _bloques_del_guion(ctx))[0]
+                                           if antes.get("visuales") else [])
+        # la marca interna (entra_voz) solo sigue si su plano no se movió
+        nuevo["planos"] = gv.normalizar({"planos": gv.internas_que_siguen(vigentes, nuevo["planos"])})["planos"]
+        # en modo voz las marcas no mueven ningún corte: nada que proteger
+        tocados = (_bloques_con_entra_cambiado(vigentes, nuevo["planos"])
+                   if gv.modo_de(params) == "guion" else set())
+        retocados = sorted(tocados & _bloques_con_retoques(ctx)) if tocados else []
+        if retocados:
+            # visual-anclado: mover el corte de un bloque con imágenes insertadas o
+            # quitadas a mano las dejaría sin su frase, y se perderían pagadas
+            raise ErrorApi(409, f"el bloque {', '.join(retocados)} tiene imágenes insertadas o quitadas a "
+                                f"mano: deshazlas antes de cambiar su «entra con»")
         ctx.estado.actualizar_params("assets", {"guion_visual": nuevo})
     ctx.bitacora.anotar("guion_visual_guardado", "assets", {"planos": len(nuevo["planos"])})
     return _ficha_guion_visual(ctx)
+
+
+def _bloques_con_entra_cambiado(antes, despues):
+    """Los bloques cuyo corte mueve un cambio de «entra con» (visual-anclado). -> set
+
+    El bloque de la marca, y también el del plano de ANTES: la primera línea de
+    un bloque con marca alarga la imagen anterior hasta esas palabras."""
+    def por_bloque(planos):
+        salida = {}
+        for pl in planos or []:
+            bid = str(pl.get("bloque") or "").upper()
+            # y la marca interna (`entra_voz`, el principio de la voz de su
+            # escena): también mueve el corte de su bloque
+            interna = pl.get("entra_voz") or ""
+            salida.setdefault(bid, []).append((pl.get("entra_con") or "") + (f"\x00{interna}" if interna else ""))
+        return salida
+
+    def de_antes(planos, bid):
+        orden = [str(pl.get("bloque") or "").upper() for pl in planos or []]
+        if bid not in orden:
+            return None
+        i = orden.index(bid)
+        return orden[i - 1] if i > 0 else None
+    a, d = por_bloque(antes), por_bloque(despues)
+    tocados = {bid for bid in set(a) | set(d)
+               if (any(a.get(bid) or []) or any(d.get(bid) or [])) and a.get(bid) != d.get(bid)}
+    for bid in list(tocados):
+        for planos in (antes, despues):
+            previo = de_antes(planos, bid)
+            if previo:
+                tocados.add(previo)
+    return tocados
+
+
+def _voz_por_bloque(ctx):
+    """[{id, texto}] con lo que DICE la voz grabada en cada bloque, o [] sin voz.
+
+    Es donde el corte busca los «entra con»: el texto del guion puede decir
+    otra cosa (cifras, «Cómo se pronuncia»). Solo lee."""
+    try:
+        p6 = PASOS_MODULOS.p6_assets
+        params = ctx.estado.params("assets") or {}
+        palabras, _muros, _ruta, meta = p6._palabras_narracion(ctx.proyecto, params)
+        tramos = p6.tramos_de_bloque(meta)
+    except Exception:                                       # noqa: BLE001
+        return []
+    por_bloque = {}
+    for w in palabras:
+        i = p6._bloque_en(w, tramos)
+        if i >= 0:
+            por_bloque.setdefault(tramos[i][2], []).append(str(w.get("w") or ""))
+    return [{"id": bid, "texto": " ".join(ws)} for bid, ws in por_bloque.items()]
+
+
+def _bloques_con_retoques(ctx):
+    """Los bloques con imágenes insertadas o quitadas a mano. -> set de ids
+
+    Se reconocen por la frase del plano retocado en el PLAN de imágenes de hoy
+    (la narración de cada plano y el bloque de su línea): es el mismo texto con
+    el que se guardó el retoque. Sin plan, por el texto de cada bloque. Una
+    frase que cruza bloques cuenta en todos los que toca."""
+    llanas = PASOS_MODULOS.subtitulos._palabras_llanas
+    textos = []
+    for mod in ("insertar_planos", "quitar_planos"):
+        try:
+            modulo = getattr(PASOS_MODULOS, mod, None) or __import__(mod)
+            textos += [e.get("texto") or "" for e in modulo.leer(ctx.proyecto.raiz)]
+        except Exception:                                   # noqa: BLE001
+            continue
+    frases = [f" {' '.join(llanas(t))} " for t in textos if llanas(t)]
+    if not frases:
+        return set()
+
+    def toca(texto):
+        # con espacios a los lados: «en guardar» no casa dentro de «pulsen guardar»
+        del_texto = f" {' '.join(llanas(texto))} "
+        return any(f in del_texto or (del_texto.strip() and del_texto in f) for f in frases)
+    salida = set()
+    try:
+        plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto)
+    except Exception:                                       # noqa: BLE001
+        plan = {}
+    escenas = [e for e in (plan or {}).get("escenas") or [] if isinstance(e, dict)]
+    for i, e in enumerate(escenas):
+        texto = " ".join(str(e.get(k) or "") for k in ("narracion_imagen", "narracion"))
+        if not toca(str(e.get("narracion_imagen") or "")) and not toca(str(e.get("narracion") or "")):
+            continue
+        bid = str((e.get("linea_gv") or {}).get("bloque") or "").upper()
+        if bid:
+            salida.add(bid)
+        # el corte del plano también lo mueve la marca del bloque que le sigue
+        siguiente = escenas[i + 1] if i + 1 < len(escenas) else {}
+        sig = str((siguiente.get("linea_gv") or {}).get("bloque") or "").upper()
+        if sig:
+            salida.add(sig)
+        # un plano sin línea del guion visual es de un plan del modo voz: al
+        # pasar a «guion» el corte se rehace entero de todos modos, y las marcas
+        # no son las que mueven sus imágenes
+        del texto
+    for b in _bloques_del_guion(ctx):
+        if toca(re.sub(r"<[^>]*>", " ", str(b.get("texto") or ""))):
+            salida.add(str(b.get("id") or "").upper())
+    return salida
 
 
 @_medido_en("assets", "guion_visual")
@@ -23803,6 +23927,34 @@ def _piloto_vistos_buenos(avisar, ctx, raiz, vid, modo):
                 guardado = {}
             limpio = bool(guardado.get("planos")) and not gv.fuera_de_la_voz(
                 guardado["planos"], [b.get("id") for b in bloques])
+            if not limpio:
+                # visual-anclado: si lo único que no casa son marcas «entra con»
+                # (Claude escribió «150» con letras, o ajustó la horquilla), se
+                # quedan las líneas de la Parrilla sin esas marcas; sin esto se
+                # le pedía a Claude otro guion visual y se perdían todas
+                rescate, quitadas = gv.parrilla_sin_anclas_malas(params_a, bloques)
+                rescatado = False
+                if rescate:
+                    with _cerrojo_de_cadena(ctx.id):
+                        # otra vez dentro del cerrojo: lo de fuera pudo cambiar
+                        frescos = ctx.estado.params("assets") or {}
+                        rescate, quitadas = gv.parrilla_sin_anclas_malas(frescos, bloques)
+                        actual = gv.normalizar(frescos.get("guion_visual"))
+                        if actual.get("planos") and not gv.fuera_de_la_voz(
+                                actual["planos"], [b.get("id") for b in bloques]):
+                            # otro ya dejó planos que valen mientras se esperaba el
+                            # cerrojo: ni rescate ni Claude
+                            rescate, limpio = None, True
+                        elif rescate and actual.get("origen") == "parrilla":
+                            ctx.estado.actualizar_params("assets", {"guion_visual": dict(
+                                actual, planos=[{k: v for k, v in pl.items() if k != "id"}
+                                                for pl in rescate], aprobado=False)})
+                            limpio = rescatado = True
+                    if rescatado:
+                        P.apuntar_revision(raiz, vid, f"{len(quitadas)} marca(s) «entra con» ya no estaban en "
+                                                      f"la voz ({', '.join(quitadas[:3])}): esas imágenes entran "
+                                                      "repartidas como siempre", "Guion visual",
+                                           tipo="aprobado_por_piloto")
             if not limpio:
                 avisar(0.2, "Claude escribe el guion visual", "Pensando qué se ve en cada escena")
                 por_fase = CLI_CLAUDE.por_defecto_de("catalogo_visual")

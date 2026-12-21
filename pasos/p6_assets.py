@@ -1911,7 +1911,31 @@ def _ancla_ajena(ficha, escena):
 
     Sin ancla (las de antes) no se sabe, y se sigue colocando por numero."""
     ancla = _texto_clave({"narracion": (ficha or {}).get("ancla")})
-    return bool(ancla) and ancla != _texto_clave(escena)
+    if not ancla:
+        return False
+    texto = _texto_clave(escena)
+    # Una frase que contiene a la otra NO es ajena: es el mismo plano con otro
+    # borde (cartela fundida, un vecino quitado delante, un plano partido).
+    return not texto or (f" {texto} " not in f" {ancla} "
+                         and f" {ancla} " not in f" {texto} ")
+
+
+def _empieza_aqui(ancla, escenas, indice):
+    """Si el texto `ancla` lo dicen ENTERO los planos seguidos desde `indice`.
+
+    Que el primer plano sea el comienzo no basta: un plano corto («Pero.») es
+    el comienzo de media docena de frases del video."""
+    dicho = ""
+    for escena in escenas[indice:]:
+        texto = _texto_clave(escena)
+        if not texto:
+            return False
+        dicho = f"{dicho} {texto}".strip()
+        if len(dicho) >= len(ancla):
+            return f"{dicho} ".startswith(f"{ancla} ")
+        if not ancla.startswith(dicho + " "):
+            return False
+    return False
 
 
 def _cartelas_por_inicio(escenas, por_texto, puestas):
@@ -1923,15 +1947,14 @@ def _cartelas_por_inicio(escenas, por_texto, puestas):
     usa un plano libre, y una cartela que ya se coloco no se repite.
     """
     colocadas = {id(f) for f in puestas.values()}
-    libres = [e for e in escenas if e.get("id") not in puestas]
     salida = {}
     for ancla, ficha in por_texto.items():
         if id(ficha) in colocadas:
             continue
-        for escena in libres:
-            texto = _texto_clave(escena)
-            if texto and escena["id"] not in salida and \
-                    (ancla == texto or ancla.startswith(texto + " ")):
+        for indice, escena in enumerate(escenas):
+            if escena.get("id") in puestas or escena["id"] in salida:
+                continue
+            if _empieza_aqui(ancla, escenas, indice):
                 salida[escena["id"]] = ficha
                 break
     return salida
@@ -1951,7 +1974,7 @@ def _marcar_cartelas(escenas, beats, p):
     Un plano que se hace cartela pierde su prompt y sus assets: no se genera.
     """
     por_texto = _cartelas_por_texto(p)
-    plan = {}
+    plan, apartadas = {}, []
     for indice, escena in enumerate(escenas):
         # POR LO QUE DICE EL PLANO, Y SI NO POR SU NUMERO.
         #
@@ -1976,11 +1999,14 @@ def _marcar_cartelas(escenas, beats, p):
             # ficha sabe contra que texto se decidio y no es este, se coloca
             # abajo por donde EMPIEZA ese texto (`_cartelas_por_inicio`).
             if isinstance(ficha, dict) and _ancla_ajena(ficha, escena):
+                apartadas.append((escena["id"], ficha))
                 ficha = None
         if isinstance(ficha, dict) and ficha.get("plantilla"):
             plan[escena["id"]] = ficha
     for sid, ficha in _cartelas_por_inicio(escenas, por_texto, plan).items():
         plan[sid] = ficha
+    sin_sitio = sorted({sid for sid, f in apartadas
+                        if id(f) not in {id(x) for x in plan.values()}})
     idioma = _idioma_hablado(escenas)
     # CUANTOS PLANOS OCUPA CADA UNA, ANTES DE REPARTIR. Una cartela cuyas
     # palabras se dicen a caballo de dos planos consume dos del reparto, y el
@@ -1989,6 +2015,8 @@ def _marcar_cartelas(escenas, beats, p):
     ocupacion = cartelas.ocupacion_de(escenas, plan, idioma=idioma,
                                       planos=cartelas.PLANOS_MAXIMOS)
     puestas, avisos = cartelas.repartir(escenas, plan, ocupacion=ocupacion)
+    avisos = [f"{sid}: no sale, su frase ya no la dice ningun plano"
+              for sid in sin_sitio] + avisos
     for escena in escenas:
         ficha = puestas.get(escena["id"])
         if not ficha:

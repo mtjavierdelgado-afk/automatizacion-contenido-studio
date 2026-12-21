@@ -7769,6 +7769,18 @@ def proponer_plan_cartelas(pid: str, cuerpo: dict = Body(default=None)):
             "eventos": f"/api/trabajos/{trabajo_id}/eventos"}
 
 
+def _ancla_al_guardar(previa, ficha, dice):
+    """El ancla con la que se guarda una cartela. -> str
+
+    La de antes si es la MISMA cartela (misma plantilla y mismos datos): solo
+    se esta volviendo a guardar el plan. Si cambia, es una decision nueva
+    sobre lo que dice ese plano hoy."""
+    previa = previa if isinstance(previa, dict) else {}
+    misma = (previa.get("plantilla") == (ficha or {}).get("plantilla")
+             and previa.get("datos") == (ficha or {}).get("datos"))
+    return (previa.get("ancla") or dice) if misma else dice
+
+
 def _guardar_cartelas_por_unidad(ctx, cartelas, plan):
     """Escribe el plan de cartelas en `unidades` de assets, fusionando.
 
@@ -7789,6 +7801,9 @@ def _guardar_cartelas_por_unidad(ctx, cartelas, plan):
                 for e in (actual.get("escenas") or []) if e.get("id")}
     except Exception:                                         # noqa: BLE001
         dice = {}        # sin plan no hay ancla; se guarda igual, por su numero
+    # una cartela que ya estaba conserva su ancla: re-anclarla con el texto del
+    # plano que hoy lleva su numero la devolveria a una frase ajena (C6M01)
+    previas = _plan_de_cartelas(ctx)
     limpio = {}
     for sid, ficha in plan.items():
         if not isinstance(ficha, dict):
@@ -7811,7 +7826,8 @@ def _guardar_cartelas_por_unidad(ctx, cartelas, plan):
         limpio[sid] = {"plantilla": plantilla,
                        "fondo": cartelas.fondo_de(ficha),
                        "datos": valores,
-                       "ancla": dice.get(sid, ""),
+                       "ancla": _ancla_al_guardar(previas.get(sid), {"plantilla": plantilla, "datos": valores},
+                                                  dice.get(sid, "")),
                        "por_que": str(ficha.get("por_que") or "").strip()}
     # se escribe el plan ENTERO: los planos que ya no salen se quedan sin
     # cartela, o quitar una desde la pantalla no la quitaria de ningun sitio

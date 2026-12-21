@@ -796,6 +796,17 @@ def preparar_copia(copia, estado, datos, traduccion, idioma, voz_id="", origen=N
             cartela["ancla"] = por_trozo[indice]
         bloque["cartela"] = cartela
         unidades[uid] = bloque
+    # UN ANCLA QUE NO SE PUDO TRADUCIR SE QUITA: en el idioma de antes,
+    # `p6_assets._ancla_ajena` la daria por otra frase y la cartela no saldria.
+    # Sin ancla va por su numero, que en la copia es el mismo plano.
+    for uid, bloque in list(unidades.items()):
+        cartela = bloque.get("cartela") if isinstance(bloque, dict) else None
+        if isinstance(cartela, dict) and cartela.get("ancla") and (
+                anclas.get(uid) is None or not (0 <= anclas[uid] < len(por_trozo))
+                or not por_trozo[anclas[uid]]):
+            unidades[uid] = dict(bloque, cartela={k: v for k, v in cartela.items()
+                                                  if k != "ancla"})
+            tocadas.add(uid)
     # LA FRASE DE CADA DIRECCION (rama direccion-al-dia) es la del idioma de
     # antes: con ella, `direccion_vigente` daria por ajenas TODAS las de la
     # copia. Sin ella cuentan como las de siempre, que es lo que son.

@@ -491,6 +491,30 @@ def prueba_cartela_de_otro_corte():
     nada = P6._cartelas_por_inicio(  # noqa: SLF001
         [{"id": "S009", "narracion": "Otra cosa."}], por_texto, {})
     ok(not nada, "si su texto ya no se dice en ningun plano, no sale")
+    # la revision: plano partido, vecino quitado delante y plano corto
+    entero = {"id": "S004", "narracion": "Primera parte. Segunda parte."}
+    ok(not P6._ancla_ajena({"plantilla": "tesis", "ancla": "Primera parte."}, entero),  # noqa: SLF001
+       "plano partido (insertar): su ancla es parte del plano, no ajena")
+    ok(not P6._ancla_ajena({"plantilla": "tesis", "ancla": "Quitada. Propia."},  # noqa: SLF001
+                           {"id": "S004", "narracion": "Propia."}),
+       "vecino quitado delante: sigue en su plano")
+    corto = [{"id": "S000", "narracion": "Pero."},
+             {"id": "S001", "narracion": "Otra cosa."},
+             {"id": "S005", "narracion": "Pero falta algo importante."},
+             {"id": "S006", "narracion": "La luz."}]
+    larga = {"plantilla": "tesis", "datos": {"texto": "x"},
+             "ancla": "Pero falta algo importante. La luz."}
+    sitio = P6._cartelas_por_inicio(  # noqa: SLF001
+        corto, {P6._texto_clave({"narracion": larga["ancla"]}): larga}, {})  # noqa: SLF001
+    ok(list(sitio) == ["S005"], f"un plano corto («Pero.») no se la queda: {sorted(sitio)}")
+    import app as servidor  # noqa: PLC0415
+    previa = {"plantilla": "tesis", "datos": {"texto": "x"}, "ancla": "La de antes."}
+    ok(servidor._ancla_al_guardar(previa, {"plantilla": "tesis", "datos": {"texto": "x"}},  # noqa: SLF001
+                                  "Lo de hoy.") == "La de antes.",
+       "volver a guardar la misma cartela conserva su ancla")
+    ok(servidor._ancla_al_guardar(previa, {"plantilla": "tesis", "datos": {"texto": "y"}},  # noqa: SLF001
+                                  "Lo de hoy.") == "Lo de hoy.",
+       "una cartela cambiada se ancla a lo que dice hoy el plano")
 
 
 def main():

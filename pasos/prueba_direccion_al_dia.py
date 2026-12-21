@@ -462,6 +462,37 @@ def prueba_parrilla_personas():
        "sin elegirlo no se escribe nada (regla 1)")
 
 
+def prueba_cartela_de_otro_corte():
+    """Una cartela decidida sobre otro corte no cae por numero en una frase ajena."""
+    seccion("cartelas decididas con otro corte (clase C6M01)")
+    bloque = ("El problema no es ese foco: es que sea el único. "
+              "Al terminar esta clase sabrás planear la luz.")
+    escenas = [
+        {"id": "S001", "narracion": "Tienes una sala pequeña."},
+        {"id": "S002", "narracion": "Las esquinas quedan oscuras."},
+        {"id": "S003", "narracion": "El problema no es ese foco: es que sea el único."},
+        {"id": "S004", "narracion": "Al terminar esta clase sabrás planear la luz."},
+    ]
+    ficha = {"plantilla": "tesis", "datos": {"texto": "Es que sea el único"},
+             "ancla": bloque}
+    p = {"unidades": {"escena:S002": {"cartela": ficha}}}
+    por_texto = P6._cartelas_por_texto(p)  # noqa: SLF001
+    ok(P6._ancla_ajena(ficha, escenas[1]), "S002 dice otra cosa: el ancla es ajena")  # noqa: SLF001
+    puestas = P6._cartelas_por_inicio(escenas, por_texto, {})  # noqa: SLF001
+    ok(list(puestas) == ["S003"], f"va donde empieza su texto (S003): {sorted(puestas)}")
+    ok(not P6._ancla_ajena({"plantilla": "tesis"}, escenas[1]),  # noqa: SLF001
+       "sin ancla (las de antes) se sigue por numero")
+    exacta = dict(ficha, ancla=escenas[2]["narracion"])
+    ok(not P6._ancla_ajena(exacta, escenas[2]), "con su misma frase no es ajena")  # noqa: SLF001
+    ocupado = P6._cartelas_por_inicio(escenas, por_texto, {"S003": exacta})  # noqa: SLF001
+    ok("S003" not in ocupado, "no pisa un plano que ya tiene cartela")
+    ya = P6._cartelas_por_inicio(escenas, por_texto, {"S001": ficha})  # noqa: SLF001
+    ok(not ya, "una cartela ya colocada no se repite")
+    nada = P6._cartelas_por_inicio(  # noqa: SLF001
+        [{"id": "S009", "narracion": "Otra cosa."}], por_texto, {})
+    ok(not nada, "si su texto ya no se dice en ningun plano, no sale")
+
+
 def main():
     prueba_direccion_vigente()
     prueba_sin_personas()
@@ -471,6 +502,7 @@ def main():
     prueba_parrilla_personas()
     prueba_parrilla_estilo()
     prueba_duplicar_en_su_proyecto()
+    prueba_cartela_de_otro_corte()
     print(f"\n{_cuenta[0]} comprobaciones, {len(_fallos)} fallos")
     sys.exit(1 if _fallos else 0)
 

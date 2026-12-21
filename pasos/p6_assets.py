@@ -1906,6 +1906,37 @@ def _cartelas_por_texto(p):
     return indice
 
 
+def _ancla_ajena(ficha, escena):
+    """Si la cartela se decidio contra OTRO texto que el de este plano.
+
+    Sin ancla (las de antes) no se sabe, y se sigue colocando por numero."""
+    ancla = _texto_clave({"narracion": (ficha or {}).get("ancla")})
+    return bool(ancla) and ancla != _texto_clave(escena)
+
+
+def _cartelas_por_inicio(escenas, por_texto, puestas):
+    """Las cartelas cuyo texto ya no es el de ningun plano, en el plano donde
+    EMPIEZA ese texto. -> {id: ficha}
+
+    Con otro corte el texto de una cartela (un bloque) se reparte en varios
+    planos; el primero es donde la voz empieza a decirlo, y ahi va. Solo se
+    usa un plano libre, y una cartela que ya se coloco no se repite.
+    """
+    colocadas = {id(f) for f in puestas.values()}
+    libres = [e for e in escenas if e.get("id") not in puestas]
+    salida = {}
+    for ancla, ficha in por_texto.items():
+        if id(ficha) in colocadas:
+            continue
+        for escena in libres:
+            texto = _texto_clave(escena)
+            if texto and escena["id"] not in salida and \
+                    (ancla == texto or ancla.startswith(texto + " ")):
+                salida[escena["id"]] = ficha
+                break
+    return salida
+
+
 def _marcar_cartelas(escenas, beats, p):
     """Marca los planos que son CARTELA en vez de imagen. Devuelve el resumen.
 
@@ -1937,8 +1968,19 @@ def _marcar_cartelas(escenas, beats, p):
         ficha = por_texto.get(_texto_clave(escena))
         if not isinstance(ficha, dict):
             ficha = _ajustes_unidad(p, f"escena:{escena['id']}").get("cartela")
+            # CON ANCLA DE OTRA FRASE NO VA POR SU NUMERO (21-12-2026). Pasó en
+            # la clase C6M01: decididas sobre el corte de 30 planos (un plano =
+            # un bloque), al pasar a 71 ningun plano decia el bloque entero y
+            # las tres cayeron por numero en frases ajenas («El problema es que
+            # sea el unico» mientras la voz hablaba de las esquinas). Si la
+            # ficha sabe contra que texto se decidio y no es este, se coloca
+            # abajo por donde EMPIEZA ese texto (`_cartelas_por_inicio`).
+            if isinstance(ficha, dict) and _ancla_ajena(ficha, escena):
+                ficha = None
         if isinstance(ficha, dict) and ficha.get("plantilla"):
             plan[escena["id"]] = ficha
+    for sid, ficha in _cartelas_por_inicio(escenas, por_texto, plan).items():
+        plan[sid] = ficha
     idioma = _idioma_hablado(escenas)
     # CUANTOS PLANOS OCUPA CADA UNA, ANTES DE REPARTIR. Una cartela cuyas
     # palabras se dicen a caballo de dos planos consume dos del reparto, y el

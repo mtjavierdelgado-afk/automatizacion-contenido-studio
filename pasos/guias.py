@@ -1757,7 +1757,80 @@ GUIAS["enviar_al_studio"] = {
     ),
 }
 
-ORDEN = ("estilo_grafico", "tipo_negocio", "tono", "voz", "material", "indicaciones", "tipo_relato",
+# LA ESTRUCTURA DEL GUION (rama formato-clase, 17-12-2026): la de siempre o
+# una clase. Va aparte, como la de la extension, para no chocar con las demas.
+GUIAS["estructura"] = {
+    "titulo": "La estructura del guion",
+    "donde": "Un vídeo nuevo → La estructura del guion; un vídeo hecho → El encargo → "
+             "La estructura del guion",
+    "usa": "pasos/p3_guion.py (es_clase, secciones_de, _estructura_clase), "
+           "pasos/camara.py (MONTAJE_CLASE), pasos/publicar.py (capitulos_base) y "
+           "app.py (_montaje_al_crear, _secciones_de_clase, _escenas_con_capitulos)",
+    "que_hace": [
+        "Decide CÓMO SE ORDENA lo que cuenta el guion. «Relato (la de siempre)» es un "
+        "relato con unas pocas paradas; hasta 2 minutos, la de los vídeos cortos.",
+        "«Clase» lo escribe como una clase bien dada, para tutoriales, talleres y "
+        "clases de 5 a 25 minutos: para qué sirve y qué sabrás HACER al terminar; el "
+        "mapa de la clase dicho en voz alta; de 2 a 7 partes según la duración (una "
+        "cada 2 minutos y medio), cada una con su idea, un ejemplo paso a paso y el "
+        "error más común; una pregunta para comprobar lo aprendido, con su respuesta; "
+        "y el resumen, que vuelve al objetivo, con tu llamada a la acción al final.",
+        "Cada parte lleva un título que no se dice en voz alta: sale como CAPÍTULO de "
+        "YouTube al publicar (con su hora), y si el vídeo usa cartelas, el primer "
+        "plano de cada parte se propone como «portada de capítulo».",
+        "Un vídeo NUEVO de clase nace con un montaje más vivo: la imagen se mueve y "
+        "se reencuadra (un corte nuevo cada pocos segundos con la misma imagen), las "
+        "cifras saltan en pantalla y hay barra de progreso. NO cuesta ninguna imagen "
+        "más. Los subtítulos son los del estilo (los grandes de redes cansan en una "
+        "clase larga). Si en «Ajustes del montaje» eliges otro montaje, manda el tuyo.",
+        "En un vídeo ya hecho, cambiarla reescribe el guion ENTERO y después hay que "
+        "volver a grabar toda la voz y redibujar casi todas las imágenes: el bloque "
+        "dice cuánto cuesta según el cotizador. No toca su montaje. Elegir «Clase» y "
+        "volver a «Relato» sin regenerar deja el vídeo como estaba.",
+        "Con 2 minutos o menos manda la estructura de los cortos, y con «Esto YA es el "
+        "guion» se respeta tu texto tal cual: en esos dos casos «Clase» sale apagada, "
+        "porque no haría nada.",
+        "No es el «Clase» de «El tipo de relato»: ese decide cómo se DIBUJA (las "
+        "imágenes en un aula); este, cómo se CUENTA. Se pueden usar juntos o por separado.",
+    ],
+    "si": [
+        "«Clase» para enseñar a hacer algo: usar una herramienta, preparar una receta, "
+        "entender un trámite, aprender un tema de colegio.",
+        "Con «Clase», escribe en las indicaciones ENSEÑA: con lo que se podrá hacer al "
+        "terminar («a calcular el precio con IGV»): pasa a ser el objetivo de la clase.",
+        "Pon en el material los ejemplos y los errores típicos que conoces: el guion "
+        "los usa y no se inventa ninguno.",
+    ],
+    "no": [
+        "«Clase» en un vídeo de ambiente, de marca o de noticias: sale con pregunta y "
+        "resumen que no pegan.",
+        "Esperar la clase en un vídeo de 2 minutos o menos: ahí manda la de los cortos.",
+        "Confundirla con el tipo de relato «Clase»: uno es el orden del guion, el otro "
+        "el dibujo.",
+    ],
+    "plantilla": ("En el Encargo → La estructura del guion: «Relato (la de siempre)» o "
+                  "«Clase: enseñar paso a paso». La Parrilla todavía no lee una línea "
+                  "de estructura: se elige en el Encargo."),
+    "ejemplo": (
+        "Encargo → La estructura del guion: Clase · 10 minutos\n"
+        "\n"
+        "Lo que vas a aprender (apertura y mapa) → Qué es BUSCARV → Fijar el rango "
+        "→ Buscar en otra hoja → Los errores que da y cómo leerlos → Ponte a prueba "
+        "→ Resumen. Siete capítulos en YouTube."
+    ),
+    "prompt_ia": (
+        "Mira este tema y dime si el vídeo debe ser una CLASE (enseña a hacer algo, "
+        "paso a paso) o un RELATO (cuenta algo: una historia, una noticia, un "
+        "producto). Si es clase, dime en una frase qué sabrá hacer quien lo vea al "
+        "terminar, empezando por «a» y un verbo (calcular, elegir, configurar...), "
+        "y las partes en orden. Contesta con «Relato» o «Clase», la frase y la "
+        "lista (la estructura se elige después en el Encargo).\n\nTEMA:\n[pega aquí]"
+    ),
+}
+
+
+ORDEN = ("estilo_grafico", "tipo_negocio", "tono", "voz", "material", "indicaciones",
+         "estructura", "tipo_relato",
          "diagramas", "cta",
          "texto_tiktok", "texto_instagram", "texto_youtube", "texto_facebook",
          "tono_redes", "guion_parrilla", "pedir_guiones", "marca_cliente",

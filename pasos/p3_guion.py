@@ -197,7 +197,19 @@ PARAMS_POR_DEFECTO = {
     # texto que redacta el modelo depende de ellos, y son del VIDEO: se escriben
     # una vez en el estilo y cada video nace con ellas puestas.
     **cta.PARAMS_POR_DEFECTO,
+    # LA ESTRUCTURA DEL GUION (rama formato-clase, 17-12-2026). Vacio: la de
+    # siempre (documental en los largos, la de los cortos hasta dos minutos).
+    # «clase»: la de una clase en video -- objetivo, mapa, secciones con su
+    # ejemplo y su error comun, una comprobacion y el resumen --, y solo en
+    # los videos de mas de dos minutos (ver `es_clase`). NO es el «clase» del
+    # tipo de relato (`tipo_relato`), que es como se DIBUJA, no como se cuenta.
+    # Se escribe solo al elegirla en el Encargo, nunca por defecto (regla 1):
+    # sin la clave, el prompt sale byte a byte como antes de existir.
+    "estructura": "",
 }
+
+#: Los valores de `estructura`. "" es la de siempre.
+ESTRUCTURAS = ("", "clase")
 
 # La lista vive en cli_claude para que la UI, el backend y los cuatro sitios que
 # llaman al CLI no tengan cada uno su copia: ya estaban desincronizadas (la
@@ -319,6 +331,12 @@ def _normalizar(params, estricto=True):
     opciones["idioma"] = str(crudo or "").strip().lower()
 
     opciones["guion_propio"] = bool(opciones.get("guion_propio"))
+    estructura = str(opciones.get("estructura") or "").strip().lower()
+    if estructura not in ESTRUCTURAS:
+        if estricto:
+            raise ValueError("estructura: vacia (la de siempre) o «clase»")
+        estructura = ""
+    opciones["estructura"] = estructura
     opciones["variante_idioma"] = str(opciones.get("variante_idioma") or "").strip().lower()
 
     # LOS PARAMS CRUDOS otra vez, y por el mismo motivo: `cta._normalizar` mira
@@ -554,8 +572,13 @@ def _citar(valor):
     return f"«{limpio}»"
 
 
-def _seccion_lo_que_pide(etiquetas):
-    """El trozo del prompt con las etiquetas como ordenes. -> [lineas]"""
+def _seccion_lo_que_pide(etiquetas, clase=False):
+    """El trozo del prompt con las etiquetas como ordenes. -> [lineas]
+
+    En una CLASE (rama formato-clase) dos cambian de sentido, porque una clase
+    tiene varias partes: ENSENA es el OBJETIVO de la clase (no «la unica
+    idea») y el ANGULO es el hilo de los ejemplos (no una escena en el
+    centro). Sin `clase`, el texto de siempre."""
     if not etiquetas:
         return []
     etiquetas = {clave: _citar(valor) for clave, valor in etiquetas.items()}
@@ -566,12 +589,25 @@ def _seccion_lo_que_pide(etiquetas):
         "una sugerencia, y cuando choquen con la forma general de estructurar un "
         "video, mandan ellas:",
     ]
-    if "ensena" in etiquetas:
+    if "ensena" in etiquetas and clase:
+        lineas.append(
+            f"  - ENSENA: {etiquetas['ensena']}. Es el OBJETIVO de la clase: la "
+            "apertura lo promete con esas palabras, el resumen vuelve a el y "
+            "cada seccion de contenido es un paso hacia el. Lo que no lo sirve "
+            "se queda fuera aunque sea cierto y util.")
+    elif "ensena" in etiquetas:
         lineas.append(
             f"  - ENSENA: {etiquetas['ensena']}. Es la UNICA idea del video. Al "
             "terminar, quien mira tiene que poder decirla con sus palabras. Lo "
             "que no empuja esa idea se queda fuera aunque sea cierto y util.")
-    if "angulo" in etiquetas:
+    if "angulo" in etiquetas and clase:
+        lineas.append(
+            f"  - ANGULO: {etiquetas['angulo']}. Es el HILO de la clase: el caso "
+            "con el que se ensena. Los ejemplos de las secciones salen de el y "
+            "se cuentan como algo que se ve pasar: si pide mostrar, arreglar, "
+            "comparar o probar algo, el guion lo HACE paso a paso (que se coge, "
+            "donde se pone, que pasa). Una frase que solo lo nombra no lo cumple.")
+    elif "angulo" in etiquetas:
         lineas.append(
             f"  - ANGULO: {etiquetas['angulo']}. Es COMO se cuenta, y se cuenta "
             "como una ESCENA: algo que se ve pasar delante de quien mira, "
@@ -634,6 +670,160 @@ def _estructura_corta(segundos, presupuesto):
     ]
 
 
+# ------------------------------------------------------- la estructura clase
+#
+# LA ESTRUCTURA DE UNA CLASE (rama formato-clase, 17-12-2026), para los videos
+# largos que ENSENAN: tutoriales, talleres, clases completas de 5 a 25 minutos.
+# La de siempre es la de un documental (un relato de cuatro a seis paradas con
+# el gancho en dos bloques), y un documental no es una clase: quien mira un
+# tutorial no viene a que le cuenten una historia, viene a poder HACER algo
+# al terminar. Esta forma sale del diseno instruccional, y cada pieza tiene su
+# porque:
+#
+#   - el OBJETIVO dicho como algo que se podra hacer, con un verbo que se vea
+#     (calcular, elegir, configurar): Gagne lo pone al principio --«informar
+#     del objetivo»-- y un objetivo con verbo observable es lo que convierte
+#     «vas a conocer» en una promesa que se puede cumplir o no;
+#   - el MAPA en voz alta: senalizar la estructura (principio de senalizacion
+#     de Mayer) es lo que deja seguir veinte minutos sin perderse;
+#   - SECCIONES CORTAS con una idea cada una, en orden de lo basico a lo que se
+#     apoya en ello: segmentar baja la carga cognitiva (Sweller);
+#   - en cada seccion IDEA -> EJEMPLO -> ERROR COMUN: el ejemplo trabajado es
+#     lo que mas ensena a quien empieza, y el error comun es la «guia» de Gagne
+#     (donde se tropieza y como darse cuenta);
+#   - una PAUSA DE COMPROBACION (pregunta, silencio y respuesta con su porque):
+#     recuperar lo aprendido fija mas que volver a oirlo -- es la practica y la
+#     retroalimentacion de Gagne en un video que no puede corregir a nadie;
+#   - el RESUMEN que vuelve al objetivo: retencion y transferencia, y cierra la
+#     promesa de la apertura.
+#
+# Cuantas secciones de contenido, segun la duracion: una cada dos minutos y
+# medio, de dos a siete. Por debajo de dos la clase es un corto (y los cortos
+# tienen su estructura); por encima de siete, veinticinco minutos ya no se
+# siguen como una sola clase.
+SEGUNDOS_POR_SECCION = 150
+SECCIONES_MIN = 2
+SECCIONES_MAX = 7
+
+
+def es_clase(brief, opciones):
+    """Si el guion se escribe con la estructura de una clase. -> bool
+
+    Hace falta pedirla (`estructura: clase`), que el video sea largo (en un
+    corto manda la estructura de los cortos) y que el guion no sea de la casa
+    (un guion propio se respeta tal cual, con su estructura)."""
+    return (str((opciones or {}).get("estructura") or "") == "clase"
+            and not es_corto(brief) and not (opciones or {}).get("guion_propio"))
+
+
+def secciones_de(segundos):
+    """Cuantas secciones de CONTENIDO lleva una clase de esa duracion. -> int"""
+    try:
+        # medio hacia arriba, como Math.round de la pantalla (`partesDeClase`):
+        # con round() de Python, 375 s eran 2 partes aqui y 3 alli
+        cuantas = int(float(segundos or 0) / SEGUNDOS_POR_SECCION + 0.5)
+    except (TypeError, ValueError):
+        cuantas = 0
+    return max(SECCIONES_MIN, min(SECCIONES_MAX, cuantas))
+
+
+def _comprobacion_tras(secciones):
+    """Detras de que seccion de contenido va la pausa de comprobacion: hacia los
+    dos tercios, cuando ya hay algo que comprobar y aun queda clase."""
+    return max(1, min(secciones - 1, -(-secciones * 2 // 3)))
+
+
+#: La regla 1 de una clase: el material da los hechos, el ORDEN lo pone la
+#: clase (de lo basico a lo que se apoya en ello), no el material.
+REGLA_REDACCION_CLASE = (
+    "REDACTA DE NUEVO, Y EL ORDEN LO PONE LA CLASE. El material que va arriba es "
+    "DOCUMENTACION: de ahi salen los hechos, los ejemplos y los errores tipicos, "
+    "pero el orden es el de una clase --primero lo que hace falta para entender "
+    "lo siguiente-- y no el del material. No copies ninguna frase del original "
+    "y no la parafrasees frase a frase.")
+
+
+def _estructura_clase(segundos, presupuesto, anotaciones=True):
+    """La seccion «COMO SE ESTRUCTURA ESTE VIDEO» de una clase. -> [lineas]"""
+    k = secciones_de(segundos)
+    tras = _comprobacion_tras(k)
+    minutos = max(1, int(round(float(segundos or 0) / 60)))
+    return [
+        "",
+        f"== COMO SE ESTRUCTURA ESTE VIDEO (UNA CLASE: unos {minutos} min, unas "
+        f"{presupuesto} palabras) ==",
+        "Este video es una CLASE. Quien lo ve quiere APRENDER algo, y al "
+        "terminar tiene que poder hacerlo o explicarlo con sus palabras. No es "
+        "un documental ni un resumen del material: es una clase bien dada, en "
+        "este orden.",
+        "",
+        "  1. LA APERTURA (uno o dos bloques). Primero, para que sirve: el "
+        "problema concreto que resuelve esta clase, dicho a quien mira. Despues "
+        "el OBJETIVO como algo que podra HACER: «al terminar sabras...» con un "
+        "verbo que se pueda comprobar (calcular, elegir, configurar, reconocer, "
+        "explicar), nunca «conoceras» ni «entenderas». Si el material lo "
+        "permite, enlaza con algo que quien mira ya sabe o ya ha vivido.",
+        f"  2. EL MAPA (un bloque, en la misma seccion que la apertura). Di en voz "
+        f"alta las {k} partes de la clase, en orden y con las mismas palabras con "
+        f"las que despues abriras cada una. Es lo que deja seguir una clase "
+        f"larga sin perderse.",
+        f"  3. LAS {k} SECCIONES DE CONTENIDO, una por cada parte del mapa, de lo "
+        "mas basico a lo que se apoya en ello. Cada una sigue este patron:",
+        "       - LA IDEA: que es y para que sirve, en una o dos frases claras. "
+        "Una idea por seccion; si necesitas dos, son dos secciones.",
+        "       - EL EJEMPLO: un caso concreto contado paso a paso, que se pueda "
+        "ver o imaginar (que se hace, en que orden, que pasa). Con los datos del "
+        "material; si no los trae, con objetos y situaciones cotidianas, SIN "
+        "inventar ninguna cifra. Es la parte mas larga de la seccion.",
+        "       - EL ERROR COMUN O EL MATIZ: donde se suele equivocar la gente, o "
+        "cuando NO vale, y como darse cuenta. Si el material no trae ningun "
+        "error, un limite o un matiz que si traiga; nunca uno inventado.",
+        "       - Y UN REMATE de una frase con lo que ya se sabe hacer, antes de "
+        "pasar a la siguiente.",
+        f"  4. LA PAUSA DE COMPROBACION (su propia seccion, corta: uno o dos "
+        f"bloques), justo detras de la seccion {tras} de {k}. Una pregunta "
+        f"concreta a quien mira sobre lo que ya se ha explicado, que se conteste "
+        f"pensando y no con un si o un no («para un momento: si tuvieras que..., "
+        f"¿que harias?»); despues un silencio"
+        + (" (un <break time=\"2000ms\"/> justo detras de la pregunta)"
+           if anotaciones else "")
+        + " y la respuesta, explicando POR QUE. Nada que no se haya explicado "
+        "antes.",
+        "  5. EL RESUMEN (la ultima seccion). Lo aprendido en una frase por "
+        "parte, en el orden del mapa, y vuelta al objetivo de la apertura: «ahora "
+        "ya sabes...». Si cabe, una tarea pequena para practicar. Y detras, la "
+        "llamada a la accion, si este video tiene una (ver arriba).",
+        "",
+    ] + ([
+        f"  - Y A MITAD DE LA CLASE, ademas, UNA MINI-PREGUNTA de una sola frase al "
+        f"final de la seccion {max(1, tras // 2)} (por ejemplo «¿te acuerdas de "
+        f"por que...?»), contestada en la frase siguiente. No abre seccion y "
+        f"cuenta dentro de las palabras de esa parte: con {k} partes, una sola "
+        f"comprobacion queda demasiado lejos del principio.",
+    ] if k >= 5 else []) + [
+        "  - CUIDA LA CARGA. Frases cortas. Un termino nuevo cada vez, explicado "
+        "la primera vez que sale, y despues siempre con la misma palabra. Nada "
+        "de listas largas leidas de corrido. Lo curioso que no sirve al "
+        "objetivo se queda fuera aunque sea cierto.",
+        f"  - REPARTE LAS PALABRAS: la apertura con el mapa y el resumen, como "
+        f"mucho una decima parte cada uno; la comprobacion, menos; todo lo "
+        f"demas, a partes parecidas entre las {k} secciones de contenido.",
+        "",
+        f"En total son {k + 3} secciones: la apertura con su mapa, las {k} de "
+        f"contenido, la comprobacion y el resumen. Decide el objetivo, las {k} "
+        f"partes y el ejemplo de cada una ANTES de escribir.",
+        "",
+        "Y ESAS SON LAS SECCIONES DEL GUION: el bloque que abre cada una lleva "
+        "\"abre_seccion\": true (regla 11) Y ADEMAS \"titulo_seccion\": un "
+        "titulo de dos a seis palabras que diga lo que se aprende ahi (sale en "
+        "los capitulos de YouTube y no se locuta). Puede coincidir con las "
+        "palabras del mapa con las que abre la seccion; lo que no se hace es "
+        "leerlo como un rotulo («Parte dos: ...»). Lo que no puede pasar es cambiar "
+        "de parte sin abrir seccion, porque ahi es donde el motor pone el "
+        "silencio que deja respirar la clase.",
+    ]
+
+
 def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
                  idioma, previo=None, origen=None):
     """Texto completo que se le pasa al CLI por la entrada estandar.
@@ -660,12 +850,17 @@ def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
     # (ver DURACION_CORTA_S y etiquetas_de).
     corto = es_corto(brief) and not propio
     etiquetas = {} if propio else etiquetas_de(opciones.get("prompt_general"))
+    # LA ESTRUCTURA DE UNA CLASE, si se pidio y el video es largo (ver
+    # `es_clase`). Sin pedirla, todo lo de abajo es lo de siempre, byte a byte.
+    clase = es_clase(brief, opciones)
     # QUE REGLA DE REDACCION TOCA lo decide de donde viene el material, que es un
     # dato y no una adivinanza: un dosier no tiene orden que seguir.
     if propio:
         regla_redaccion = REGLA_GUION_PROPIO
     elif corto:
         regla_redaccion = REGLA_REDACCION_CORTA
+    elif clase:
+        regla_redaccion = REGLA_REDACCION_CLASE
     elif origen and (origen[0] if origen else None):
         regla_redaccion = REGLA_REDACCION_DOSIER
     else:
@@ -675,6 +870,11 @@ def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
          "(Reels, TikTok, Shorts). Escribes la narracion en off que se va a "
          "locutar: frases pensadas para el oido, claras y con ritmo, sin adornos "
          "de texto escrito." if corto else
+         "Eres el guionista de un canal de clases en video: tutoriales, talleres "
+         "y clases completas. Escribes la narracion en off que se va a locutar, "
+         "como un buen profesor que le habla a una sola persona: frases pensadas "
+         "para el oido, claras y con ritmo, sin adornos de texto escrito."
+         if clase else
          "Eres el guionista de un canal de video documental. Escribes la "
          "narracion en off que se va a locutar: frases pensadas para el oido, "
          "claras y con ritmo, sin adornos de texto escrito."),
@@ -779,33 +979,56 @@ def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
             # lo que es y lo recortaria para cuadrar
             partes.append(f"{bloque.get('id', '?')} "
                           f"({marcas_tts.contar_palabras(texto)} pal.): {texto}")
-        partes.append("")
-        partes.append("Ese guion es el punto de partida: conserva lo que sigue "
-                      "sirviendo y cambia solo lo que pide la instruccion de "
-                      "esta iteracion.")
-        # Esto no es un capricho de formato: de ese guion anterior ya cuelgan la
-        # locucion grabada, una imagen por plano y un clip por plano. Un bloque
-        # que conserva su id y su largo se puede reaprovechar entero; uno que
-        # cambia de largo obliga a recortar los planos de ese tramo, y uno que
-        # cambia de id lo obliga aunque diga exactamente lo mismo.
-        partes.extend([
-            "",
-            "== LO QUE CUESTA CAMBIAR (leelo antes de reescribir) ==",
-            f"De ese guion ya cuelgan la voz grabada y una imagen por plano. "
-            f"Cada bloque que toques hay que volver a grabarlo, y si ademas "
-            f"cambia de LARGO hay que recortar de nuevo los planos de ese tramo "
-            f"y volver a dibujarlos. Por eso:",
-            "  - Toca SOLO los bloques que pide la instruccion. Los demas se "
-            "devuelven palabra por palabra como estan, sin mejorarlos.",
-            "  - Manten el id de cada bloque y el orden. Un bloque con otro id "
-            "es un bloque nuevo aunque diga lo mismo.",
-            "  - Un bloque que cambies, devuelvelo con un largo PARECIDO al que "
-            "tenia (arriba va su cuenta de palabras). Cambiar el tono de una "
-            "frase no tiene por que cambiar lo que dura: si dura lo mismo, la "
-            "voz encaja en el mismo hueco y los planos solo se recolocan.",
-            "  - Si de verdad hace falta partir o juntar bloques, hazlo, pero "
-            "sabiendo que eso si rehace ese tramo entero.",
-        ])
+        # CAMBIA LA ESTRUCTURA (rama formato-clase): de relato a clase o al
+        # reves. Ahi «toca solo lo que pide la instruccion» es imposible de
+        # cumplir --la estructura entera es lo que se pide-- y el modelo
+        # devolvia el guion de antes casi igual. Un guion anterior escrito
+        # antes de esta rama no trae «estructura», asi que sin clase este
+        # desvio no se toma nunca y el prompt es el de siempre.
+        # Con un guion de la casa no: ahi el material ES el guion y se respeta.
+        de_clase = anterior.get("estructura") == "clase"
+        if clase != de_clase and not propio:
+            partes.extend([
+                "",
+                "== ESTA VEZ CAMBIA LA ESTRUCTURA ==",
+                ("Ese guion se escribio como relato y ahora se pide como una CLASE "
+                 if clase else
+                 "Ese guion se escribio como una clase y ahora se pide con la "
+                 "estructura de siempre ")
+                + "(ver COMO SE ESTRUCTURA ESTE VIDEO, mas abajo). Usalo solo como "
+                "fuente: aprovecha sus hechos y las frases que sigan sirviendo, "
+                "pero reordenalo y reescribelo entero con la forma nueva. Aqui no "
+                "hace falta conservar ids ni largos: cambiar la estructura rehace "
+                "la voz y las imagenes que no cuadren de todas formas.",
+            ])
+        else:
+            partes.append("")
+            partes.append("Ese guion es el punto de partida: conserva lo que sigue "
+                          "sirviendo y cambia solo lo que pide la instruccion de "
+                          "esta iteracion.")
+            # Esto no es un capricho de formato: de ese guion anterior ya cuelgan la
+            # locucion grabada, una imagen por plano y un clip por plano. Un bloque
+            # que conserva su id y su largo se puede reaprovechar entero; uno que
+            # cambia de largo obliga a recortar los planos de ese tramo, y uno que
+            # cambia de id lo obliga aunque diga exactamente lo mismo.
+            partes.extend([
+                "",
+                "== LO QUE CUESTA CAMBIAR (leelo antes de reescribir) ==",
+                f"De ese guion ya cuelgan la voz grabada y una imagen por plano. "
+                f"Cada bloque que toques hay que volver a grabarlo, y si ademas "
+                f"cambia de LARGO hay que recortar de nuevo los planos de ese tramo "
+                f"y volver a dibujarlos. Por eso:",
+                "  - Toca SOLO los bloques que pide la instruccion. Los demas se "
+                "devuelven palabra por palabra como estan, sin mejorarlos.",
+                "  - Manten el id de cada bloque y el orden. Un bloque con otro id "
+                "es un bloque nuevo aunque diga lo mismo.",
+                "  - Un bloque que cambies, devuelvelo con un largo PARECIDO al que "
+                "tenia (arriba va su cuenta de palabras). Cambiar el tono de una "
+                "frase no tiene por que cambiar lo que dura: si dura lo mismo, la "
+                "voz encaja en el mismo hueco y los planos solo se recolocan.",
+                "  - Si de verdad hace falta partir o juntar bloques, hazlo, pero "
+                "sabiendo que eso si rehace ese tramo entero.",
+            ])
 
     # LA ESTRUCTURA, COMO SECCION Y NO COMO REGLA NUMERADA.
     #
@@ -856,8 +1079,12 @@ def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
         "sin abrir seccion, porque ahi es donde el motor pone el silencio que "
         "deja respirar el video.",
     ]
-    partes.extend(_estructura_corta(_segundos_pedidos(brief), presupuesto)
-                  if corto else estructura_larga)
+    if clase:
+        partes.extend(_estructura_clase(_segundos_pedidos(brief), presupuesto,
+                                        opciones["anotaciones_voz"]))
+    else:
+        partes.extend(_estructura_corta(_segundos_pedidos(brief), presupuesto)
+                      if corto else estructura_larga)
     partes.extend([
         "",
         "== INSTRUCCION DE ESTA ITERACION ==",
@@ -872,7 +1099,7 @@ def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
             "Esto se SUMA a las indicaciones de arriba, no las sustituye: lo "
             "que piden ellas sigue valiendo.",
         ])
-    partes.extend(_seccion_lo_que_pide(etiquetas))
+    partes.extend(_seccion_lo_que_pide(etiquetas, clase=clase))
     partes.extend([
         "",
         "== REGLAS ==",
@@ -991,6 +1218,12 @@ def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
         + ("tramos de un video corto: el gancho, el caso y, si hace falta, el "
            "cierre. En este video salen dos o tres COMO MUCHO. "
            if corto else
+           f"las partes de una clase: la apertura con su mapa, las "
+           f"{secciones_de(_segundos_pedidos(brief))} de contenido, la "
+           f"comprobacion y el resumen. En esta clase son "
+           f"{secciones_de(_segundos_pedidos(brief)) + 3}, NI UNA MAS: cada una "
+           f"con su \"titulo_seccion\". "
+           if clase else
            "capitulos de un documental: el gancho, la entrada, quien lo hizo, que "
            "se llevaron, las consecuencias, el cierre. En un video de dos minutos "
            "salen cuatro o cinco; en uno de quince, ocho o diez COMO MUCHO. ")
@@ -1010,12 +1243,19 @@ def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
         "ya contaste. El guion AVANZA: cada bloque anade algo que el anterior "
         "no tenia. Si necesitas recordar un dato para lo que viene, recuerdalo "
         "en tres palabras y de pasada, nunca con el tono con el que se revela "
-        "algo por primera vez.",
+        "algo por primera vez."
+        + (" La UNICA excepcion es el resumen final de la clase, que repasa A "
+           "PROPOSITO lo aprendido, una frase por parte y sin presentarlo como "
+           "nuevo." if clase else ""),
         "13. EL GANCHO ES UNO Y VA AL PRINCIPIO. El tono de entrada --la "
         "promesa, la sorpresa, el «esto es mas grande de lo que parece»-- se "
         + ("usa en el primer bloque y no vuelve a aparecer: en un video corto "
            "lo siguiente ya es el caso (o la presentacion, si la hay). "
            if corto else
+           "usa en la apertura, con el objetivo, y no vuelve a aparecer. Volver "
+           "al objetivo en el resumen no es repetir el gancho: es cerrar lo que "
+           "se prometio, y se dice como algo ya conseguido. "
+           if clase else
            "usa en los dos primeros bloques y no vuelve a aparecer. ")
         + "A mitad de video ese tono no promete nada: repite, y se nota.",
         "14. El titulo es para el video, no para el guion: corto y concreto.",
@@ -1080,6 +1320,18 @@ def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
         # el ejemplo tambien se copia antes que la regla: en un corto, despues
         # del gancho no empieza un documental, empieza el caso
         ejemplo = ejemplo.replace("el documental.", "el caso.")
+    if clase:
+        # en una clase el ejemplo ensena la apertura con su objetivo y el
+        # titulo de cada seccion, que es lo que se copia antes que la regla
+        pausa = ('<break time=\\"900ms\\"/>' if opciones["anotaciones_voz"] else "")
+        ejemplo = ('{"titulo": "titulo del video", "bloques": [{"id": "B001", '
+                   '"texto": "para que sirve esta clase y el objetivo: al terminar '
+                   'sabras hacer esto.' + pausa + '", "abre_seccion": true, '
+                   '"titulo_seccion": "Lo que vas a aprender"}, '
+                   '{"id": "B002", "texto": "el mapa: primero esto, despues '
+                   'esto otro y al final aquello."}, '
+                   '{"id": "B003", "texto": "y aqui empieza la primera parte.", '
+                   '"abre_seccion": true, "titulo_seccion": "Primera parte"}]}')
     # LA CUENTA, OTRA VEZ Y AL FINAL. No es repetir la regla 3 por insistir: la
     # ULTIMA parte de un prompt es la que mas pesa --esta medido en este repo
     # con el feedback de un plano-- y la longitud es lo unico
@@ -1098,13 +1350,28 @@ def _instruccion(transcript, metadatos, brief, anterior, opciones, correcciones,
         f"frases enteras que no aporten un hecho nuevo, no acortes todas un "
         + (f"poco. Si te has quedado corto, desarrolla el caso que lo demuestra: "
            f"mas paso a paso, no mas temas. " if corto else
+           f"poco, y nunca quites los ejemplos ni la comprobacion. Si te has "
+           f"quedado corto, desarrolla los ejemplos de cada seccion, mas paso a "
+           f"paso, sin anadir partes nuevas. " if clase else
            f"poco. Si te has quedado corto, desarrolla los hechos del material. ")
         + f"Esta cuenta manda sobre cualquier otra cosa que te apetezca contar.",
     ])
     # Y LO QUE SE PIDIO, COMPROBADO AL FINAL por la misma razon que la cuenta:
     # lo ultimo del prompt es lo que mas pesa, y el fallo que esto arregla
     # (el angulo nombrado y no contado) se ve releyendo, no escribiendo.
-    if corto or "angulo" in etiquetas:
+    if clase:
+        partes.append("")
+        partes.append("Y RELEE ANTES DE ENTREGAR: ¿el objetivo dice algo que "
+                      "quien mira podra HACER? ¿el mapa nombra las partes en el "
+                      "orden en que salen? ¿cada seccion de contenido tiene su "
+                      "ejemplo concreto y su error comun o matiz? ¿la "
+                      "comprobacion pregunta, deja pensar y responde con el "
+                      "porque? ¿el resumen vuelve al objetivo? ¿cada seccion "
+                      "lleva su titulo_seccion? "
+                      + ("¿el angulo pedido esta contado como escena, paso a "
+                         "paso, o solo nombrado? " if "angulo" in etiquetas else "")
+                      + "Si algo falla, reescribe esos bloques antes de responder.")
+    elif corto or "angulo" in etiquetas:
         partes.append("")
         partes.append("Y RELEE ANTES DE ENTREGAR: "
                       + ("¿el angulo pedido esta contado como escena, paso a "
@@ -1243,7 +1510,11 @@ def _normalizar_bloques(datos):
                                # bloque (se presenta, cierra). Lo marca el
                                # redactor y lo lee el catalogo visual, que es
                                # quien lo pone en el plano.
-                               "personaje": bool(elemento.get("personaje"))})
+                               "personaje": bool(elemento.get("personaje")),
+                               # EL TITULO DE LA SECCION que abre este bloque,
+                               # solo en las clases (rama formato-clase): no se
+                               # locuta, va a los capitulos. Solo si viene.
+                               **_titulo_seccion(elemento)})
         else:
             raise RuntimeError(f"bloque de guion con forma inesperada: {elemento!r}")
 
@@ -1259,6 +1530,24 @@ def _normalizar_bloques(datos):
         for numero, bloque in enumerate(propuestos, start=1):
             bloque["id"] = f"B{numero:03d}"
     return propuestos
+
+
+def _titulo_seccion(elemento):
+    """{"titulo_seccion": ...} si el bloque trae uno con texto, o {}."""
+    # sin etiquetas ni «<>»: va a la descripcion de YouTube, que no los admite,
+    # y un modelo que acaba de escribir anotaciones de voz puede colarlas aqui
+    titulo = re.sub(r"<[^>]*>", " ", str(elemento.get("titulo_seccion") or ""))
+    titulo = " ".join(titulo.replace("<", " ").replace(">", " ").split())[:80]
+    return {"titulo_seccion": titulo} if titulo else {}
+
+
+def _secciones_del_guion(bloques, titulos):
+    """Las secciones de una clase: [{bloque, titulo}] por cada bloque que abre
+    una, en orden. El titulo es el que escribio el redactor para ese bloque; un
+    bloque que abre seccion sin titulo (anadido a mano, o el modelo lo olvido)
+    se queda con el titulo vacio y quien lo lea pone el suyo."""
+    return [{"bloque": b["id"], "titulo": titulos.get(b["id"], "")}
+            for b in bloques if b.get("abre_seccion")]
 
 
 def _aplicar_marcas(bloques, opciones, avisos=None, idioma="es"):
@@ -1361,18 +1650,26 @@ def _problemas(bloques, palabras, brief, opciones, idioma):
     # lo que no empuja la idea: «desarrolla mas los hechos» devolvia el segundo
     # intento al resumen que la estructura corta existe para evitar
     corto = es_corto(brief) and not opciones.get("guion_propio")
+    # Y EN UNA CLASE, crecer es desarrollar los ejemplos y recortar nunca es
+    # quitarlos: son lo que ensena (rama formato-clase)
+    clase = es_clase(brief, opciones)
     if minimo and palabras < minimo:
         motivos.append(f"el guion se queda en {palabras} palabras y el minimo de "
                        f"la horquilla son {minimo}: "
                        + ("desarrolla mas el caso que lo demuestra, paso a paso, "
                           "sin anadir temas" if corto else
+                          "desarrolla mas los ejemplos de cada seccion, paso a "
+                          "paso, sin anadir partes nuevas" if clase else
                           "desarrolla mas los hechos del material")
                        + reparto)
     if maximo and palabras > maximo:
         motivos.append(f"el guion se va a {palabras} palabras y el maximo de la "
                        f"horquilla son {maximo}: "
                        + ("recorta quitando lo que no empuja la idea, no el caso"
-                          if corto else "recorta sin perder hechos")
+                          if corto else
+                          "recorta lo que no sirve al objetivo, sin quitar los "
+                          "ejemplos ni la comprobacion" if clase else
+                          "recorta sin perder hechos")
                        + reparto)
 
     # Pasarse de pausas no se ve bloque a bloque, solo mirando el guion entero,
@@ -1705,6 +2002,8 @@ def _redactar(proyecto, params, avisar):
 
     avisos_marcas = list(datos.get("_avisos") or [])
     bloques = datos["_bloques"]
+    # los titulos de seccion, antes de que lo escrito a mano rehaga los bloques
+    titulos = {b["id"]: b["titulo_seccion"] for b in bloques if b.get("titulo_seccion")}
     # las ediciones a mano mandan sobre lo que acabe de escribir el modelo: el
     # humano ya vio ese bloque y lo corrigio, y perder su texto en la siguiente
     # pasada seria tirar su trabajo.
@@ -1782,6 +2081,14 @@ def _redactar(proyecto, params, avisar):
         # se pone.
         "cta": opciones.get("cta"),
     }
+    # LA CLASE Y SUS SECCIONES (rama formato-clase), solo cuando el guion se
+    # escribio como clase: de aqui salen los capitulos de YouTube y la pista de
+    # la portada de capitulo. En el documento y no en `salidas`, por lo mismo
+    # que `cta`: el sello del paso es su version y su firma, asi que esto no
+    # deja obsoleto nada. Un guion que no es de clase no lleva ninguna clave.
+    if es_clase(brief_doc, opciones):
+        documento["estructura"] = "clase"
+        documento["secciones"] = _secciones_del_guion(guion, titulos)
     comun.escribir_json(os.path.join(trabajo, "guion.json"), documento)
     comun.escribir_texto(
         os.path.join(trabajo, "guion.txt"),

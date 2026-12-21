@@ -75,6 +75,43 @@ SUBTITULOS = ("clasicos", "redes")
 MONTAJE_CORTOS = {"movimiento": "vivo", "subtitulos": "redes", "gancho": True,
                   "cifras": True, "barra": True}
 
+#: EL MONTAJE DE UNA CLASE (rama formato-clase, 17-12-2026): lo que se escribe
+#: en un video NUEVO largo con «Estructura del guion: clase», si el encargo no
+#: pide otro montaje. La idea es la misma que la de los cortos --que el video
+#: se mueva-- pero pensada para 5 a 25 minutos, y SIN UNA IMAGEN MAS:
+#:
+#:   movimiento «vivo»  el reencuadre parte en dos encuadres de la misma imagen
+#:                      cada plano de mas de 4,2 s: un corte nuevo cada pocos
+#:                      segundos sin pagar ninguna imagen. No «dinamico»: sus
+#:                      golpes de zoom y cortes secos cansan en veinte minutos.
+#:   cifras             la cifra que dice la voz salta en pantalla: en una clase
+#:                      es justo lo que hay que recordar.
+#:   barra              la barra de progreso: en un video largo, saber cuanto
+#:                      queda es lo que hace que no se abandone a la mitad.
+#:   subtitulos         NO se tocan: los de siempre (o los que traiga el
+#:                      estilo). Los de «redes» --palabra a palabra, grandes--
+#:                      son para un movil en vertical; en una clase de quince
+#:                      minutos tapan lo que se explica y cansan la vista (el
+#:                      principio de redundancia de Mayer: el mismo texto en
+#:                      pantalla y en la voz compite consigo mismo).
+#:   gancho             NO: el empujon del primer segundo es de los cortos.
+MONTAJE_CLASE = {"movimiento": "vivo", "cifras": True, "barra": True}
+
+
+def montaje_de_clase(montaje_actual):
+    """El montaje de un video nuevo de clase, ENCIMA del que ya tenga (el del
+    estilo, si trae uno). -> dict completo
+
+    Solo SUBE: un estilo que ya mueve en «dinamico» se queda en dinamico, y
+    los subtitulos, el gancho y la profundidad son los que ya hubiera."""
+    salida = normalizar_montaje(montaje_actual)
+    if salida["movimiento"] == "sobrio":
+        salida["movimiento"] = MONTAJE_CLASE["movimiento"]
+    salida["cifras"] = True
+    salida["barra"] = True
+    return salida
+
+
 #: Hasta aqui un video es corto (la misma cifra que `p3_guion.DURACION_CORTA_S`).
 DURACION_CORTA_S = 120
 

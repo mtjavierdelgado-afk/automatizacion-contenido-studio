@@ -5307,8 +5307,12 @@ button.tarjeta-proyecto.sin, button.tarjeta-proyecto.nuevo { padding: 14px; min-
 }
 .tarjeta-guion:hover:not(:disabled) { border-color: var(--acento); background: var(--hover); }
 .tarjeta-guion.abierta { border-color: var(--acento); box-shadow: 0 0 0 1px var(--acento) inset; }
-.cab-tarjeta-guion { gap: 6px; flex-wrap: nowrap; align-items: flex-start; justify-content: space-between; }
-.cab-tarjeta-guion .titulo-guion { font-size: 13.5px; line-height: 1.3; min-width: 0; overflow-wrap: anywhere; }
+/* El título manda: nunca baja de 12em de ancho, y las pastillas (⚠, el
+   estado del piloto) que no quepan a su lado bajan debajo. Con nowrap, una pastilla larga como
+   «⏳ ESPERA TU OK · IRÍA EL …» dejaba el título a una letra por línea (15-12-2026). */
+.cab-tarjeta-guion { gap: 4px 6px; flex-wrap: wrap; align-items: flex-start; justify-content: flex-start; }
+.cab-tarjeta-guion .titulo-guion { font-size: 13.5px; line-height: 1.3; flex: 1 1 12em; min-width: 0; overflow-wrap: break-word; }
+.cab-tarjeta-guion .pastilla { flex: 0 1 auto; max-width: 100%; white-space: normal; overflow-wrap: break-word; border-radius: 10px; }
 .tarjeta-guion .datos-guion, .tarjeta-guion .video-guion { overflow-wrap: anywhere; min-width: 0; }
 .pie-tarjeta-guion { gap: 6px 8px; }
 .pie-tarjeta-guion .chip-enlace { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5969,3 +5973,8 @@ a.boton.primario { background: var(--acento-relleno); color: var(--sobre-acento)
 .aprob-chip.aprob-cambios { color: var(--aviso-texto); background: var(--aviso-fondo); border-color: transparent; }
 .aprob-botones .etiqueta-campo { flex: 0 0 auto; }
 .aprob-botones select { width: auto; }
+
+/* Rama vidiq-portada (03-12-2026): la nota de vidIQ de la portada en YouTube */
+.portada-vidiq { display: flex; flex-direction: column; gap: 6px; padding: 10px; margin: 8px 0;
+  border: 1px solid var(--linea); border-radius: 10px; }
+.portada-vidiq h4 { margin: 0; }

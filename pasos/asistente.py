@@ -160,6 +160,11 @@ HERRAMIENTAS_VETADAS = ("Bash", "Write", "Edit", "MultiEdit", "NotebookEdit",
 #: Carpetas y ficheros que un Read no puede abrir, relativos a la raiz.
 CARPETAS_VETADAS = ("secretos",)
 FICHEROS_VETADOS = ("**/.env", "**/claves.json", "**/.credentials.json")
+#: Carpetas del SISTEMA con claves, fuera del Estudio. `claude-modo` (el modo
+#: temporal con clave de API de Anthropic, 11-12-2026) guarda la clave en
+#: /etc/claude-code-studio, legible por el usuario del servicio porque el CLI la
+#: lee con `apiKeyHelper`; el asistente no tiene por que poder leerla.
+CARPETAS_SISTEMA_VETADAS = ("/etc/claude-code-studio",)
 
 #: Cuantas charlas se recuerdan y cuanto vive una sin que nadie le hable. Viven
 #: en memoria a proposito: recargar la pagina tiene que reencontrar la charla,
@@ -319,6 +324,8 @@ def vetos_de_lectura(raiz=None):
         regla = f"Read(//{carpeta.lstrip('/')}/**)"
         if regla not in reglas:
             reglas.append(regla)
+    for carpeta in CARPETAS_SISTEMA_VETADAS:
+        reglas.append(f"Read(//{carpeta.lstrip('/')}/**)")
     for fichero in FICHEROS_VETADOS:
         reglas.append(f"Read({fichero})")
         reglas.append(f"Read(//{fichero})")

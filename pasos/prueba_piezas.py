@@ -5740,6 +5740,31 @@ def prueba_montaje_movimiento():
     for c in p7_callouts.cifras_clave(ochenta, "es"):
         ok(0 <= c["desde"] <= c["hasta"], "la cifra lleva su tiempo dentro del plano")
 
+    titulo("cifras: sin idioma, «noventa a ciento veinte» no se suma (D2, 15-12-2026)")
+    d2 = escena_de("Necesitas de noventa a ciento veinte centímetros libres alrededor.")
+    for idi in (None, "es-419", "spa", "Español"):
+        igual([c["texto"] for c in p7_callouts.cifras_clave(d2, idi)], ["90–120 cm"],
+              f"idioma {idi!r}: sale 90–120 cm, nunca 211")
+    igual(lee("noventa a ciento veinte"), [90.0, 120.0],
+          "sin idioma ni palabras vacías, la «a» inglesa no vale 1 entre cifras castellanas")
+    igual([t for _i, _n, t in medios.cifras_dichas("de noventa a ciento veinte".split(), None)],
+          ["90", "120"], "y el subtítulo dice 90 y 120")
+    for frase, valor in (("a hundred people", 100.0), ("twenty eight", 28.0)):
+        igual(lee(frase), [valor], f"«{frase}» en inglés sigue igual")
+    igual([c["texto"] for c in p7_callouts.cifras_clave(escena_de("it costs a hundred dollars"), None)],
+          ["$100"], "la guarda deja pasar «a hundred»: ahí la «a» es la cifra")
+    igual([c["texto"] for c in p7_callouts.cifras_clave(
+        escena_de("from ninety to a hundred centimeters"), "en")], ["90–100 cm"],
+        "y el rango inglés con «a hundred» sale entero")
+    igual(lee("from ninety to one hundred and twenty"), [90.0, 120.0],
+          "el rango inglés tampoco se suma")
+    falso = {"narracion": "noventa a ciento veinte centimetros", "t_in": 0,
+             "marcas": [[i * 0.3, i * 0.3 + 0.3] for i in range(4)]}
+    import unittest.mock as _mock
+    with _mock.patch.object(medios, "cifras_en", return_value=[(0, 3, "211")]):
+        igual(p7_callouts.cifras_clave(falso, None), [],
+              "guarda: una cifra que se traga una «a» de rango no sale en pantalla")
+
     titulo("barra: va de lo pasado a lo pasado al acabar el plano")
     barra = p7_callouts.fragmento_barra(0.25, 0.5, 4.0, (1080, 1920), {})
     ok('from="270.0"' in barra and 'to="540.0"' in barra and 'dur="4.000s"' in barra,

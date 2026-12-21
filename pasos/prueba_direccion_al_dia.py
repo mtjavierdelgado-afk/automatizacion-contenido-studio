@@ -301,6 +301,33 @@ def prueba_sin_personas():
        "la continuidad de un video sin personas pide dejar fuera a la gente del plano anterior")
     frase = P6.frase_de_referencia(2, {"papel": "continuidad", "mismo_set": True}, modo="foto")
     ok("who is in frame" in frase, "sin el param, la frase de siempre")
+    E = P6.encuadres
+    casos = {
+        "Seen from above, three lamps lie in an evenly spaced row": "sg_picado",
+        "Low view across the oak floor: under the frosted flush-mount": "sg_bajo",
+        "Wide from the doorway corner: the slim uplighter": "sg_general",
+        "Detail at the foot of the uplighter: its round base": "sg_detalle",
+        "Sharp in the foreground, a plain white wall switch": "sg_primer_termino",
+        "the plant's leaves silhouetted against the window": "sg_contraluz",
+        "Overhead the bare bulb glares from the ceiling centre.": "",
+    }
+    for texto, quiere in casos.items():
+        ok(E.carta_por_direccion(texto) == quiere, f"la direccion pide {quiere or 'nada'}: {texto[:30]}")
+    ok(E.carta_de("S001", [], 0, "sg_picado", sin_gente=True)["id"] == "sg_picado",
+       "la carta pedida por la direccion se respeta en la escalera sin gente")
+    escenas = [{"id": "S001", "narracion": "a"}, {"id": "S002", "narracion": "b"}]
+    pp = {"sin_personas": True, "estilo": {"modo": "foto"}, "unidades": {
+        "escena:S001": {"direccion": "Seen from above, the lamps in a row."},
+        "escena:S002": {"direccion": "Wide from the doorway corner.", "carta": "sg_detalle"}}}
+    P6._asignar_cartas(escenas, pp)  # noqa: SLF001
+    ok(escenas[0]["carta"] == "sg_picado", "el plano toma la carta que dice su direccion")
+    ok(escenas[1]["carta"] == "sg_detalle", "una carta puesta a mano sigue mandando")
+    luz = P6._prompt_completo({"id": "S1", "prompt": "x", "luz": "night, bare bulb", "sin_personas": True,  # noqa: SLF001
+                               "direccion": "The bulb is off."}, [], {"modo": "foto"})
+    ok("the scene description wins" in luz and "must not drift" not in luz,
+       "sin personas y con direccion: la luz del plano gana a la del bloque")
+    luz = P6._prompt_completo({"id": "S1", "prompt": "x", "luz": "night, bare bulb"}, [], {"modo": "foto"})  # noqa: SLF001
+    ok("must not drift" in luz, "sin el param, la linea de luz de siempre")
     normal = {"id": "S001", "narracion": "hola", "encuadre": "x", "direccion": "The bulb glows warm."}
     ok(not P6._prompt_visual(dict(normal), {}, {"sets": {}, "componentes": {}}).endswith(  # noqa: SLF001
         P6.SIN_PERSONAS), "sin el ajuste el prompt no cambia")

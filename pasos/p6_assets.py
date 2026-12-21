@@ -1210,7 +1210,16 @@ def _asignar_cartas(escenas, p, texto=""):
                              or "") for e in escenas}
     if sin_personas(p):
         # SIN PERSONAS (rama direccion-al-dia): su escalera y nada mas. Ver
-        # `encuadres.ESCALERA_SIN_GENTE` y `_prompt_visual`.
+        # `encuadres.ESCALERA_SIN_GENTE` y `_prompt_visual`. Y si la direccion
+        # del plano ya dice el encuadre, esa carta (`carta_por_direccion`): una
+        # carta a mano sigue mandando.
+        for escena in escenas:
+            if forzadas.get(escena["id"]):
+                continue
+            ajustes = {} if escena.get("linea_gv") else _ajustes_unidad(p, f"escena:{escena['id']}")
+            pedida = encuadres.carta_por_direccion(direccion_vigente(ajustes, escena))
+            if pedida:
+                forzadas[escena["id"]] = pedida
         cartas = encuadres.repartir(
             escenas, semilla=p.get("semilla", 0),
             forzadas={k: v for k, v in forzadas.items() if v}, sin_gente=True)
@@ -3612,7 +3621,16 @@ def _prompt_completo(escena, referencias, estilo, feedback="", idioma="",
                           + descrito)
     if escena.get("prompt"):
         lineas.append(f"Scene: {escena['prompt']}.")
-    if escena.get("luz"):
+    if escena.get("luz") and escena.get("sin_personas") and escena.get("direccion"):
+        # LA LUZ DEL BLOQUE NO PISA A LA DEL PLANO (rama direccion-al-dia). La
+        # luz es del bloque entero, y la direccion de un plano puede apagar el
+        # foco y encender las lamparas a mitad de bloque: con «mandatory» el
+        # generador recibia las dos ordenes. Solo en un video sin personas por
+        # ahora, para no mover el prompt de los videos hechos (regla 1).
+        lineas.append(f"Time of day and lighting: {escena['luz']}. Keep this "
+                      f"time of day; where the scene description above says "
+                      f"which lights are on or off, the scene description wins.")
+    elif escena.get("luz"):
         lineas.append(f"Time of day and lighting: {escena['luz']}. This is "
                       f"mandatory and must not drift from the previous shot.")
     lineas.append(ULTIMA_PALABRA_ROTULOS_FOTO if foto else ULTIMA_PALABRA_ROTULOS)

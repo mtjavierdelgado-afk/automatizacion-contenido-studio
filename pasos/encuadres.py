@@ -325,6 +325,37 @@ ESCALERA_SIN_GENTE = (
 POR_ID_SIN_GENTE = {carta["id"]: carta for carta in ESCALERA_SIN_GENTE}
 
 
+#: LA CARTA QUE YA DICE LA DIRECCION (rama direccion-al-dia, 21-12-2026). En la
+#: clase de la sala, 71 planos: la direccion pedia «visto desde arriba» y el
+#: sorteo le ponia «a ras de suelo»; «plano abierto desde la puerta» con
+#: «detalle». El generador recibia dos ordenes contrarias y elegia una al azar.
+#: Si la direccion ya dice el encuadre, la carta es esa. Por orden: la primera
+#: que casa gana (el contraluz antes que el picado: «silueta vista desde
+#: arriba» es un contraluz).
+CARTA_POR_DIRECCION = (
+    ("sg_contraluz", r"\b(silhouett\w*|backlit|back-lit|against the (bright )?window|against the light)\b"),
+    ("sg_picado", r"\b(seen from above|from above|top-down|overhead view|bird'?s[- ]eye|high[- ]angle|looking down)\b"),
+    ("sg_bajo", r"\b(low view|low angle|low-angle|looking up|from the floor|floor level|from near the floor)\b"),
+    ("sg_general", r"\b(wide|whole room|entire room|from the doorway|establishing)\b"),
+    ("sg_detalle", r"\b(close[- ]up|close detail|detail (at|of|on)|macro|tight on)\b"),
+    ("sg_primer_termino", r"\b(sharp in the foreground|large and sharp|in the foreground, sharp|foreground:)"),
+    ("sg_frontal", r"\b(straight[- ]on|frontal|head[- ]on|face[- ]on|square to the wall)\b"),
+    ("sg_medio", r"\b(medium shot|at seat height|cropped to|at eye level)\b"),
+)
+
+
+def carta_por_direccion(texto):
+    """El id de la carta sin gente que pide la direccion de un plano, o "".
+    Solo para la escalera sin gente: es la que tiene una carta por encuadre."""
+    t = " ".join(str(texto or "").split()).lower()
+    if not t:
+        return ""
+    for cid, patron in CARTA_POR_DIRECCION:
+        if re.search(patron, t):
+            return cid
+    return ""
+
+
 def escalera_de(modo="ilustracion"):
     """La escalera de cartas de ese modo de imagen. -> tupla de cartas
 

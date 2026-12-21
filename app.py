@@ -20124,7 +20124,10 @@ def _opciones_al_crear(ctx, preset_id, opciones):
                                    "aprobado": False, "visuales": visuales,
                                    # rama parrilla-estados (03-11): solo en los videos
                                    # creados desde hoy; los de antes no ganan ninguna clave
-                                   "sin_sorteo": True}
+                                   "sin_sorteo": True,
+                                   # rama corte-por-escenas (21-12): cada escena corta
+                                   # su propio tramo de voz (pasos/corte_escenas.py)
+                                   "corte_escenas": True}
         estados_p = gv.normalizar_estados(opciones.get("estados"))
         if estados_p:
             cambios["guion_visual"]["estados"] = estados_p

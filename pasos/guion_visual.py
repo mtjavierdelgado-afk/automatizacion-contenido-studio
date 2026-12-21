@@ -161,6 +161,10 @@ def normalizar(crudo, bloques_validos=None):
         salida["estados"] = estados
     if crudo.get("sin_sorteo") is True:
         salida["sin_sorteo"] = True
+    # rama corte-por-escenas (21-12): cada escena de la Parrilla corta su propio
+    # tramo de voz. Solo en los videos creados desde entonces (regla 1)
+    if crudo.get("corte_escenas") is True:
+        salida["corte_escenas"] = True
     return salida
 
 

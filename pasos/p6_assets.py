@@ -2870,6 +2870,15 @@ def _con_direccion(base, escena):
     linea = " ".join(str(escena.get("direccion") or "").split())
     if not linea:
         return base
+    if escena.get("sin_personas") and linea.upper().startswith(MARCA_OTRO_SITIO):
+        # LA MARCA ES PARA NOSOTROS, NO PARA EL GENERADOR (rama
+        # direccion-al-dia): ya ha hecho su trabajo al callar el sitio del
+        # tramo, y en el prompt era una orden en castellano que nadie le explica
+        # (y un texto que puede acabar rotulado). Solo en videos sin personas,
+        # para no mover la firma de las imagenes ya pagadas (regla 1).
+        linea = linea[len(MARCA_OTRO_SITIO):].strip()
+        if not linea:
+            return base
     return _unir(base, linea)
 
 

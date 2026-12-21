@@ -337,6 +337,44 @@ def prueba_sin_personas():
         P6.SIN_PERSONAS), "sin el ajuste el prompt no cambia")
 
 
+def prueba_marca_otro_sitio():
+    """«EN OTRO SITIO:» calla el sitio del tramo y no llega al generador."""
+    esc = {"id": "S061", "direccion": "EN OTRO SITIO: A study with a desk lamp.", "sin_personas": True}
+    linea = P6._con_direccion("A living room", esc)  # noqa: SLF001
+    ok("EN OTRO SITIO" not in linea and "A study with a desk lamp." in linea,
+       "sin personas: la marca se quita y queda la descripcion")
+    esc.pop("sin_personas")
+    ok("EN OTRO SITIO:" in P6._con_direccion("A living room", esc),  # noqa: SLF001
+       "sin el ajuste, el prompt de siempre (regla 1)")
+
+
+def prueba_parrilla_estilo():
+    """«Estilo: <nombre>» en el guion elige el estilo del video (y del piloto)."""
+    import parrilla as PAR  # noqa: PLC0415
+    guion = ("C01 — Prueba\nUso: exacto\nEstilo: Interiores de noche\n\n"
+             "ESCENA 1\nVoz: Hola sala.\nVisual: The empty room.\n")
+    leido = PAR.leer_guion(guion)
+    ok(leido.get("estilo_pedido") == "Interiores de noche", "«Estilo:» se apunta con su nombre")
+    ok("estilo_pedido" not in PAR.leer_guion(guion.replace("Estilo: Interiores de noche\n", "")),
+       "sin la linea, nada")
+    ok("estilo_pedido" not in PAR.leer_guion(guion.replace(
+        "Interiores de noche", "… (opcional: el nombre del estilo)")), "la plantilla sin rellenar no cuenta")
+    try:
+        import app as servidor  # noqa: PLC0415
+    except ImportError as fallo:
+        print(f"  (omitida la parte del servidor: falta {fallo.name})")
+        return
+    estilos = [{"id": "pr1", "nombre": "Interiores de día"}, {"id": "pr2", "nombre": "Interiores de noche"},
+               {"id": "pr3", "nombre": "Repetido"}, {"id": "pr4", "nombre": "repetido"}]
+    elige = lambda texto: servidor._estilo_del_guion({"leido": {"estilo_pedido": texto}}, estilos)  # noqa: E731,SLF001
+    ok(elige("interiores DE NOCHE") == "pr2", "por nombre, sin mirar mayusculas")
+    ok(elige("Interiores de dia") == "pr1", "ni tildes")
+    ok(elige("pr2") == "pr2", "tambien por id")
+    ok(elige("Otro") == "", "un nombre que no existe no elige nada")
+    ok(elige("Repetido") == "", "dos estilos con el mismo nombre: no se adivina")
+    ok(servidor._estilo_del_guion({"leido": {}}, estilos) == "", "sin la linea, nada")  # noqa: SLF001
+
+
 def prueba_parrilla_personas():
     """«Personas: no» en el guion de la Parrilla llega al video nuevo."""
     import tempfile  # noqa: PLC0415
@@ -383,7 +421,9 @@ def main():
     prueba_sin_personas()
     prueba_al_dia()
     prueba_personas()
+    prueba_marca_otro_sitio()
     prueba_parrilla_personas()
+    prueba_parrilla_estilo()
     print(f"\n{_cuenta[0]} comprobaciones, {len(_fallos)} fallos")
     sys.exit(1 if _fallos else 0)
 

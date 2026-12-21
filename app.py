@@ -23258,11 +23258,51 @@ def parrilla_olvidar_trabajo(tid: str, peticion: Request):
     return {"ok": True}
 
 
+def _normal_estilo(texto):
+    import unicodedata  # noqa: PLC0415
+    t = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode()
+    return " ".join(t.lower().split())
+
+
+def _estilo_del_guion(guion, estilos):
+    """El id del estilo que pide la linea «Estilo:» del guion, o "" (rama
+    direccion-al-dia, 21-12-2026). `estilos` es [{id, nombre}]. Vale el id o el
+    nombre, sin mirar mayusculas ni tildes; si dos estilos se llaman igual, no
+    se elige ninguno (adivinar seria pagar un video con el estilo equivocado)."""
+    pedido = str(((guion or {}).get("leido") or {}).get("estilo_pedido") or "").strip()
+    if not pedido:
+        return ""
+    for e in estilos:
+        if e.get("id") == pedido:
+            return e["id"]
+    casan = [e["id"] for e in estilos if _normal_estilo(e.get("nombre")) == _normal_estilo(pedido)]
+    return casan[0] if len(casan) == 1 else ""
+
+
+def _con_estilo_del_guion(guion, peticion):
+    """El guion como lo ve la pantalla: con «Estilo:» resuelto, ese estilo es el
+    que sale elegido (y el que usa el piloto); si no se encuentra, un aviso."""
+    pedido = str(((guion or {}).get("leido") or {}).get("estilo_pedido") or "").strip()
+    if not pedido:
+        return guion
+    estilo = _estilo_del_guion(guion, _estilos_para_parrilla(peticion))
+    if estilo:
+        guion["estilo"] = estilo
+    else:
+        aviso = (f"«Estilo: {pedido}» no es ningún estilo del Studio (o hay dos con ese "
+                 "nombre): elige el estilo a mano")
+        for enc in guion.get("encargo") or []:
+            if isinstance(enc, dict):
+                enc.setdefault("avisos", []).append(aviso)
+    return guion
+
+
 @app.get("/api/parrilla/proyectos/{cid}/guiones/{gid}")
 def parrilla_guion(cid: str, gid: str, peticion: Request):
     """Un guion entero: el texto, lo leído y lo que iría al Encargo."""
     cid = _proyecto_parrilla(cid, peticion)
-    return _por_parrilla(_parrilla().leer, raiz_proyectos(), cid, gid)
+    return _con_estilo_del_guion(
+        _por_parrilla(_parrilla().leer, raiz_proyectos(), cid, gid), peticion)
 
 
 @app.put("/api/parrilla/proyectos/{cid}/guiones/{gid}")
@@ -23270,7 +23310,8 @@ def parrilla_guardar_guion(cid: str, gid: str, peticion: Request,
                            cuerpo: dict = Body(default=None)):
     """{texto?, uso?, formato?, duracion_s?, estado?} -> el guion."""
     cid = _proyecto_parrilla(cid, peticion)
-    return _por_parrilla(_parrilla().guardar_guion, raiz_proyectos(), cid, gid, _cuerpo(cuerpo))
+    return _con_estilo_del_guion(_por_parrilla(
+        _parrilla().guardar_guion, raiz_proyectos(), cid, gid, _cuerpo(cuerpo)), peticion)
 
 
 @app.delete("/api/parrilla/proyectos/{cid}/guiones/{gid}")
@@ -25168,6 +25209,15 @@ def _auto_estilos():
             for f in fichas if f.get("id")}
 
 
+def _auto_nombres_estilos():
+    """{id_estilo: nombre} de TODOS los estilos (para leer «Estilo:» del guion)."""
+    try:
+        fichas = ((_presets().listar().get("presets") or {}).get("canal")) or []
+    except Exception:                                       # noqa: BLE001
+        return {}
+    return {f.get("id"): f.get("nombre") or f.get("id") for f in fichas if f.get("id")}
+
+
 def _auto_enlace(vid):
     base = TELEGRAM.base_url() if TELEGRAM is not None else ""
     return f"{base}/aprobar.html?video={vid}" if base else ""
@@ -25687,7 +25737,11 @@ def _auto_programar(raiz, cid, cfg, ahora_):
     estilos = _auto_estilos()
     estilo = ""
     propio = str(guion.get("estilo") or "")
-    if propio and propio in estilos:
+    # «Estilo:» escrito en el guion manda (rama direccion-al-dia)
+    del_texto = _estilo_del_guion(guion, [{"id": k, "nombre": v} for k, v in _auto_nombres_estilos().items()])
+    if del_texto and del_texto in estilos:
+        estilo = del_texto
+    elif propio and propio in estilos:
         estilo = propio
     elif cfg.get("estilo"):
         estilo = cfg["estilo"]

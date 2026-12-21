@@ -32826,6 +32826,8 @@ async function guardarGuionParrilla(cambios) {
     PAR.guion = await pedir(rutaProyectoParrilla(`/guiones/${encodeURIComponent(PAR.guion.id)}`),
       { method: 'PUT', cuerpo: cambios });
     if ('texto' in cambios) PAR.borradorTexto = null;
+    // «Estilo:» escrito en el guion: el servidor lo resuelve y sale elegido (direccion-al-dia)
+    if ('texto' in cambios && ((PAR.guion.leido || {}).estilo_pedido) && PAR.guion.estilo) PAR.estiloElegido = PAR.guion.estilo;
     toast('guardado');
     await cargarParrilla(true);
   } catch (e) {

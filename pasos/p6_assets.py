@@ -3151,12 +3151,20 @@ def frase_de_referencia(indice, ref, modo="ilustracion"):
                   "recognises it instantly as the same place. Match its "
                 + ("palette, colour grading and lighting. " if foto else
                    "palette, line weight and lighting. ")
-                + "Everything else comes from the scene description below, and "
-                  "this is a DIFFERENT MOMENT of the story, not the same one "
-                  "from another camera: what is in the foreground, who is in "
-                  "frame, what they are doing and what the shot is about are "
-                  "whatever that description says, even when none of it appears "
-                  "in this image. Do NOT reuse its composition, framing, "
+                + ("Everything else comes from the scene description below, and "
+                   "this is a DIFFERENT MOMENT of the story, not the same one "
+                   "from another camera: what is in the foreground and what the "
+                   "shot is about are whatever that description says. If that "
+                   "image shows any person, hand or figure, leave every one of "
+                   "them out: this shot has no people. Do NOT reuse its "
+                   "composition, framing, "
+                   if ref.get("sin_personas") else
+                   "Everything else comes from the scene description below, and "
+                   "this is a DIFFERENT MOMENT of the story, not the same one "
+                   "from another camera: what is in the foreground, who is in "
+                   "frame, what they are doing and what the shot is about are "
+                   "whatever that description says, even when none of it appears "
+                   "in this image. Do NOT reuse its composition, framing, ")
                 + ("staging or poses, and never reproduce it with a small "
                    "change." if foto else
                    "staging or character poses, and never redraw it with a small "
@@ -3559,6 +3567,8 @@ def _prompt_completo(escena, referencias, estilo, feedback="", idioma="",
                                                         (escena or {}).get("luz"),
                                                         feedback) if t))
               if foto else reglas.bloque_prompt("prompt_imagen"))
+    if bloque and (escena or {}).get("sin_personas"):
+        bloque = _sin_reglas_de_personas(bloque, reglas, "foto" if foto else "ilustracion")
     if bloque:
         lineas.append(bloque)
     # CUAL es el idioma del video. La POLITICA --que lo que la produccion
@@ -5283,6 +5293,8 @@ def _referencias_escena(escena, plan, dirs, p, cache, hechas, anteriores=None,
         if escena.get("set") and anterior.get("set") == escena.get("set"):
             ficha["mismo_set"] = True
             ficha["desde"] = anterior.get("camara") or ""
+        if escena.get("sin_personas"):
+            ficha["sin_personas"] = True
         referencias.append(ficha)
     # LAS DE LA NOTA VAN LAS ULTIMAS, pegadas al bloque de feedback --que es lo
     # ultimo del prompt y la posicion mas fuerte-- y detras de las de
@@ -6563,6 +6575,28 @@ def _laminas_que_van(p, escena):
         sin_gente = [r for r in rutas if _eje_de_lamina(r) not in ("cara", "cuerpos")]
         rutas = sin_gente or rutas
     return [os.path.basename(r) for r in rutas]
+
+
+#: Las reglas de la casa que solo hablan de COMO salen las personas. En un
+#: video sin personas sobran, y peor: «everyone in the frame is an ordinary
+#: person» y «every visible hand» le recuerdan al generador que meta gente.
+REGLAS_DE_PERSONAS = ("foto-gente-real-sin-posar", "foto-manos-reales")
+
+
+def _sin_reglas_de_personas(bloque, reglas, modo):
+    """El bloque de reglas sin las de personas, y la exposicion de la luz sin
+    «for skin tones» (rama direccion-al-dia)."""
+    try:
+        textos = [r.get("regla") or "" for r in (reglas.cargar(modo) or {}).get("reglas") or []
+                  if r.get("id") in REGLAS_DE_PERSONAS]
+    except Exception:  # noqa: BLE001 -- sin poder leerlas, el bloque tal cual
+        textos = []
+    for texto in textos:
+        if texto:
+            bloque = bloque.replace(texto, "")
+    bloque = bloque.replace("Exposure is set for skin tones.",
+                            "Exposure is set for the room's midtones.")
+    return re.sub(r"\s{2,}", " ", bloque).strip()
 
 
 def simular_prompts(proyecto, params, solo=None):

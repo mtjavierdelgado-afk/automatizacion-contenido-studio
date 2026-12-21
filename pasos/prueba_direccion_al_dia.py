@@ -288,6 +288,19 @@ def prueba_sin_personas():
        == ["interior_bcc1b5b028.png"], "la simulacion dice las mismas laminas")
     ok(len(P6._laminas_que_van({"estilo": {"referencias": refs}}, {})) == 3,  # noqa: SLF001
        "sin el param van todas, como siempre")
+    reglas = P6.medios.motor("reglas/reglas.py")
+    bloque = reglas.bloque_prompt("prompt_imagen", modo="foto", contexto="")
+    limpio = P6._sin_reglas_de_personas(bloque, reglas, "foto")  # noqa: SLF001
+    ok("REAL PEOPLE" in bloque and "REAL PEOPLE" not in limpio and "HANDS ARE" not in limpio,
+       "sin personas: fuera las reglas de gente y de manos")
+    ok("skin tones" not in limpio and "NO THIRD-PARTY BRANDING" in limpio,
+       "y la luz ya no se expone para la piel; las demas reglas siguen")
+    frase = (P6.frase_de_referencia(2, {"papel": "continuidad", "mismo_set": True,
+                                                "sin_personas": True}, modo="foto"))
+    ok("who is in frame" not in frase and "leave every one of them out" in frase,
+       "la continuidad de un video sin personas pide dejar fuera a la gente del plano anterior")
+    frase = P6.frase_de_referencia(2, {"papel": "continuidad", "mismo_set": True}, modo="foto")
+    ok("who is in frame" in frase, "sin el param, la frase de siempre")
     normal = {"id": "S001", "narracion": "hola", "encuadre": "x", "direccion": "The bulb glows warm."}
     ok(not P6._prompt_visual(dict(normal), {}, {"sets": {}, "componentes": {}}).endswith(  # noqa: SLF001
         P6.SIN_PERSONAS), "sin el ajuste el prompt no cambia")

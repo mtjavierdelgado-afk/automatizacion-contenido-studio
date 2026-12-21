@@ -6552,3 +6552,72 @@ def sitios_previstos(proyecto, params, escenas):
     _, _, _, meta = _palabras_narracion(proyecto, p)
     _tramos_de_beats(catalogo, meta)
     return [(beat or {}).get("set") for beat in _beats_por_escena(escenas, catalogo)]
+
+
+def _laminas_que_van(p, escena):
+    """Los nombres de las laminas de estilo que entran en el mosaico de este
+    plano (el mismo filtro que `_referencias_estilo`). Solo para mirar."""
+    rutas = [r for r in medios.reubicar_todas(p["estilo"].get("referencias"))
+             if os.path.exists(r)]
+    if escena.get("sin_personas"):
+        sin_gente = [r for r in rutas if _eje_de_lamina(r) not in ("cara", "cuerpos")]
+        rutas = sin_gente or rutas
+    return [os.path.basename(r) for r in rutas]
+
+
+def simular_prompts(proyecto, params, solo=None):
+    """LOS PROMPTS TAL COMO LOS RECIBIRIA EL GENERADOR, SIN PAGAR NADA (rama
+    direccion-al-dia, 21-12-2026, a peticion del dueño: «simular o recrear tus
+    prompts para asegurar que estan bien» antes de gastar).
+
+    Corta igual que la tanda (`planificar`), arma las referencias con las mismas
+    funciones y el prompt con `_prompt_completo`. No escribe en el proyecto: la
+    cache de referencias va a una carpeta temporal que se borra. La continuidad
+    se apoya en las imagenes que ya hay en la version activa (en la tanda de
+    verdad seran las nuevas). -> [{id, frase, carta, prompt, referencias}]
+    """
+    import shutil      # noqa: PLC0415
+    import tempfile    # noqa: PLC0415
+    p = _con_defectos(params)
+    plan = planificar(proyecto, p)
+    ruta_plan = medios.salida_de(proyecto, "assets", claves=("plan",),
+                                 patrones=(r"plan\.json",)) or ""
+    activa = os.path.dirname(ruta_plan) if ruta_plan else proyecto.ruta_trabajo("assets", crear=False)
+    temporal = tempfile.mkdtemp(prefix="simular_prompts_")
+    try:
+        dirs = {
+            "sets": os.path.join(activa, "assets", "sets"),
+            "reparto": os.path.join(activa, "assets", "reparto"),
+            "componentes": os.path.join(activa, "assets", "componentes"),
+            "cabeceras": os.path.join(activa, "assets", "cabeceras"),
+            "escenas": os.path.join(activa, "escenas"),
+            "cache": temporal,
+        }
+        dirs["espacio_fijo"] = ruta_imagen_del_espacio(proyecto, p)
+        dirs["bases"] = rutas_de_bases(proyecto, p)
+        salida = []
+        for escena in plan.get("escenas") or []:
+            if solo and escena.get("id") not in solo:
+                continue
+            try:
+                refs = _referencias_escena(escena, plan, dirs, p, temporal, {})
+                prompt = _prompt_completo(escena, refs, p["estilo"],
+                                          idioma=plan.get("idioma") or "",
+                                          formato=plan.get("formato") or "",
+                                          fichas_reparto=plan.get("assets"))
+            except Exception as fallo:  # noqa: BLE001 -- se dice, no se esconde
+                refs, prompt = [], f"(no se pudo armar: {fallo})"
+            salida.append({
+                "id": escena.get("id"),
+                "frase": escena.get("narracion_imagen") or escena.get("narracion") or "",
+                "carta": escena.get("carta") or "",
+                "sin_personas": bool(escena.get("sin_personas")),
+                "prompt": prompt,
+                "referencias": [{"papel": r.get("papel") or "",
+                                 "nombre": r.get("nombre") or os.path.basename(r.get("ruta") or "")}
+                                for r in refs],
+                "laminas_de_estilo": _laminas_que_van(p, escena),
+            })
+        return salida
+    finally:
+        shutil.rmtree(temporal, ignore_errors=True)

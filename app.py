@@ -8896,6 +8896,18 @@ def _ficha_descripciones(ctx, plan=None):
     return ficha
 
 
+@app.get("/api/proyectos/{pid}/planos/prompts")
+async def simular_prompts_de_planos(pid: str, solo: str = ""):
+    """Los prompts de cada plano tal como los recibiria el generador, sin pagar
+    ni escribir nada (rama direccion-al-dia). `solo=S001,S002` para unos pocos."""
+    ctx = await _en_hilo(contexto, pid)
+    ids = [x.strip() for x in (solo or "").split(",") if x.strip()] or None
+    p6 = PASOS_MODULOS.p6_assets
+    planos = await _en_hilo(p6.simular_prompts, ctx.proyecto,
+                            ctx.estado.params("assets") or {}, ids)
+    return {"planos": planos, "total": len(planos)}
+
+
 @app.get("/api/proyectos/{pid}/planos/descripciones")
 def leer_descripciones_planos(pid: str):
     """Lo que se pidió dibujar en cada plano, en español. -> la ficha"""

@@ -284,6 +284,10 @@ def prueba_sin_personas():
        "sin personas: la cara y los cuerpos del estilo no se adjuntan")
     ok(salida and salida[0]["ruta"].endswith("interior_bcc1b5b028.png"),
        "queda la lamina del interior")
+    ok(P6._laminas_que_van({"estilo": {"referencias": refs}}, {"sin_personas": True})  # noqa: SLF001
+       == ["interior_bcc1b5b028.png"], "la simulacion dice las mismas laminas")
+    ok(len(P6._laminas_que_van({"estilo": {"referencias": refs}}, {})) == 3,  # noqa: SLF001
+       "sin el param van todas, como siempre")
     normal = {"id": "S001", "narracion": "hola", "encuadre": "x", "direccion": "The bulb glows warm."}
     ok(not P6._prompt_visual(dict(normal), {}, {"sets": {}, "componentes": {}}).endswith(  # noqa: SLF001
         P6.SIN_PERSONAS), "sin el ajuste el prompt no cambia")

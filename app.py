@@ -17153,8 +17153,17 @@ def duplicar_preset_light(preset_id: str, cuerpo: dict = Body(default=None)):
                                                   os.path.basename(una)))
             except OSError:
                 pass
+    # LA COPIA SE QUEDA EN EL PROYECTO DEL ORIGINAL (21-12, rama
+    # direccion-al-dia): sin esto salia sin proyecto y no aparecia donde se
+    # duplico («aun no veo el estilo creado en el proyecto Diseño»)
+    cid_origen = CLIENTES.cliente_de(raiz_proyectos(), preset_id)
+    if cid_origen:
+        try:
+            CLIENTES.asignar(raiz_proyectos(), nueva["id"], cid_origen)
+        except Exception:                                   # noqa: BLE001
+            pass
     # LA COPIA NO SE LLEVA LA FICHA DEL NEGOCIO del original: la recibe la de su
-    # proyecto (ninguna hasta que se meta en uno), Etapa Foto C
+    # proyecto, Etapa Foto C
     if PASOS_MODULOS is not None:
         _negocio_al_estilo(nueva["id"])
     return {"preset": nueva, "de": preset_id}

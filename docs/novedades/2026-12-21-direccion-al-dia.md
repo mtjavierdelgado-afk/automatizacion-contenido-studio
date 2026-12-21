@@ -9,3 +9,4 @@
 - **Ver los prompts sin pagar.** `GET /api/proyectos/<id>/planos/prompts` devuelve el texto exacto que recibiría la IA para cada plano, con sus referencias. Sirve para revisarlo antes de gastar.
 
 - **«Estilo: <nombre>» en el guion de la Parrilla.** Escribe en la cabecera del guion el nombre de un estilo del Studio (por ejemplo «Estilo: Interiores de noche») y ese estilo sale elegido al abrir el guion. Lo usan «Pasar al Encargo», «Hacer el vídeo completo» y el piloto automático por calendario. No importan las mayúsculas ni las tildes. Si no hay ningún estilo con ese nombre, o hay dos que se llaman igual, el guion lo avisa y tienes que elegir el estilo a mano.
+- **«Duplicar» un estilo lo deja en el mismo proyecto.** Antes la copia salía sin proyecto y no aparecía donde la habías duplicado.

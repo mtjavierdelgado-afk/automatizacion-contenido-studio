@@ -27,7 +27,12 @@ Lo que se comprueba, sin pagar nada y sin llamar a Claude:
     python pasos/prueba_direccion_al_dia.py
 """
 import os
+import tempfile
 os.environ.setdefault("ESTUDIO_SIMULAR", "1")
+# los presets de mentira, fuera del banco de verdad
+_TMP_PRESETS = tempfile.mkdtemp(prefix="estudio_dad_presets_")
+os.environ.setdefault("ESTUDIO_PRESETS", os.path.join(_TMP_PRESETS, "presets.json"))
+os.environ.setdefault("ESTUDIO_BANCO_PRESETS", os.path.join(_TMP_PRESETS, "banco"))
 import sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -395,6 +400,27 @@ def prueba_parrilla_estilo():
     ok(servidor._estilo_del_guion({"leido": {}}, estilos) == "", "sin la linea, nada")  # noqa: SLF001
 
 
+def prueba_duplicar_en_su_proyecto():
+    """«Duplicar» un estilo deja la copia en el proyecto del original."""
+    try:
+        import app as servidor  # noqa: PLC0415
+    except ImportError as fallo:
+        print(f"  (omitida: falta {fallo.name})")
+        return
+    base = tempfile.mkdtemp(prefix="estudio_dad_dup_")
+    servidor.fijar_raiz_proyectos(base)
+    cid = servidor.CLIENTES.crear(base, "Diseño")["id"]
+    original = servidor._presets().guardar("canal", "Interiores", {"origen": {}})  # noqa: SLF001
+    servidor.CLIENTES.asignar(base, original["id"], cid)
+    copia = servidor.duplicar_preset_light(original["id"], {"nombre": "Interiores de noche"})
+    ok(servidor.CLIENTES.cliente_de(base, copia["preset"]["id"]) == cid,
+       "la copia del estilo queda en el proyecto del original")
+    suelto = servidor._presets().guardar("canal", "Suelto", {"origen": {}})  # noqa: SLF001
+    copia2 = servidor.duplicar_preset_light(suelto["id"], {"nombre": "Suelto 2"})
+    ok(not servidor.CLIENTES.cliente_de(base, copia2["preset"]["id"]),
+       "y la de un estilo sin proyecto sigue sin proyecto")
+
+
 def prueba_parrilla_personas():
     """«Personas: no» en el guion de la Parrilla llega al video nuevo."""
     import tempfile  # noqa: PLC0415
@@ -444,6 +470,7 @@ def main():
     prueba_marca_otro_sitio()
     prueba_parrilla_personas()
     prueba_parrilla_estilo()
+    prueba_duplicar_en_su_proyecto()
     print(f"\n{_cuenta[0]} comprobaciones, {len(_fallos)} fallos")
     sys.exit(1 if _fallos else 0)
 

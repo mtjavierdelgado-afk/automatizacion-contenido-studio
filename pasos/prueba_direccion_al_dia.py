@@ -345,8 +345,11 @@ def prueba_sin_personas():
     ok(escenas[1]["carta"] == "sg_detalle", "una carta puesta a mano sigue mandando")
     luz = P6._prompt_completo({"id": "S1", "prompt": "x", "luz": "night, bare bulb", "sin_personas": True,  # noqa: SLF001
                                "direccion": "The bulb is off."}, [], {"modo": "foto"})
-    ok("ignore any fixture" in luz and "must not drift" not in luz,
-       "sin personas y con direccion: la luz del plano gana a la del bloque")
+    ok("exactly as it says" in luz and "must not drift" not in luz and "bare bulb" not in luz,
+       "sin personas y con direccion: del bloque solo la hora, sin sus lamparas")
+    ok(P6.hora_de_la_luz("night, soft ceiling light, warm floor lamp") == "night", "la hora: night")
+    ok(P6.hora_de_la_luz("late afternoon golden hour sun through the window plus warm lamps in three layers")
+       == "late afternoon golden hour sun through the window", "la hora sin las lamparas")
     luz = P6._prompt_completo({"id": "S1", "prompt": "x", "luz": "night, bare bulb"}, [], {"modo": "foto"})  # noqa: SLF001
     ok("must not drift" in luz, "sin el param, la linea de luz de siempre")
     normal = {"id": "S001", "narracion": "hola", "encuadre": "x", "direccion": "The bulb glows warm."}

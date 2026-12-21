@@ -2810,6 +2810,16 @@ def _en_otro_sitio(escena):
 _TONO_DEL_PLANO = re.compile(r"\(\s*TONO\s*:\s*([a-zA-Zaeiou]+)\s*\)", re.I)
 
 
+def hora_de_la_luz(luz):
+    """La hora del dia de una linea de luz, sin sus lamparas (rama
+    direccion-al-dia). «night, soft ceiling light, warm floor lamp…» -> «night»;
+    «late afternoon golden hour sun through the window plus warm lamps» ->
+    «late afternoon golden hour sun through the window»."""
+    primera = " ".join(str(luz or "").split(",")[0].split())
+    primera = re.split(r"\s+(?:plus|with|and)\s+", primera)[0]
+    return primera.strip(" .") or " ".join(str(luz or "").split())
+
+
 #: Las palabras con las que un texto en ingles declara una cara. Las MISMAS que
 #: mira `redactor.sin_declarar`, y tienen que seguir siendo las mismas: si el
 #: aviso de antes de pagar y el suelo del prompt no cuentan igual, uno de los dos
@@ -3639,12 +3649,13 @@ def _prompt_completo(escena, referencias, estilo, feedback="", idioma="",
         # foco y encender las lamparas a mitad de bloque: con «mandatory» el
         # generador recibia las dos ordenes. Solo en un video sin personas por
         # ahora, para no mover el prompt de los videos hechos (regla 1).
-        lineas.append(f"Time of day of this part of the video: {escena['luz']}. "
-                      f"Keep only its time of day. The fixtures, lamps and wall "
-                      f"surfaces that exist in this shot are the ones the scene "
-                      f"description above names, lit or unlit as it says; ignore "
-                      f"any fixture, lamp or surface in this line that the scene "
-                      f"description does not name.")
+        # SOLO LA HORA, no la luz entera del bloque (arbitro, ronda 4): «a
+        # glowing accent lamp in the plant corner» en el plano que dice «la
+        # lampara de la planta apagada» pesaba mas que la clausula de ignorarla.
+        lineas.append(f"Time of day of this part of the video: {hora_de_la_luz(escena['luz'])}. "
+                      f"The lamps, fixtures and light sources in this shot are only "
+                      f"the ones the scene description above names, lit or unlit "
+                      f"exactly as it says.")
     elif escena.get("luz"):
         lineas.append(f"Time of day and lighting: {escena['luz']}. This is "
                       f"mandatory and must not drift from the previous shot.")

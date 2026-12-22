@@ -8,6 +8,7 @@ Las cuatro cosas que no se ven mirando una imagen: que lo de siempre no cambia
 original ha cambiado y nunca pisa un retoque, que «Tus plantillas» solo cambia lo
 que se marcó, y que el ZIP trae cada imagen en su carpeta. Necesita el navegador
 que pinta las gráficas (ESTUDIO_EDGE). No baja nada ni llama a ninguna IA."""
+import copy
 import io
 import json
 import os
@@ -498,6 +499,9 @@ def en_su_sitio(carpeta):
                 c.update(src=foto, oculto=False)
         return C.limpiar_doc(doc)
 
+    def fotos(doc):
+        return [(c["rol"], c["src"], c["oculto"]) for c in doc["laminas"][0]["capas"] if c["tipo"] == "imagen" and c["src"]]
+
     def marca(doc):
         return sorted("logo" if c["tipo"] == "logo" else c["txt"] for c in doc["laminas"][0]["capas"]
                       if not c["oculto"] and (c["tipo"] == "logo" or c["rol"] == "marca"))
@@ -505,15 +509,38 @@ def en_su_sitio(carpeta):
         original = hacer(n, True, x)
         for d in ("h916", "red_tiktok"):
             r = G._con_turno(lambda p, d=d: R.adaptar_doc(p, original, d, x))
-            ok(K._foto_en_hueco(r["doc"]["laminas"][0]) and not r["avisos"], f"estilo {n}, {d}: la foto sigue en su hueco ({r['avisos']})")
-    largo = hacer(14, True, x)
-    for c in largo["laminas"][0]["capas"]:
-        if c["rol"] == "titulo":
-            c["txt"] = "Los cinco errores más caros al reformar tu sala y cómo evitarlos todos"
-    r = G._con_turno(lambda p: R.adaptar_doc(p, largo, "red_miniatura", x))
-    por_rol = {c["rol"]: c for c in r["doc"]["laminas"][0]["capas"] if not c["oculto"]}
-    ok(por_rol["foto"]["y"] + por_rol["foto"]["h"] <= por_rol["titulo"]["y"] and not r["avisos"],
-       f"estilo 14, miniatura: el titular que sube por la duración del vídeo no pisa la foto ({r['avisos']})")
+            ok(fotos(r["doc"]) == [("foto", foto, False)] and not r["avisos"], f"estilo {n}, {d}: la foto sigue en su hueco ({r['avisos']})")
+    otra = _foto(raiz, (180, 90, 20))
+    for n in (2, 8, 9, 14, 15):
+        oculta = hacer(n, True, x)
+        for c in oculta["laminas"][0]["capas"]:
+            if c["rol"] == "foto":
+                c["oculto"] = True
+        r = G._con_turno(lambda p: R.adaptar_doc(p, oculta, "h916", x))["doc"]
+        ok(all(o for _r, _s, o in fotos(r)), f"estilo {n}: la foto que ocultaste no vuelve ({fotos(r)})")
+        dos, _a = K.poner_foto_fondo(hacer(n, True, x), 0, otra, x["kit"], x["imagen_de"])
+        r = G._con_turno(lambda p: R.adaptar_doc(p, dos, "h916", x))["doc"]
+        ok(sorted(fotos(r)) == sorted(fotos(dos)), f"estilo {n}: con foto en su hueco y otra de fondo, cada una en su sitio ({fotos(r)})")
+    for n in (1, 2, 9, 14):
+        solo, _a = K.poner_foto_fondo(hacer(n, False, x), 0, otra, x["kit"], x["imagen_de"])
+        for cambio in ({"oculto": True}, {"encuadre": {"x": 10, "y": 90, "zoom": 2}}):
+            retocada = copy.deepcopy(solo)
+            next(c for c in retocada["laminas"][0]["capas"] if c["rol"] == K.FOTO_FONDO).update(cambio)
+            r = G._con_turno(lambda p: R.adaptar_doc(p, C.limpiar_doc(retocada), "h916", x))["doc"]
+            fondo = next((c for c in r["laminas"][0]["capas"] if c["rol"] == K.FOTO_FONDO), {})
+            ok(all(fondo.get(k) == v for k, v in cambio.items()), f"estilo {n}: la foto de fondo conserva lo tuyo ({cambio})")
+    f = G.formato("red_miniatura")
+    for n in (14, 15):
+        largo = hacer(n, True, x)
+        for c in largo["laminas"][0]["capas"]:
+            if c["rol"] == "titulo":
+                c["txt"] = "Los cinco errores más caros al reformar tu sala y cómo evitarlos todos"
+        r = G._con_turno(lambda p: R.adaptar_doc(p, largo, "red_miniatura", x))
+        por_rol = {c["rol"]: c for c in r["doc"]["laminas"][0]["capas"] if not c["oculto"]}
+        img = por_rol["foto"]
+        ok(img["y"] + img["h"] <= por_rol["titulo"]["y"] + 0.1 and not r["avisos"],
+           f"estilo {n}, miniatura: el titular largo no pisa la foto ({r['avisos']})")
+        ok(n != 15 or abs(img["w"] * f["W"] - img["h"] * f["H"]) < 100, f"estilo {n}: el retrato sigue redondo")
     for n in (2, 8, 14, 15):
         escrita, dibujada = hacer(n, False, x), hacer(n, False, con)
         luego = G._con_turno(lambda p: R.adaptar_doc(p, escrita, "h916", con))["doc"]

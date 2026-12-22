@@ -463,7 +463,8 @@ def _recolocar_anadidos(pincel, doc, i, anadidos, a, b, x, avisos):
 
 def _apartar(pincel, doc, i, b, x):
     """Lo que caiga en una esquina que tapa la app (la duración del vídeo) se
-    corre a la izquierda; si por ahí se saldría, sube."""
+    corre a la izquierda; si por ahí se saldría, sube; y si al subir pisaría la
+    foto o un texto, se queda y encoge la letra hasta caber encima de la esquina."""
     esquinas = [z for z in zonas(b)][-len(b.get("evita") or []):] if b.get("evita") else []
     if not esquinas:
         return
@@ -479,12 +480,14 @@ def _apartar(pincel, doc, i, b, x):
                 if q["b"][0] - lado >= 0.04 * b["W"]:
                     c["x"] -= lado / b["W"] * 100 + 1
                 else:
-                    sube, arriba = (q["b"][3] - z[1]) / b["H"] * 100 + 1, c["y"]
-                    c["y"] -= sube
-                    for foto in por_id.values():            # la foto de encima cede ese sitio: que no la pise
-                        if (foto["tipo"] == "imagen" and foto["rol"] == "foto" and not foto["oculto"]
-                                and c["y"] < foto["y"] + foto["h"] <= arriba + 0.1 and foto["h"] - sube >= 8):
-                            foto["h"] -= sube
+                    sube = (q["b"][3] - z[1]) / b["H"] * 100 + 1
+                    pisaria = any(o["tipo"] in ("imagen", "texto", "logo") and not o["oculto"]
+                                  and c["y"] - sube < o["y"] + o["h"] <= c["y"] + 0.1
+                                  and o["x"] < c["x"] + c["w"] and c["x"] < o["x"] + o["w"] for o in por_id.values())
+                    if pisaria and c.get("ajusta") and c["h"] - sube > 8:
+                        c["h"] = z[1] / b["H"] * 100 - 1 - c["y"]
+                    else:
+                        c["y"] -= sube
 
 
 def _encoger(pincel, doc, i, x):
@@ -575,7 +578,7 @@ def _montar(pincel, doc, i, n, tipo, x, avisos, limpio):
             and not any(c["tipo"] == "logo" and c["rol"] == "logo" for c in lam["capas"])):
         logos = None, None                                  # lleva la marca escrita (se hizo sin logo): su versión, igual
     return K.montar_lamina(pincel, doc, i, n, tipo, x["kit"], *logos, vacios, x["marca"], avisos,
-                           x["imagen_de"], _limpio=limpio, foto_en_su_sitio=n not in K.CON_FOTO_GRANDE and K._foto_en_hueco(lam))
+                           x["imagen_de"], _limpio=limpio, mismo_estilo=True)
 
 
 def montar_igual(pincel, antes, doc, i, x, avisos):

@@ -98,6 +98,14 @@ cambies a ciegas: dilo en tu conversación para que el dueño lo coordine.
 Quien abre una rama la apunta aquí (en `main`, regla 8); quien la une a `main`,
 la quita.
 
+**El servidor corre `tren-dir-cpe` desde el 22-12-2026** (rama de PRUEBA, no se
+une: es `direccion-al-dia` + `corte-por-escenas` juntas, para que ninguna de las
+dos pierda su prueba). Quien pruebe una de las dos en el servidor carga
+`ASVS_RAMA=tren-dir-cpe asvs actualizar`, **no la suya sola**: cargar
+`corte-por-escenas` sola quita «Sin personas» y re-ejecutar las imágenes de un
+vídeo sin personas las repagaría todas. Si cambias tu rama, `git merge` de ella
+en `tren-dir-cpe` antes de recargar.
+
 **`v2-fase-3` (vídeos sin voz) está EN PAUSA desde el 14-10-2026, por decisión
 del dueño.** Sus ficheros no están reservados (`arreglos-voz`, que los tomó, ya está unida).
 Quien la retome hace antes `git merge origin/main` (la voz habrá cambiado) y la

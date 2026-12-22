@@ -68,6 +68,7 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `POST` | `/api/proyectos/{pid}/planos/insertadas/deshacer` | Quita una imagen insertada: el plano del que salió recupera toda su voz, |
 | `GET` | `/api/proyectos/{pid}/planos/insertar` | Cómo va la última imagen insertada y lo que cuesta una. -> {estado, |
 | `GET` | `/api/proyectos/{pid}/planos/montaje` | {video, planos: {sid: {movimiento?, profundidad?}}, no_aplica, niveles, profundidad} |
+| `GET` | `/api/proyectos/{pid}/planos/prompts` | Los prompts de cada plano tal como los recibiria el generador, sin pagar |
 | `PUT` | `/api/proyectos/{pid}/planos/{sid}/elementos` | {elementos: [...]} de UN plano (vacia, los quita). Deja pendientes ese |
 | `POST` | `/api/proyectos/{pid}/planos/{sid}/elementos/nota-ia` | LA OTRA OPCION (se paga al aplicarla): una nota de imagen que pide |
 | `POST` | `/api/proyectos/{pid}/planos/{sid}/elementos/vista` | La imagen del plano con sus elementos encima, quietos (todos a la vez), |
@@ -297,6 +298,7 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `PUT` | `/api/presets-light/{preset_id}/diagramas` | {diagramas: modo | null}: el ajuste por defecto de un estilo. null lo |
 | `PUT` | `/api/presets-light/{preset_id}/dominio` | Fija el negocio de un estilo: {dominio: id de un tipo (de fábrica o del |
 | `POST` | `/api/presets-light/{preset_id}/duplicar` | Una copia del estilo, con su taller. |
+| `PUT` | `/api/presets-light/{preset_id}/guia` | REESCRIBE A MANO LA GUIA DE UN ESTILO (rama direccion-al-dia, 21-12-2026). |
 | `GET` | `/api/presets-light/{preset_id}/imagenes` | Qué dibujan por defecto las imágenes de los vídeos de un estilo. |
 | `PUT` | `/api/presets-light/{preset_id}/imagenes` | {imagenes: "guion" | null}: el defecto de los vídeos NUEVOS de este estilo. |
 | `GET` | `/api/presets-light/{preset_id}/laminas` | Las laminas de un estilo, limpias y con lo que ensena cada una. |
@@ -621,4 +623,4 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 
 ---
 
-**507 endpoints.** Escrito por `generar_api.py` desde `app.py`.
+**509 endpoints.** Escrito por `generar_api.py` desde `app.py`.

@@ -18411,7 +18411,13 @@ function bloqueImagenesLight(e, ficha) {
     { valor: 'voz', nombre: 'Lo que dice la voz' },
     { valor: 'guion', nombre: 'Lo que dice el guion' },
   ];
-  return h('div', { clase: 'guion-visual' },
+  const sinGente = h('label', { clase: 'plano' },
+    h('input', {
+      type: 'checkbox', checked: e.sin_personas === true,
+      onchange: ev => { if (ev.target.checked) e.sin_personas = true; else delete e.sin_personas; pintarLight(); },
+    }),
+    h('span', {}, 'Sin personas: que en las imágenes no salga nadie'));
+  return h('div', { clase: 'guion-visual' }, sinGente,
     campoSelect('Qué dibujan las imágenes', e.imagenes || '', opciones,
       v => { e.imagenes = v; pintarLight(); },
       AYUDA_IMAGENES + (trae ? ` El guion de la Parrilla trae ${trae} escena(s) con líneas «Visual:»: `
@@ -18423,6 +18429,8 @@ function bloqueImagenesLight(e, ficha) {
 function imagenesParaCrear(e) {
   const salida = {};
   if (['guion', 'voz'].includes(e.imagenes)) salida.imagenes = e.imagenes;
+  /* sin personas (rama direccion-al-dia): solo marcado viaja (regla 1) */
+  if (e.sin_personas === true) salida.sin_personas = true;
   if ((e.visuales || []).length) salida.visuales = e.visuales.slice(0, 400);
   /* los ESTADOS DEL ESPACIO de la Parrilla (rama parrilla-estados): viajan con las líneas */
   if ((e.visuales || []).length && e.estados_espacio && Object.keys(e.estados_espacio).length) {
@@ -32818,6 +32826,8 @@ async function guardarGuionParrilla(cambios) {
     PAR.guion = await pedir(rutaProyectoParrilla(`/guiones/${encodeURIComponent(PAR.guion.id)}`),
       { method: 'PUT', cuerpo: cambios });
     if ('texto' in cambios) PAR.borradorTexto = null;
+    // «Estilo:» escrito en el guion: el servidor lo resuelve y sale elegido (direccion-al-dia)
+    if ('texto' in cambios && ((PAR.guion.leido || {}).estilo_pedido) && PAR.guion.estilo) PAR.estiloElegido = PAR.guion.estilo;
     toast('guardado');
     await cargarParrilla(true);
   } catch (e) {
@@ -32937,6 +32947,8 @@ async function pasarAlEncargoParrilla(g, indice, estiloId) {
   e.tipo_relato = tipoRelatoDelEncargo(r.tipo_relato);
   /* qué dibujan las imágenes y las líneas «Visual:» (rama guion-visual) */
   e.imagenes = ['guion', 'voz'].includes(r.imagenes) ? r.imagenes : '';
+  /* «Personas: no» del guion (rama direccion-al-dia); un guion sin ella la quita */
+  if (r.sin_personas === true) e.sin_personas = true; else delete e.sin_personas;
   e.visuales = Array.isArray(r.visuales) ? r.visuales : [];
   e.estados_espacio = (r.estados && typeof r.estados === 'object' && !Array.isArray(r.estados)) ? r.estados : {};
   /* la portada propuesta en el guion (rama portada-en-guion): viaja con el

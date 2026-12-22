@@ -2591,10 +2591,19 @@ def ejecutar_paso(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     unidades = _plan_de_ejecucion(ctx, paso_id, datos)
     # Ajustes de ESTA invocacion. No son params y no mueven la firma: describen
     # como se corre esta vez, no que produce el paso.
+    # `solo_cortar` (rama direccion-al-dia, 22-12): la pasada de imagenes que
+    # solo vuelve a cortar --para que unas cartelas nuevas lleguen al plan--
+    # sin dibujar ni pagar nada; lo que falte sigue faltando y se ve en la
+    # pantalla. La misma que usan «Quitar esta imagen» y su deshacer.
     opciones = {clave: bool(datos.get(clave))
                 for clave in ("solo_assets", "replantear", "rehacer",
-                              "solo_montar")
+                              "solo_montar", "solo_cortar")
                 if datos.get(clave)}
+    if opciones.get("solo_cortar"):
+        if paso_id != "assets" or _unidades_pedidas(datos):
+            raise ErrorApi(400, "'solo_cortar' es solo para las imágenes y sin "
+                                "unidades: vuelve a cortar sin dibujar ninguna")
+        unidades = []            # ninguna pedida, como `_pasada_sin_dibujar`
     # 'tipos' limita una pasada de assets a esas clases de pieza ('reparto'
     # para las hojas; 'mapa', 'grafico', 'cabecera' para las piezas). Es una
     # LISTA, no una bandera, asi que no entra por el bucle de arriba -- y sin

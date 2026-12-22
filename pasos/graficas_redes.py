@@ -463,31 +463,44 @@ def _recolocar_anadidos(pincel, doc, i, anadidos, a, b, x, avisos):
 
 def _apartar(pincel, doc, i, b, x):
     """Lo que caiga en una esquina que tapa la app (la duración del vídeo) se
-    corre a la izquierda; si por ahí se saldría, sube; y si al subir pisaría la
-    foto o un texto, se queda y encoge la letra hasta caber encima de la esquina."""
+    corre a la izquierda; si por ahí se saldría, sube; y si al moverse pisaría la
+    foto o un texto, se queda y encoge la letra hasta caber encima de la esquina.
+    Un titular tan largo que empieza pegado al borde de arriba baja al margen."""
     esquinas = [z for z in zonas(b)][-len(b.get("evita") or []):] if b.get("evita") else []
     if not esquinas:
         return
     cajas, _f = medir(pincel, doc, i, x)
     por_id = {c["id"]: c for c in doc["laminas"][i]["capas"]}
+
+    def pisaria(c, dx, dy):
+        x0, y0, x1, y1 = c["x"] - dx, c["y"] - dy, c["x"] + c["w"], c["y"] + c["h"]
+        for o in por_id.values():
+            if o["tipo"] not in ("imagen", "texto", "logo") or o["oculto"] or o is c:
+                continue
+            derecha, abajo = o["x"] + o["w"], o["y"] + o["h"]
+            if ((dy and y0 < abajo <= c["y"] + 0.1 and o["x"] < x1 and x0 < derecha)
+                    or (dx and x0 < derecha <= c["x"] + 0.1 and o["y"] < y1 and y0 < abajo)):
+                return True
+        return False
     for q in cajas:
         c = por_id.get(q["id"])
         if c is None or not (q["t"] or c["tipo"] == "logo" or C.es_qr(c)):
             continue
+        if q["t"] and c.get("ajusta") and not c["giro"] and q["b"][1] < 0.02 * b["H"] and c["h"] > 20:
+            c["h"] -= 5 - c["y"]
+            c["y"] = 5
         for z in esquinas:
             if _se_tocan(q["b"], z, 0, 0):
                 lado = q["b"][2] - z[0]
-                if q["b"][0] - lado >= 0.04 * b["W"]:
-                    c["x"] -= lado / b["W"] * 100 + 1
+                sube = (q["b"][3] - z[1]) / b["H"] * 100 + 1
+                izquierda = lado / b["W"] * 100 + 1
+                cabe = q["b"][0] - lado >= 0.04 * b["W"]
+                if pisaria(c, izquierda if cabe else 0, 0 if cabe else sube) and c.get("ajusta") and c["h"] - sube > 8:
+                    c["h"] = z[1] / b["H"] * 100 - 1 - c["y"]
+                elif cabe:
+                    c["x"] -= izquierda
                 else:
-                    sube = (q["b"][3] - z[1]) / b["H"] * 100 + 1
-                    pisaria = any(o["tipo"] in ("imagen", "texto", "logo") and not o["oculto"]
-                                  and c["y"] - sube < o["y"] + o["h"] <= c["y"] + 0.1
-                                  and o["x"] < c["x"] + c["w"] and c["x"] < o["x"] + o["w"] for o in por_id.values())
-                    if pisaria and c.get("ajusta") and c["h"] - sube > 8:
-                        c["h"] = z[1] / b["H"] * 100 - 1 - c["y"]
-                    else:
-                        c["y"] -= sube
+                    c["y"] -= sube
 
 
 def _encoger(pincel, doc, i, x):

@@ -541,6 +541,17 @@ def en_su_sitio(carpeta):
         ok(img["y"] + img["h"] <= por_rol["titulo"]["y"] + 0.1 and not r["avisos"],
            f"estilo {n}, miniatura: el titular largo no pisa la foto ({r['avisos']})")
         ok(n != 15 or abs(img["w"] * f["W"] - img["h"] * f["H"]) < 100, f"estilo {n}: el retrato sigue redondo")
+    for n, t in ((13, "Los cinco errores más caros al reformar tu sala y cómo evitarlos todos"),
+                 (4, "Cómo elegir la iluminación perfecta para que tu sala pequeña parezca mucho más grande, cálida y elegante sin gastar de más")):
+        largo = hacer(n, True, x)
+        for c in largo["laminas"][0]["capas"]:
+            if c["rol"] == "titulo":
+                c["txt"] = t
+        r = G._con_turno(lambda p: R.adaptar_doc(p, largo, "red_miniatura", x))
+        por_rol = {c["rol"]: c for c in r["doc"]["laminas"][0]["capas"] if not c["oculto"]}
+        tit, img = por_rol["titulo"], por_rol["foto"]
+        ok(tit["y"] >= 4.9 and (img["w"] > 99 or tit["x"] >= img["x"] + img["w"]) and not r["avisos"],
+           f"estilo {n}, miniatura: el titular larguísimo ni pisa la foto ni se pega arriba ({r['avisos']})")
     for n in (2, 8, 14, 15):
         escrita, dibujada = hacer(n, False, x), hacer(n, False, con)
         luego = G._con_turno(lambda p: R.adaptar_doc(p, escrita, "h916", con))["doc"]

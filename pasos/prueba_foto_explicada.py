@@ -153,7 +153,7 @@ def prueba_leer():
     buenos, malos = FE.validar_guardados(
         [dict(s2[0]), dict(s2[0], texto="95 cm"), dict(s2[0], x=7.0), {"tipo": "texto", "texto": "x"}],
         ESCENAS, "S002")
-    ok(len(buenos) == 1 and len(malos) == 2,
+    ok(len(buenos) == 1 and len(malos) == 3,
        "lo que llega de la pantalla para guardarse se vuelve a mirar (cifra y coordenadas)")
 
 
@@ -371,6 +371,15 @@ def prueba_rutas():
         _png(fotos["S002"], (0, 0, 200))
         ok("foto cambió" in servidor.leer_explicadas(pid)["planos"]["S002"]["sin_dibujar"],
            "tras rehacer la foto, la pantalla dice que su medida ya no saldrá")
+        igual(servidor.proponer_explicadas(pid, {})["planos"], ["S002"],
+              "y proponer vuelve a ofrecer ese plano")
+        r = servidor.aplicar_explicadas(pid, {"planos": {"S002": [dict(trazos[0], x2=trazos[0]["x"] + 0.001,
+                                                                       huella=FE.huella(fotos["S002"]))]}})
+        ok(r["cambiados"] == [] and any("corto" in x["por_que"] for x in r["saltados"]),
+           "una medida diminuta mandada a mano no se guarda")
+        r = servidor.aplicar_explicadas(pid, {"planos": {"S002": [{"tipo": "texto", "texto": "x"}]}})
+        ok(r["cambiados"] == [] and any("no es una medida" in x["por_que"] for x in r["saltados"]),
+           "algo que no es una medida, tampoco, y se dice")
         r = servidor.aplicar_explicadas(pid, {"planos": {"S002": trazos}})
         ok(r["cambiados"] == [] and any("cambió" in s["por_que"] for s in r["saltados"]),
            "con la foto cambiada desde la propuesta, no se aplica")

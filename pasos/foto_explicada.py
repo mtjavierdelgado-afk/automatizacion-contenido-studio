@@ -456,6 +456,16 @@ def _cota_valida(texto, medidas):
     return ""
 
 
+def _demasiado_pequeno(el):
+    """Por que un trazo es demasiado pequeno para leerse en la foto, o ""."""
+    if el.get("tipo") == "zona":
+        if abs(el["x2"] - el["x"]) < 0.03 or abs(el["y2"] - el["y"]) < 0.03:
+            return "zona: demasiado pequeña"
+    elif math.hypot(el["x2"] - el["x"], el["y2"] - el["y"]) < 0.04:
+        return f"{el.get('tipo')}: demasiado corto"
+    return ""
+
+
 def _cifras_de(texto, idioma=None):
     """Cuantos numeros lleva un texto, en cifra o en letra."""
     tokens = str(texto or "").split()
@@ -490,9 +500,15 @@ def validar_guardados(trazos, escenas, sid, idioma=None):
     validos, descartes = [], []
     for t in trazos or []:
         if not (es_trazo(t) and es_de_foto(t)) or t.get("tipo") not in TIPOS_TRAZO:
+            descartes.append({"plano": sid, "por_que": f"{t.get('tipo') if isinstance(t, dict) else '?'}: "
+                                                       "no es una medida sobre la foto"})
             continue
         if any(_coord(t.get(k)) is None for k in ("x", "y", "x2", "y2")):
             descartes.append({"plano": sid, "por_que": f"{t.get('tipo')}: coordenadas fuera de la foto"})
+            continue
+        pequeno = _demasiado_pequeno(t)
+        if pequeno:
+            descartes.append({"plano": sid, "por_que": pequeno})
             continue
         if t["tipo"] == "cota" and not _cota_valida(t.get("texto") or "", medidas):
             descartes.append({"plano": sid, "por_que": f"cota «{str(t.get('texto') or '')[:30]}»: esa medida no la dice la voz"})
@@ -573,16 +589,14 @@ def leer(datos, escenas, huellas, idioma=None, pedidos=None):
                 el["texto"] = texto
             if tipo == "arco":
                 el["curva"] = -1.0 if str(crudo.get("sentido") or "").lower().startswith("anti") else 1.0
+            pequeno = _demasiado_pequeno(el)
+            if pequeno:
+                descartes.append({"plano": sid, "por_que": pequeno})
+                continue
             if tipo == "zona":
                 x0, x1 = sorted((el["x"], el["x2"]))
                 y0, y1 = sorted((el["y"], el["y2"]))
-                if x1 - x0 < 0.03 or y1 - y0 < 0.03:
-                    descartes.append({"plano": sid, "por_que": "zona: demasiado pequeña"})
-                    continue
                 el.update(x=x0, y=y0, x2=x1, y2=y1)
-            elif math.hypot(el["x2"] - el["x"], el["y2"] - el["y"]) < 0.04:
-                descartes.append({"plano": sid, "por_que": f"{tipo}: demasiado corto"})
-                continue
             try:
                 palabra = int(crudo.get("palabra"))
                 if 0 <= palabra < max(1, n_palabras):

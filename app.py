@@ -12492,6 +12492,7 @@ def _estado_explicadas(ctx, plan, escenas):
     que se mueve), para que la pantalla lo diga."""
     FE, EV, camara = _foto_explicada(), _elementos_video(), PASOS_MODULOS.camara
     imagenes = _imagenes_de_planos(ctx, plan)
+    montaje_video = (ctx.estado.params("callouts") or {}).get("montaje")
     callouts = ctx.estado.params("callouts") or {}
     unidades = callouts.get("unidades") or {}
     idioma = (ctx.estado.params("guion") or {}).get("idioma")
@@ -12510,7 +12511,8 @@ def _estado_explicadas(ctx, plan, escenas):
             actual = FE.huella(imagenes.get(sid) or "")
             if any(t.get("huella") and t.get("huella") != actual for t in trazos):
                 sin_dibujar = "la foto cambió: vuelve a proponer sus medidas"
-            elif propio.get("movimiento") != "quieto" or propio.get("profundidad"):
+            elif (camara.montaje_del_plano(montaje_video, propio).get("movimiento") != "quieto"
+                  or camara.montaje_del_plano(montaje_video, propio).get("profundidad")):
                 sin_dibujar = "el plano se mueve: ponlo «quieto» para que se dibujen"
         salida[sid] = {
             "medidas": [f"{FE._rotulo_valor(v)} {FE.ROTULO_UNIDAD.get(u, u)}" for v, u in medidas],  # noqa: SLF001
@@ -12555,7 +12557,10 @@ def proponer_explicadas(pid: str, cuerpo: dict = Body(default=None)):
     idioma = (ctx.estado.params("guion") or {}).get("idioma")
     imagenes = _imagenes_de_planos(ctx, plan)
     con_foto = {s for s, r in imagenes.items() if r and os.path.isfile(r)}
-    ya = [s for s, f in _estado_explicadas(ctx, plan, escenas).items() if f["trazos"]]
+    # se saltan los que ya llevan medidas QUE VALEN: los de foto cambiada se
+    # vuelven a ofrecer (aplicar reemplaza las viejas)
+    ya = [s for s, f in _estado_explicadas(ctx, plan, escenas).items()
+          if f["trazos"] and not f["sin_dibujar"].startswith("la foto")]
     ids = FE.candidatos(escenas, _planos_sin_montaje_propio(plan), idioma, FE.MAX_PLANOS, pedidos,
                         excluir=ya, validos=con_foto)
     if not ids:

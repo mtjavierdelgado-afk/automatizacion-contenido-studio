@@ -8960,7 +8960,9 @@ async function aplicarFotoExplicada(pid, planos, que) {
     if ((r.cambiados || []).length) {
       // un borrador viejo de «✨ Elementos» de esos planos no trae la medida:
       // guardarlo la borraría. Se descarta.
+      const conBorrador = (r.cambiados || []).filter(sid => ELEMENTOS_PLANOS.borrador[sid]);
       (r.cambiados || []).forEach(sid => { delete ELEMENTOS_PLANOS.borrador[sid]; delete ELEMENTOS_PLANOS.vista[sid]; });
+      if (conBorrador.length) toast(`En ${conBorrador.join(', ')} había cambios sin guardar en «✨ Elementos»: se han descartado`, true);
       ELEMENTOS_PLANOS.datos = null;
       await recargarVideoAbierto();
     }

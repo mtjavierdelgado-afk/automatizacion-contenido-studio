@@ -3007,6 +3007,15 @@ def ficha(raiz, info, ajustes):
     viejos = [e for e in datos["envios"] if e.get("estado") == "programado"
               and e.get("mp4_huella") and info.get("mp4_huella")
               and e["mp4_huella"] != info["mp4_huella"]]
+    try:
+        cambiados = programados_cambiados(datos, ajustes, info)
+        # cancelarlo cuando no se podría volver a programar es quedarse sin él
+        espera = _espera_al_cliente(raiz, pid, info, ajustes, [c["red"] for c in cambiados],
+                                    datos=datos) if cambiados else ""
+    except Exception as fallo:                              # noqa: BLE001
+        # un aviso no puede dejar sin ficha al vídeo
+        _log("programados_cambiados", {"video": pid, "error": str(fallo)[:300]})
+        cambiados, espera = [], ""
     return {
         "pid": pid, "nombre": info.get("nombre") or pid,
         "cliente": info.get("cliente") or "", "cliente_nombre": info.get("cliente_nombre") or "",
@@ -3072,6 +3081,8 @@ def ficha(raiz, info, ajustes):
         "escribiendo_redes": (_ESCRIBIENDO.get(pid) or {}).get("redes", []),
         "envios": sorted(envios, key=lambda e: str(e.get("cuando") or ""), reverse=True),
         "programados_viejos": len(viejos),
+        "programados_cambiados": cambiados,
+        "programados_freno": _por_que_espera(espera) if espera else "",
         "ajustes": {k: v for k, v in ajustes.items() if k != "cuentas"},
         "cuentas": ajustes.get("cuentas") or {},
         "clave": estado_clave(), "hora_sugerida": proxima_hora(ajustes.get("hora")),
@@ -3339,6 +3350,80 @@ def _campo_de_red(campo, red):
     return campo.startswith(f"{red}_")
 
 
+def campos_del_lote(redes, datos, ajustes, info):
+    """Los campos de texto y de ajustes que salen en UNA subida con esas redes."""
+    campos, compuestos = {}, {}
+    for red in redes:
+        compuestos[red] = componer(red, datos["textos"].get(red), ajustes, info,
+                                   datos.get("capitulos"), datos)
+        campos.update(compuestos[red]["campos"])
+    campos["title"] = titulo_general(redes, compuestos, info)
+    if redes == ["google_business"]:
+        # su texto ES el «title» (hasta 1.500): ver enviar()
+        gbp = componer("google_business", datos["textos"].get("google_business"), ajustes,
+                       info, None, datos)
+        campos["title"] = gbp["texto"][:RD.LIMITES["google_business"]]
+    return campos
+
+
+def ajustes_que_salen(red, datos, campos):
+    """Lo que no es texto y también se elige en la ficha: la portada y, en
+    YouTube, las etiquetas y quién lo ve. -> dict de cosas comparables"""
+    salida = {"portada": portada_de(datos)}
+    if red == "youtube":
+        salida["etiquetas"] = list(campos.get("tags[]") or [])
+        salida["visibilidad"] = campos.get("privacyStatus") or ""
+    return salida
+
+
+#: Cómo se llama en la pantalla cada cosa que puede haber cambiado.
+_NOMBRE_CAMBIO = {"portada": "la portada", "etiquetas": "las etiquetas",
+                  "visibilidad": "quién lo ve"}
+
+
+def programados_cambiados(datos, ajustes, info):
+    """Los envíos YA PROGRAMADOS que saldrían con algo distinto de lo que hay
+    ahora en la ficha. -> [{id, red, lote, cuando, que: [«el texto»…]}]
+
+    Upload-Post guarda lo que se le mandó al programar: cambiar después el texto,
+    la portada o el montaje no llega solo a la red (22-12-2026). Se compara con lo
+    apuntado al mandarlo; lo que un envío viejo no apuntó no se inventa."""
+    salida, por_lote = [], {}
+    for e in datos.get("envios") or []:
+        if e.get("estado") != "programado":
+            continue
+        lote, red, que = e.get("lote"), e.get("red"), []
+        if lote not in por_lote:
+            redes = [x["red"] for x in datos["envios"] if x.get("lote") == lote]
+            por_lote[lote] = campos_del_lote(redes, datos, ajustes, info)
+        campos = por_lote[lote]
+        mandado = e.get("enviado")
+        if isinstance(mandado, dict) and mandado:
+            ahora = {k: v for k, v in textos_enviados(campos).items() if _campo_de_red(k, red)}
+            # el «title» común lleva el texto de OTRA red de la misma subida: con
+            # uno propio, solo cuenta el suyo
+            if any(f"{red}_title" in d for d in (mandado, ahora)):
+                mandado, ahora = ({k: v for k, v in d.items() if k != "title"}
+                                  for d in (mandado, ahora))
+            distintos = [k for k in set(mandado) | set(ahora)
+                         if _normal(mandado.get(k)) != _normal(ahora.get(k))]
+            con_titulo = red in ("youtube", "facebook")
+            if con_titulo and f"{red}_title" in distintos:
+                que.append("el título")
+            if any(not (con_titulo and k == f"{red}_title") for k in distintos):
+                que.append("el texto")
+        apuntados = e.get("ajustes_mandados")
+        if isinstance(apuntados, dict):
+            ahora = ajustes_que_salen(red, datos, campos)
+            que += [_NOMBRE_CAMBIO[k] for k in ahora if k in apuntados and apuntados[k] != ahora[k]]
+        if e.get("mp4_huella") and info.get("mp4_huella") and e["mp4_huella"] != info["mp4_huella"]:
+            que.append("el vídeo montado")
+        if que:
+            salida.append({"id": e.get("id"), "red": red, "lote": lote,
+                           "cuando": e.get("cuando") or "", "que": que})
+    return salida
+
+
 def _normal(texto):
     return " ".join(str(texto or "").split())
 
@@ -3389,19 +3474,8 @@ def _subir_lote(raiz, info, ajustes, lote, en_hilo=True):
         _actualizar_lote(raiz, pid, lote, lambda e: e.update(estado="fallido", error=motivo))
         _SUBIENDO.discard(lote)          # (reintentar lo apuntó antes de llamar)
         return
-    campos = {}
-    compuestos = {}
-    for e in envios:
-        comp = componer(e["red"], datos["textos"].get(e["red"]), ajustes, info,
-                        datos.get("capitulos"), datos)
-        compuestos[e["red"]] = comp
-        campos.update(comp["campos"])
-    campos["title"] = titulo_general(redes, compuestos, info)
-    if redes == ["google_business"]:
-        # su texto ES el «title» (hasta 1.500): ver enviar()
-        gbp = componer("google_business", datos["textos"].get("google_business"), ajustes,
-                       info, None, datos)
-        campos["title"] = gbp["texto"][:RD.LIMITES["google_business"]]
+    campos = campos_del_lote(redes, datos, ajustes, info)
+    ajustes_mandados = {r: ajustes_que_salen(r, datos, campos) for r in redes}
     try:
         extra, ficheros = campos_portada(raiz, info, datos, redes, lote, ajustes=ajustes)
     except Exception as fallo:                              # noqa: BLE001
@@ -3426,6 +3500,9 @@ def _subir_lote(raiz, info, ajustes, lote, en_hilo=True):
     _actualizar_lote(raiz, pid, lote, lambda e: e.update(
         enviado={k: v for k, v in enviado.items() if _campo_de_red(k, e["red"])},
         subtitulos="",
+        # la portada elegida y los ajustes de la red al mandarlo: con el texto, es
+        # lo que mira `programados_cambiados` si se toca algo antes de que salga
+        ajustes_mandados=ajustes_mandados[e["red"]],
         # QUÉ PORTADA SE MANDÓ (portadas-2): «» = ninguna, la puso la red
         portada=portada_mandada(e["red"], extra, ficheros)))
     cuando = envios[0]["cuando"] if envios[0].get("modo") == "programado" else None

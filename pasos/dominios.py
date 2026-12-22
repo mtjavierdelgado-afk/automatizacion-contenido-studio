@@ -372,6 +372,20 @@ def borrar_de_cliente(cid, raiz=None):
     return True
 
 
+def devolver_a_cliente(cid, raiz=None):
+    """Quita la marca de borrada a la ficha de un proyecto que vuelve de la
+    papelera. -> bool (si estaba borrada)"""
+    tid = id_de_cliente(cid)
+    ruta = ruta_usuario(raiz)
+    with _LOCK:
+        fichas = dict(_leer_usuario(ruta))
+        if not (fichas.get(tid) or {}).get("borrado"):
+            return False
+        fichas[tid] = {k: v for k, v in fichas[tid].items() if k != "borrado"}
+        _escribir_usuario(ruta, fichas)
+    return True
+
+
 # ===================================================== qué tipo rige
 
 

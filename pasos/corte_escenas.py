@@ -24,6 +24,19 @@ Solo en los videos creados desde la Parrilla a partir de esta rama, que llevan
 `guion_visual.corte_escenas: true`. Sin esa clave el corte sale byte a byte
 igual que antes, asi que ningun video hecho cambia de planos ni de firmas.
 
+LA ESCENA VIAJA CON CADA LINEA (rama graves-22dic, 22-12-2026)
+--------------------------------------------------------------
+Aquella primera version (`corte_escenas: true`) contaba las lineas de cada
+escena, asi que solo valia con las lineas de la Parrilla tal cual: abrir el
+guion visual y aprobarlo sin tocar nada, o una sola marca «Entra con», devolvia
+TODO el video al corte por bloques y la voz se desplazaba otra vez, sin aviso.
+
+En los videos nuevos (`corte_escenas: 2`) cada linea dice de que escena es
+(`escena`, el indice en `visuales`), y con eso se corta igual aprobado a mano,
+con lineas anadidas o quitadas y con «Entra con», que se busca DENTRO del tramo
+de su escena. Los de `true` siguen cortando como cortaban hasta que alguien
+guarde su guion visual.
+
 Solo funciones puras: no llama a nadie ni escribe nada.
 """
 import difflib
@@ -147,6 +160,87 @@ def segmentos(palabras, escena_de, planos, visuales):
             b = ini + (fin - ini) * (j + 1) // quedan
             cortes.append((a, b))
             lineas.append(suyas[j])
+    if not cortes:
+        return None
+    segs = [(palabras[a]["s"], palabras[b - 1]["e"], palabras[a:b]) for a, b in cortes]
+    return segs, lineas, avisos
+
+
+def _escenas_con_voz(visuales):
+    """(las escenas que tienen voz, a cual de ellas va cada una). -> (lista, {i: k})
+
+    Una escena sin voz no tiene donde atarse: sus lineas se ven con la de antes
+    (o con la siguiente, si es la primera). Una sola no puede tumbar el corte de
+    todas las demas."""
+    con_voz, sitio, sueltas = [], {}, []
+    for i, escena in enumerate(visuales or []):
+        if isinstance(escena, dict) and _fichas(escena.get("voz")):
+            con_voz.append(escena)
+            sitio[i] = len(con_voz) - 1
+            for otra in sueltas:
+                sitio[otra] = sitio[i]
+            sueltas = []
+        elif con_voz:
+            sitio[i] = len(con_voz) - 1
+        else:
+            sueltas.append(i)
+    return con_voz, sitio
+
+
+def segmentos_por_linea(palabras, planos, visuales, anclar, caben):
+    """El corte por escenas de los videos nuevos: cada plano trae su `escena`.
+
+    Las lineas de una escena se reparten a partes iguales SU tramo de voz; si
+    alguna trae «Entra con», manda la marca dentro de ese tramo. Una escena que
+    se quedo sin lineas alarga lo que se veia (o, si es la primera, la cubre la
+    linea que venga). `anclar` y `caben` son `guion_visual._corte_anclado` y
+    `_las_que_caben` (se pasan para no importarlo aqui). -> (segmentos, lineas,
+    avisos), o None si la voz no es la de esas escenas."""
+    con_voz, sitio = _escenas_con_voz(visuales)
+    if not planos or any(not isinstance(pl.get("escena"), int) or pl["escena"] not in sitio
+                         for pl in planos):
+        return None
+    escena_de = escena_de_palabras(palabras, con_voz)
+    if not escena_de:
+        return None
+    suyas_de = {}
+    for pl in planos:
+        # la marca interna (`entra_voz`) dice donde empieza la voz de la escena
+        # dentro de un bloque: aqui el tramo ya empieza ahi
+        suyas_de.setdefault(sitio[pl["escena"]], []).append(
+            {k: v for k, v in pl.items() if k != "entra_voz"})
+    tramos = {}
+    for i, k in enumerate(escena_de):
+        tramos[k] = (tramos.get(k, (i, i))[0], i + 1)
+    cortes, lineas, avisos = [], [], []
+    pendiente = None               # voz de escenas sin lineas antes de la primera
+    for k in sorted(tramos):
+        ini, fin = tramos[k]
+        suyas = suyas_de.get(k) or []
+        if not suyas:
+            if cortes:
+                cortes[-1][1] = fin
+            elif pendiente is None:
+                pendiente = ini
+            continue
+        total = len(suyas)
+        suyas = caben(suyas, fin - ini, f"de la escena {k + 1}", [])
+        if len(suyas) < total:
+            avisos.append(f"la escena {k + 1} de la Parrilla tiene {total} imágenes y solo "
+                          f"{fin - ini} palabra(s): se quedan {len(suyas)}")
+        if any(pl.get("entra_con") for pl in suyas):
+            trozos, inicio = anclar(palabras, ini, fin, suyas, bool(cortes), avisos)
+            if inicio is not None and cortes:
+                cortes[-1][1] = inicio   # lo de antes sigue hasta que se dice la marca
+        else:
+            n = len(suyas)
+            trozos = [(ini + (fin - ini) * j // n, ini + (fin - ini) * (j + 1) // n)
+                      for j in range(n)]
+        for (a, b), linea in zip(trozos, suyas):
+            if pendiente is not None:
+                a, pendiente = pendiente, None
+            cortes.append([a, b])
+            lineas.append(linea)
     if not cortes:
         return None
     segs = [(palabras[a]["s"], palabras[b - 1]["e"], palabras[a:b]) for a, b in cortes]

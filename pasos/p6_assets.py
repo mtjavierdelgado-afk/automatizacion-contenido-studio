@@ -516,7 +516,7 @@ def _beat_de(texto, catalogo, instante=None):
 # verdad ha cambiado.
 
 
-def _corte_por_escenas(p, palabras, lineas_gv):
+def _corte_por_escenas(p, palabras, lineas_gv, origen="parrilla"):
     """El corte por escenas de la Parrilla, o None (rama corte-por-escenas).
 
     Solo si el guion visual trae `corte_escenas` (los videos creados desde la
@@ -528,14 +528,22 @@ def _corte_por_escenas(p, palabras, lineas_gv):
         return None
     if not gv.get("corte_escenas") or not gv.get("visuales"):
         return None
+    if gv["corte_escenas"] == 2:
+        # cada linea sabe su escena: tambien aprobado a mano y con «Entra con»
+        return corte_escenas.segmentos_por_linea(
+            palabras, lineas_gv, gv["visuales"], guion_visual._corte_anclado,
+            guion_visual._las_que_caben)
+    if origen != "parrilla":
+        return None
     # «Entra con» (rama visual-anclado) dice en qué palabras empieza cada imagen:
-    # ese corte es más fino que repartir la escena a partes iguales, así que manda
+    # en los videos de la primera version manda sobre todo el corte
     if any(pl.get("entra_con") or pl.get("entra_voz") for pl in (lineas_gv or [])):
         return None
     escena_de = corte_escenas.escena_de_palabras(palabras, gv["visuales"])
     if not escena_de:
         return None
     return corte_escenas.segmentos(palabras, escena_de, lineas_gv, gv["visuales"])
+
 
 def tramos_de_bloque(meta):
     """[(t_in, t_out, id)] de cada bloque de la locucion, en segundos.
@@ -1489,12 +1497,18 @@ def planificar(proyecto, params, inventario=None, replantear=False,
             # CADA ESCENA DE LA PARRILLA, SU TRAMO DE VOZ (rama corte-por-escenas):
             # solo en los videos que traen `corte_escenas` (regla 1). Si el texto
             # de las escenas no se reconoce en la voz, el corte de siempre
-            por_escenas = _corte_por_escenas(p, palabras, lineas_gv) if origen_gv == "parrilla" else None
+            por_escenas = _corte_por_escenas(p, palabras, lineas_gv, origen_gv)
             if por_escenas:
                 segmentos, lineas_gv, avisos_gv = por_escenas
             else:
+                con_escena = any("escena" in pl for pl in lineas_gv)
                 segmentos, lineas_gv, avisos_gv = guion_visual.segmentos(palabras, bloque_de,
                                                                           lineas_gv)
+                if con_escena:
+                    # sin decirlo, la voz y las imagenes se descuadraban en silencio
+                    avisos_gv = list(avisos_gv) + [
+                        "la voz no dice lo mismo que las escenas de la Parrilla: cada imagen va "
+                        "con su bloque del guion y puede no coincidir con lo que se oye; míralas"]
             if not segmentos:
                 lineas_gv = None
     if not lineas_gv:
@@ -1511,7 +1525,8 @@ def planificar(proyecto, params, inventario=None, replantear=False,
     if lineas_gv:
         for escena, linea in zip(escenas, lineas_gv):
             if linea:
-                escena["linea_gv"] = dict(linea)
+                # `escena` solo sirve para cortar: no viaja al plano ni a su prompt
+                escena["linea_gv"] = {k: v for k, v in linea.items() if k != "escena"}
     # EL CORTE, TAL CUAL SALIO. Se guarda antes de que nadie lo toque: es lo
     # unico contra lo que la proxima pasada puede reconocer donde cortaba.
     corte_crudo = [e.get("narracion") or "" for e in escenas]

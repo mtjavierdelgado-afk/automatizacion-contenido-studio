@@ -43,6 +43,7 @@ necesita repetirlas: sus unidades son las escenas que vienen del guion.
 """
 import copy
 import hashlib
+import itertools
 import os
 import shutil
 
@@ -86,6 +87,10 @@ CLAVE_UNIDADES = "unidades"
 #: `insertados` es lo mismo: donde van los bloques AÑADIDOS o partidos a mano
 #: (ver `pasos/estructura_guion.py`). Su texto vive en `bloques`.
 CORRECCIONES = {"guion": ("bloques", "insertados")}
+
+#: Como se escribe cada correccion cuando no queda ninguna (ver
+#: `Estado._correcciones_vacias`).
+CORRECCION_VACIA = {"bloques": {}, "insertados": []}
 
 #: Prefijo de la firma de una version guardada A MEDIAS (`completar(a_medias=
 #: True)`): ninguna firma calculada empieza asi, de modo que el paso se ve
@@ -846,6 +851,80 @@ class Estado:
                 culpables[clave] = coinciden
         return culpables
 
+    def _correcciones_vacias(self, paso_id, params):
+        """`params` con las correcciones a mano que han quedado VACIAS escritas
+        como estaban antes de corregir. -> (params, memoria)
+
+        ESCRIBIR Y DESHACER NO CUESTA (22-12-2026). Corregir una palabra del
+        guion y volver a dejarla como estaba guardaba `bloques: {}` donde antes no
+        habia nada. Para el video es lo mismo, pero es OTRA firma: la voz, las
+        imagenes y el montaje quedaban obsoletos para siempre y la pantalla
+        ofrecia pagar otra vez una voz identica.
+
+        NO se arregla en el calculo de la firma ni borrando siempre lo vacio: hay
+        videos cuya voz se grabo con `{}` guardado, y a esos se les moveria. Se
+        elige la forma (sin la clave o vacia) con la que mas pasos de despues
+        siguen cuadrando con lo que ya tienen hecho -- eso tambien arregla los
+        videos que ya estaban asi --, y si da igual, la de antes de corregir, que
+        se apunta en `vacios` al escribir la primera correccion.
+        """
+        claves = CORRECCIONES.get(paso_id) or ()
+        datos = self._doc["pasos"][paso_id]
+        viejos = datos.get("params") or {}
+        memoria = dict(datos.get("vacios") or {})
+        if not claves:
+            return params, memoria
+        params = dict(params)
+        # un bloque del guion sin texto se locuta con el original (`p4_voz`):
+        # guardarlo vacio no cambia nada de lo que se oye, solo la firma
+        bloques = params.get("bloques")
+        if isinstance(bloques, dict):
+            anadidos = {str((i or {}).get("id") if isinstance(i, dict) else i).strip().upper()
+                        for i in params.get("insertados") or []}
+            previos = viejos.get("bloques") if isinstance(viejos.get("bloques"), dict) else {}
+
+            def sobra(bid, entrada):
+                texto = entrada.get("texto") if isinstance(entrada, dict) else entrada
+                return (not str(texto or "").strip() and str(bid).strip().upper() not in anadidos
+                        and previos.get(bid) != entrada)
+            params["bloques"] = {b: e for b, e in bloques.items() if not sobra(b, e)}
+        vacias = []
+        for clave in claves:
+            if params.get(clave):
+                if not viejos.get(clave):
+                    memoria[clave] = "vacio" if clave in viejos else "ausente"
+            elif clave in params or clave in viejos:
+                if not viejos.get(clave):
+                    memoria[clave] = "vacio" if clave in viejos else "ausente"
+                vacias.append(clave)
+        if not vacias:
+            return params, memoria
+
+        def con(formas):
+            salida = {k: v for k, v in params.items() if k not in vacias}
+            for clave, forma in zip(vacias, formas):
+                if forma == "vacio":
+                    salida[clave] = copy.deepcopy(CORRECCION_VACIA[clave])
+            return salida
+
+        preferidas = tuple(memoria.get(clave) or "ausente" for clave in vacias)
+        mejor, mejores = preferidas, -1
+        opciones = [preferidas] + [f for f in itertools.product(("ausente", "vacio"),
+                                                                repeat=len(vacias))
+                                   if f != preferidas]
+        try:
+            for formas in opciones:
+                datos["params"], self._cache = con(formas), {}
+                cuadran = sum(1 for otro, suyo in self._doc["pasos"].items()
+                              if otro != paso_id and suyo.get("firma")
+                              and suyo.get("activa") is not None
+                              and suyo["firma"] == self._firma(otro))
+                if cuadran > mejores:
+                    mejor, mejores = formas, cuadran
+        finally:
+            datos["params"], self._cache = viejos, {}
+        return con(mejor), memoria
+
     def set_params(self, paso_id, params, del_propio_paso=False):
         """Fija los parametros del paso; la obsolescencia se propaga sola.
 
@@ -874,6 +953,11 @@ class Estado:
                     f"dejaria obsoletas TODAS sus unidades")
             datos = self._doc["pasos"][paso_id]
             antes = self._firma(paso_id)
+            if datos.get("params") == params:
+                return False
+            params, vacios = self._correcciones_vacias(paso_id, params)
+            if vacios != (datos.get("vacios") or {}):
+                datos["vacios"] = vacios
             if datos.get("params") == params:
                 return False
             marca = datos.get("marca")

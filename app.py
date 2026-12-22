@@ -12108,6 +12108,9 @@ def cambiar_montaje_de_plano(pid: str, sid: str, cuerpo: dict = Body(default=Non
                 bloque["montaje"] = pedido
             else:
                 bloque.pop("montaje", None)
+            # LO ELIGE LA PERSONA: el «quieto» ya no es de la foto explicada y
+            # quitar la ultima medida no se lo quitara
+            bloque.pop("quieto_por", None)
             if bloque or existia:
                 unidades[uid] = bloque
             else:
@@ -12119,7 +12122,11 @@ def cambiar_montaje_de_plano(pid: str, sid: str, cuerpo: dict = Body(default=Non
             ctx.estado.set_params("callouts", params)
     if cambiado:
         ctx.bitacora.anotar("montaje_de_plano", "callouts", {"plano": sid, "montaje": pedido})
-    return dict(leer_montaje_de_planos(pid), cambiado=cambiado,
+    con_medidas = any(e.get("rol") == "explica" for e in (
+        ((ctx.estado.params("callouts") or {}).get("unidades") or {}).get(uid) or {}).get("elementos") or [])
+    aviso = ("este plano lleva medidas sobre la foto: solo se dibujan si el plano está quieto"
+             if con_medidas and pedido != {"movimiento": "quieto"} else "")
+    return dict(leer_montaje_de_planos(pid), cambiado=cambiado, aviso=aviso,
                 pendiente=(ctx.estado.estado_de("callouts") == "obsoleto"
                            or ctx.estado.estado_de("render") == "obsoleto"))
 
@@ -12186,6 +12193,13 @@ def _guardar_elementos(ctx, cambios, con_marca=()):
                 bloque[EV.CLAVE] = limpios
             else:
                 bloque.pop(EV.CLAVE, None)
+            if bloque.get("quieto_por") == "explica" and not any(
+                    e.get("rol") == "explica" for e in bloque.get(EV.CLAVE) or []):
+                # SE FUE LA ULTIMA MEDIDA: el plano vuelve a moverse como antes
+                # (el «quieto» lo puso la foto explicada, no la persona)
+                bloque.pop("quieto_por", None)
+                if PASOS_MODULOS.camara.montaje_propio(bloque.get("montaje")) == {"movimiento": "quieto"}:
+                    bloque.pop("montaje", None)
             if bloque or existia:
                 unidades[uid] = bloque
             else:
@@ -12386,6 +12400,14 @@ def vista_elementos_de_plano(pid: str, sid: str, cuerpo: dict = Body(default=Non
     ruta = _imagenes_de_planos(ctx, plan).get(sid)
     if not ruta or not os.path.isfile(ruta):
         raise ErrorApi(404, "este plano todavía no tiene imagen")
+    if any(_foto_explicada().es_de_foto(e) for e in lista):
+        # LAS MEDIDAS VAN EN COORDENADAS DE LA FOTO (rama foto-explicada): sobre
+        # la foto entera caerian en otro sitio. Se ensena el plano como saldra
+        # quieto, con la misma cuenta que el montaje.
+        escena = next((e for e in escenas if str(e["id"]) == sid), None)
+        svg, W, H, _avisos = _vista_en_cuadro(ctx, plan, escena, EV.limpiar(lista), ruta)
+        return Response(_rasterizar_vista(svg, sid, W, H), media_type="image/png",
+                        headers={"Cache-Control": "no-store"})
     salida = PASOS_MODULOS.p7_callouts.salida_de(plan)
     W, H = int(salida[0]), int(salida[1])
     try:
@@ -12395,22 +12417,8 @@ def vista_elementos_de_plano(pid: str, sid: str, cuerpo: dict = Body(default=Non
     G = _motor_grafismo()
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W // 3}" height="{H // 3}" viewBox="0 0 {W} {H}">'
            + G.imagen_cubre(G.data_uri(ruta), 0, 0, W, H) + EV.estatico(lista, (W, H), paleta) + "</svg>")
-    # UNA CARPETA TEMPORAL POR PETICION (fuera del proyecto): dos vistas a la
-    # vez no se borran la una a la otra
-    carpeta_tmp = tempfile.mkdtemp(prefix="vista_elementos_")
-    destino = os.path.join(carpeta_tmp, f"{sid}.png")
-    try:
-        PASOS_MODULOS.medios.rasterizar(svg, destino, W // 3, H // 3 + 160, transparente=False, espera_ms=1000)
-        from PIL import Image                               # noqa: PLC0415
-        with Image.open(destino) as im:
-            recorte = im.convert("RGB").crop((0, 0, W // 3, H // 3))
-            salida_png = io.BytesIO()
-            recorte.save(salida_png, "PNG")
-    except Exception as fallo:                              # noqa: BLE001
-        raise ErrorApi(500, f"no he podido pintar la vista: {fallo}")
-    finally:
-        shutil.rmtree(carpeta_tmp, ignore_errors=True)
-    return Response(salida_png.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"})
+    return Response(_rasterizar_vista(svg, sid, W, H), media_type="image/png",
+                    headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/proyectos/{pid}/planos/{sid}/elementos/nota-ia", status_code=201)
@@ -12429,6 +12437,305 @@ def nota_texto_dentro_de_imagen(pid: str, sid: str, cuerpo: dict = Body(default=
     return anadir_nota_repaso(pid, {"texto": _elementos_video().nota_texto_en_imagen(texto),
                                     "t": float(escena.get("t_in") or 0.0), "plano": sid,
                                     "pantalla": "imagenes", "ancla": escena.get("narracion") or ""})
+
+
+# ------------------------------------------------ LA FOTO EXPLICADA (22-12-2026)
+# Medidas, arcos de puerta y zonas dibujados POR CODIGO encima de las fotos de
+# un video de foto (rama foto-explicada; ver pasos/foto_explicada.py). Solo a
+# mano: nada lo llama la tanda ni el piloto. Van como elementos del plano
+# (`rol: "explica"`, coordenadas de la FOTO) y ponen el plano «quieto» con
+# `quieto_por: "explica"` en su unidad, para quitarlo con el ultimo trazo.
+# Cambiarlos deja obsoleto ESE plano en capas y montaje (gratis), ni una imagen.
+
+_PROPUESTAS_EXPLICADAS = {}
+_LOCK_EXPLICADAS = threading.Lock()
+
+
+def _foto_explicada():
+    return getattr(PASOS_MODULOS, "foto_explicada", None) or __import__("foto_explicada")
+
+
+def _es_video_de_foto(ctx):
+    assets = ctx.estado.params("assets") or {}
+    return PASOS_MODULOS.p6_assets.modo_de(assets.get("estilo")) == "foto"
+
+
+def _geometria_de(plan):
+    """(lienzo, salida, aspecto) del video."""
+    p7 = PASOS_MODULOS.p7_callouts
+    lienzo, salida = p7.lienzo_de(plan), p7.salida_de(plan)
+    return lienzo, salida, float(salida[0]) / float(salida[1])
+
+
+def _sets_de(ruta_png):
+    """La carpeta de anclas de la version de assets de esa foto (como p7)."""
+    return os.path.join(os.path.dirname(os.path.dirname(ruta_png)), "sets")
+
+
+def _estado_explicadas(ctx, plan, escenas):
+    """{sid: {medidas, trazos, quieto_por_explica, montaje_ajeno}} de los
+    planos que dicen una medida o ya llevan trazos."""
+    FE, EV, camara = _foto_explicada(), _elementos_video(), PASOS_MODULOS.camara
+    callouts = ctx.estado.params("callouts") or {}
+    unidades = callouts.get("unidades") or {}
+    idioma = (ctx.estado.params("guion") or {}).get("idioma")
+    no = set(_planos_sin_montaje_propio(plan))
+    salida = {}
+    for e in escenas:
+        sid = str(e["id"])
+        bloque = unidades.get(f"escena:{sid}") if isinstance(unidades.get(f"escena:{sid}"), dict) else {}
+        trazos = [x for x in EV.limpiar(bloque.get(EV.CLAVE)) if FE.es_trazo(x)]
+        medidas = FE.medidas_de(e.get("narracion"), idioma) if sid not in no else []
+        if not medidas and not trazos:
+            continue
+        propio = camara.montaje_propio(bloque.get("montaje"))
+        salida[sid] = {
+            "medidas": [f"{FE._rotulo_valor(v)} {FE.ROTULO_UNIDAD.get(u, u)}" for v, u in medidas],  # noqa: SLF001
+            "trazos": trazos,
+            "quieto_por_explica": bloque.get("quieto_por") == "explica",
+            "montaje_ajeno": bool(propio) and bloque.get("quieto_por") != "explica"
+                             and propio != {"movimiento": "quieto"}}
+    return salida
+
+
+@app.get("/api/proyectos/{pid}/explicadas")
+def leer_explicadas(pid: str):
+    """{foto, planos: {sid: {...}}, candidatos: [sid], maximo}: lo que sale en
+    «📐 Medidas sobre las fotos». Sin escribir nada."""
+    ctx = contexto(pid)
+    if PASOS_MODULOS is None:
+        raise ErrorApi(503, f"los pasos no se han podido cargar: {ERROR_PASOS}")
+    FE = _foto_explicada()
+    plan, escenas = _escenas_del_video(ctx)
+    planos = _estado_explicadas(ctx, plan, escenas)
+    idioma = (ctx.estado.params("guion") or {}).get("idioma")
+    candidatos = FE.candidatos(escenas, _planos_sin_montaje_propio(plan), idioma, maximo=10 ** 6)
+    return {"foto": _es_video_de_foto(ctx), "planos": planos, "candidatos": candidatos,
+            "maximo": FE.MAX_PLANOS, "por_plano": FE.MAX_POR_PLANO}
+
+
+@app.post("/api/proyectos/{pid}/explicadas/proponer", status_code=202)
+def proponer_explicadas(pid: str, cuerpo: dict = Body(default=None)):
+    """Claude mira las fotos de los planos que dicen una medida (o {planos})
+    y propone donde va cada trazo. -> {id}; la propuesta, en GET. No guarda
+    nada: se guarda al aplicarla. Usa la membresia de Claude, no imagenes."""
+    ctx = contexto(pid)
+    if PASOS_MODULOS is None:
+        raise ErrorApi(503, f"los pasos no se han podido cargar: {ERROR_PASOS}")
+    if not _es_video_de_foto(ctx):
+        raise ErrorApi(400, "las medidas sobre las fotos son para vídeos de foto")
+    FE = _foto_explicada()
+    datos = _cuerpo(cuerpo)
+    plan, escenas = _escenas_del_video(ctx)
+    pedidos = [str(x) for x in datos.get("planos")] if isinstance(datos.get("planos"), list) else None
+    idioma = (ctx.estado.params("guion") or {}).get("idioma")
+    ids = FE.candidatos(escenas, _planos_sin_montaje_propio(plan), idioma, FE.MAX_PLANOS, pedidos)
+    imagenes = _imagenes_de_planos(ctx, plan)
+    ids = [s for s in ids if imagenes.get(s) and os.path.isfile(imagenes[s])]
+    if not ids:
+        raise ErrorApi(400, "ningún plano con foto dice una medida (un número con cm, m o m²)")
+    lienzo, _salida, aspecto = _geometria_de(plan)
+    por_id = {str(e["id"]): e for e in escenas}
+    # LA HUELLA SE TOMA AHORA, al proponer: es la foto que mira Claude
+    huellas = {s: FE.huella(imagenes[s]) for s in ids}
+    fichas = []
+    for s in ids:
+        caja = FE.ventana(por_id[s], _sets_de(imagenes[s]), lienzo, aspecto)
+        fichas.append({"id": s, "narracion": por_id[s].get("narracion") or "",
+                       "medidas": FE.medidas_de(por_id[s].get("narracion"), idioma),
+                       "imagen": FE.copia_con_rejilla(ctx.proyecto.raiz, s, imagenes[s], caja, lienzo)})
+    rid = uuid.uuid4().hex[:12]
+    with _LOCK_EXPLICADAS:
+        for viejo in list(_PROPUESTAS_EXPLICADAS)[:-19]:
+            _PROPUESTAS_EXPLICADAS.pop(viejo, None)
+        _PROPUESTAS_EXPLICADAS[rid] = {"estado": "pensando", "proyecto": ctx.id, "planos": ids}
+
+    def correr():
+        try:
+            crudo = FE.proponer(ctx.proyecto.raiz, fichas)
+            propuesta, descartes = FE.leer(crudo, escenas, huellas, idioma, ids)
+            ficha = {"estado": "listo", "proyecto": ctx.id, "planos": ids,
+                     "propuesta": propuesta, "descartes": descartes,
+                     "sin_trazos": [s for s in ids if s not in propuesta],
+                     "trazos": sum(len(v) for v in propuesta.values())}
+        except Exception as fallo:                          # noqa: BLE001
+            error = str(fallo)[:600]
+            if CLI_CLAUDE.es_pasajero(fallo):
+                error = ("La sesión de Claude se estaba renovando y no ha contestado. "
+                         f"Vuelve a pedirlo en un minuto.\n\n{error}")
+            ficha = {"estado": "error", "proyecto": ctx.id, "error": error}
+        with _LOCK_EXPLICADAS:
+            _PROPUESTAS_EXPLICADAS[rid] = ficha
+
+    threading.Thread(target=correr, daemon=True, name=f"explicadas-{rid}").start()
+    return {"id": rid, "estado": "pensando", "planos": ids}
+
+
+@app.get("/api/proyectos/{pid}/explicadas/proponer/{rid}")
+def leer_propuesta_explicadas(pid: str, rid: str):
+    with _LOCK_EXPLICADAS:
+        ficha = _PROPUESTAS_EXPLICADAS.get(rid)
+    if not ficha or ficha.get("proyecto") != pid:
+        raise ErrorApi(404, "esa propuesta ya no está: vuelve a pedirla")
+    return ficha
+
+
+@app.post("/api/proyectos/{pid}/explicadas/aplicar")
+def aplicar_explicadas(pid: str, cuerpo: dict = Body(default=None)):
+    """{planos: {sid: [trazos]}}: pone los trazos de esos planos (una lista
+    vacia los quita) y deja cada plano «quieto». Se conservan los elementos
+    puestos a mano y la «Marca:». No toca un plano con un movimiento elegido a
+    mano ni uno cuya foto cambio desde la propuesta: los dice. Se aplica al
+    montar (gratis)."""
+    ctx = contexto(pid)
+    if PASOS_MODULOS is None:
+        raise ErrorApi(503, f"los pasos no se han podido cargar: {ERROR_PASOS}")
+    datos = _cuerpo(cuerpo)
+    planos = datos.get("planos")
+    if not isinstance(planos, dict) or not planos:
+        raise ErrorApi(400, "manda {planos: {plano: [trazos]}}")
+    plan, escenas, no = _comprobar_planos(ctx, [str(s) for s in planos])
+    FE, EV, camara = _foto_explicada(), _elementos_video(), PASOS_MODULOS.camara
+    imagenes = _imagenes_de_planos(ctx, plan)
+    por_id = {str(e["id"]): e for e in escenas}
+    vertical = _es_vertical(ctx, plan)
+    if _trabajo_que_toca(ctx, ("callouts", "render")):
+        raise ErrorApi(409, "el vídeo se está montando ahora: aplícalo cuando termine")
+    cambiados, saltados = [], []
+    with ctx.estado._lock:
+        params = copy.deepcopy(ctx.estado.params("callouts") or {})
+        unidades = params.get("unidades") if isinstance(params.get("unidades"), dict) else {}
+        for sid, lista in planos.items():
+            sid = str(sid)
+            if sid in no or not isinstance(lista, list):
+                saltados.append({"plano": sid, "por_que": "es una cartela o una cabecera"})
+                continue
+            trazos = [t for t in EV.limpiar(lista) if FE.es_trazo(t) and FE.es_de_foto(t)]
+            uid = f"escena:{sid}"
+            bloque = dict(unidades.get(uid)) if isinstance(unidades.get(uid), dict) else {}
+            propio = camara.montaje_propio(bloque.get("montaje"))
+            marcado = bloque.get("quieto_por") == "explica"
+            if trazos and propio and not marcado and propio != {"movimiento": "quieto"}:
+                saltados.append({"plano": sid, "por_que": "tiene un movimiento elegido a mano: "
+                                                          "ponlo «quieto» o quítale el suyo"})
+                continue
+            actual = FE.huella(imagenes.get(sid) or "")
+            if any(t.get("huella") != actual for t in trazos):
+                saltados.append({"plano": sid, "por_que": "su foto cambió desde la propuesta: "
+                                                          "vuelve a proponer las medidas"})
+                continue
+            ya = EV.de_plano_o_marca(params, uid, por_id.get(sid), vertical)
+            juntos, cabian = FE.juntar(ya, trazos, EV.MAX_POR_PLANO)
+            if not cabian:
+                saltados.append({"plano": sid, "por_que": f"no caben más de {EV.MAX_POR_PLANO} "
+                                                          "elementos: van los primeros"})
+            antes = copy.deepcopy(bloque)
+            existia = isinstance(unidades.get(uid), dict)
+            hay_marca = bool(EV.de_marca(por_id.get(sid), vertical))
+            if juntos or hay_marca or EV.CLAVE in bloque:
+                bloque[EV.CLAVE] = juntos
+            if not juntos and not hay_marca:
+                bloque.pop(EV.CLAVE, None)
+            if FE.tiene_trazos(juntos):
+                if not propio:
+                    bloque["montaje"] = {"movimiento": "quieto"}
+                    bloque["quieto_por"] = "explica"
+            elif marcado:
+                bloque.pop("quieto_por", None)
+                if propio == {"movimiento": "quieto"}:
+                    bloque.pop("montaje", None)
+            if bloque == antes:
+                continue
+            if bloque or existia:
+                unidades[uid] = bloque
+            else:
+                unidades.pop(uid, None)
+            cambiados.append(sid)
+        if cambiados:
+            if unidades:
+                params["unidades"] = unidades
+            else:
+                params.pop("unidades", None)
+            ctx.estado.set_params("callouts", params)
+    if cambiados:
+        ctx.bitacora.anotar("explicadas_aplicadas", "callouts", {"planos": cambiados})
+    return dict(leer_explicadas(pid), cambiados=cambiados, saltados=saltados,
+                pendiente=(ctx.estado.estado_de("callouts") == "obsoleto"
+                           or ctx.estado.estado_de("render") == "obsoleto"))
+
+
+def _vista_en_cuadro(ctx, plan, escena, lista, ruta):
+    """El SVG de un plano como lo vera el video QUIETO: la foto recortada a su
+    ventana y los elementos (los de foto, pasados al cuadro). -> (svg, W, H, avisos)"""
+    FE, EV, G = _foto_explicada(), _elementos_video(), _motor_grafismo()
+    lienzo, salida, aspecto = _geometria_de(plan)
+    W, H = int(salida[0]), int(salida[1])
+    mov = FE.mov_quieto(escena, _sets_de(ruta))
+    caja = FE.ventana_de_mov(mov, lienzo, aspecto)
+    try:
+        paleta = _paleta_del_video(ctx)
+    except Exception:                                       # noqa: BLE001
+        paleta = {}
+    from PIL import Image                                   # noqa: PLC0415
+    with Image.open(ruta) as im:
+        sx, sy = im.width / float(lienzo[0]), im.height / float(lienzo[1])
+        recorte = im.convert("RGB").crop((round(caja[0] * sx), round(caja[1] * sy),
+                                          round(caja[2] * sx), round(caja[3] * sy)))
+        recorte = recorte.resize((W // 2, H // 2))
+        memoria = io.BytesIO()
+        recorte.save(memoria, "JPEG", quality=85)
+    import base64                                           # noqa: PLC0415
+    fondo = "data:image/jpeg;base64," + base64.b64encode(memoria.getvalue()).decode("ascii")
+    banda = PASOS_MODULOS.p7_callouts.banda_subtitulo(salida, ctx.estado.params("callouts") or {})
+    listos, avisos = FE.al_cuadro(lista, mov, lienzo, aspecto, ruta, True,
+                                  FE.banda_de(banda, salida), salida)
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W // 3}" height="{H // 3}" viewBox="0 0 {W} {H}">'
+           + f'<image href="{fondo}" x="0" y="0" width="{W}" height="{H}" preserveAspectRatio="none"/>'
+           + EV.estatico(listos, (W, H), paleta) + "</svg>")
+    return svg, W, H, avisos
+
+
+@app.post("/api/proyectos/{pid}/planos/{sid}/explicadas/vista")
+def vista_explicadas_de_plano(pid: str, sid: str, cuerpo: dict = Body(default=None)):
+    """El plano como saldra quieto en el video, con {elementos?} (sin ellos,
+    los guardados) encima. PNG; los trazos que no se dibujarian, en la
+    cabecera X-Avisos."""
+    ctx = contexto(pid)
+    plan, escenas, _no = _comprobar_planos(ctx, [sid])
+    EV = _elementos_video()
+    escena = next((e for e in escenas if str(e["id"]) == sid), None)
+    lista = _cuerpo(cuerpo).get("elementos")
+    if not isinstance(lista, list):
+        lista = EV.de_plano_o_marca(ctx.estado.params("callouts") or {}, f"escena:{sid}",
+                                    escena, _es_vertical(ctx, plan))
+    ruta = _imagenes_de_planos(ctx, plan).get(sid)
+    if not ruta or not os.path.isfile(ruta):
+        raise ErrorApi(404, "este plano todavía no tiene imagen")
+    from urllib.parse import quote                          # noqa: PLC0415
+    svg, W, H, avisos = _vista_en_cuadro(ctx, plan, escena, EV.limpiar(lista), ruta)
+    png = _rasterizar_vista(svg, sid, W, H)
+    return Response(png, media_type="image/png",
+                    headers={"Cache-Control": "no-store",
+                             "X-Avisos": quote(" · ".join(avisos))})
+
+
+def _rasterizar_vista(svg, sid, W, H):
+    """El SVG de una vista a PNG pequeno. UNA CARPETA TEMPORAL POR PETICION
+    (fuera del proyecto): dos vistas a la vez no se borran la una a la otra."""
+    carpeta_tmp = tempfile.mkdtemp(prefix="vista_elementos_")
+    destino = os.path.join(carpeta_tmp, f"{sid}.png")
+    try:
+        PASOS_MODULOS.medios.rasterizar(svg, destino, W // 3, H // 3 + 160, transparente=False, espera_ms=1000)
+        from PIL import Image                               # noqa: PLC0415
+        with Image.open(destino) as im:
+            recorte = im.convert("RGB").crop((0, 0, W // 3, H // 3))
+            salida_png = io.BytesIO()
+            recorte.save(salida_png, "PNG")
+    except Exception as fallo:                              # noqa: BLE001
+        raise ErrorApi(500, f"no he podido pintar la vista: {fallo}")
+    finally:
+        shutil.rmtree(carpeta_tmp, ignore_errors=True)
+    return salida_png.getvalue()
 
 
 def _correr_rehacer_montaje(avisar, ctx, tareas, solo_montar=False):

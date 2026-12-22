@@ -43,6 +43,10 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `POST` | `/api/proyectos/{pid}/espacio_fijo/aplicar` | Guarda el espacio fijo de un video hecho y ajusta su catalogo. No dibuja nada. |
 | `GET` | `/api/proyectos/{pid}/espacio_fijo/imagen` | La imagen de referencia del espacio fijo de este video. |
 | `POST` | `/api/proyectos/{pid}/espacio_fijo/rehacer` | Rehace SOLO los planos pedidos de los que cambian con el espacio fijo (se paga). |
+| `GET` | `/api/proyectos/{pid}/explicadas` | {foto, planos: {sid: {...}}, candidatos: [sid], maximo}: lo que sale en |
+| `POST` | `/api/proyectos/{pid}/explicadas/aplicar` | {planos: {sid: [trazos]}}: pone los trazos de esos planos (una lista |
+| `POST` | `/api/proyectos/{pid}/explicadas/proponer` | Claude mira las fotos de los planos que dicen una medida (o {planos}) |
+| `GET` | `/api/proyectos/{pid}/explicadas/proponer/{rid}` | — |
 | `POST` | `/api/proyectos/{pid}/exportar` | Prepara el vídeo, o una parte, para descargar (gratis, no toca el proyecto). |
 | `GET` | `/api/proyectos/{pid}/exportes/{ruta:path}` | Un fichero preparado por /exportar, para descargar con su nombre. |
 | `POST` | `/api/proyectos/{pid}/feedback` | Feedback general o sobre una unidad; rehace SOLO lo que apunta. |
@@ -71,6 +75,7 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `PUT` | `/api/proyectos/{pid}/planos/{sid}/elementos` | {elementos: [...]} de UN plano (vacia, los quita). Deja pendientes ese |
 | `POST` | `/api/proyectos/{pid}/planos/{sid}/elementos/nota-ia` | LA OTRA OPCION (se paga al aplicarla): una nota de imagen que pide |
 | `POST` | `/api/proyectos/{pid}/planos/{sid}/elementos/vista` | La imagen del plano con sus elementos encima, quietos (todos a la vez), |
+| `POST` | `/api/proyectos/{pid}/planos/{sid}/explicadas/vista` | El plano como saldra quieto en el video, con {elementos?} (sin ellos, |
 | `POST` | `/api/proyectos/{pid}/planos/{sid}/insertar` | Inserta una imagen nueva en `sid`. {palabra, que, usd} |
 | `PUT` | `/api/proyectos/{pid}/planos/{sid}/montaje` | {movimiento?: quieto|sobrio|vivo|dinamico|null, profundidad?: true|false|null} |
 | `POST` | `/api/proyectos/{pid}/planos/{sid}/quitar` | Quita la imagen `sid`: su voz pasa a la de antes o a la de después. |
@@ -621,4 +626,4 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 
 ---
 
-**507 endpoints.** Escrito por `generar_api.py` desde `app.py`.
+**512 endpoints.** Escrito por `generar_api.py` desde `app.py`.

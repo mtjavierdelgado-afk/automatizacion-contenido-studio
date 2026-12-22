@@ -47,6 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import camara  # noqa: E402
 import elementos_video  # noqa: E402
+import foto_explicada  # noqa: E402
 import profundidad  # noqa: E402
 import cartelas  # noqa: E402
 import comun  # noqa: E402
@@ -394,6 +395,21 @@ def punto_en_plano(mov, fraccion, x, y, tamano=TAMANO, aspecto=16 / 9):
     x0, y0, x1, y1 = ventana_en(mov, fraccion, tamano, aspecto)
     return ((x0 + min(max(float(x), 0.0), 1.0) * (x1 - x0)) / tamano[0],
             (y0 + min(max(float(y), 0.0), 1.0) * (y1 - y0)) / tamano[1])
+
+
+def _trazos_al_cuadro(propios, entrada, del_plano, escena, png, lienzo, aspecto, banda, salida):
+    """LA FOTO EXPLICADA (rama foto-explicada): los trazos guardados en
+    coordenadas de la FOTO pasan al cuadro con la ventana de ESTE plano. Solo
+    en un plano quieto de verdad (sin 2,5D, con su trayecto quieto y sin texto
+    dentro del zoom); si no, no se dibujan y se dice por que. Sin trazos de
+    foto, la lista sale tal cual. -> (elementos, avisos)"""
+    if not any(foto_explicada.es_de_foto(e) for e in propios or []):
+        return propios, []
+    quieto = (str((del_plano or {}).get("movimiento")) == "quieto"
+              and not entrada.get("profundidad") and bool(entrada.get("trayecto"))
+              and not cartelas.sobre_imagen(escena) and not escena.get("capitulo_svg"))
+    return foto_explicada.al_cuadro(propios, entrada, lienzo, aspecto, png, quieto,
+                                    foto_explicada.banda_de(banda, salida), salida)
 
 
 # ------------------------------------------------------------------- SVG
@@ -2029,11 +2045,14 @@ def ejecutar(proyecto, params, avisar=None, unidades=None):
             # misma frase en pequeno son dos textos compitiendo por la misma
             # atencion. Decision del 31-08.
             fija, fichas = fija_vacia(escena), []
+            sin_dibujar = []
         elif apagada:
             # el movimiento SI se calcula: el plano sigue teniendo su zoom y su
             # transicion, lo unico que se va es el texto. Los ELEMENTOS que
             # alguien puso a mano en este plano si se quedan (se pidieron).
             propios = elementos_video.de_plano_o_marca(p, uid, escena, es_vertical(salida))
+            propios, sin_dibujar = _trazos_al_cuadro(propios, entrada, del_plano, escena, png,
+                                                     lienzo, aspecto, banda, salida)
             svg, fija, fichas = capa_vacia(lienzo), fija_vacia(escena), []
             if propios:
                 piezas = extras_de(escena, [], propios)
@@ -2042,6 +2061,12 @@ def ejecutar(proyecto, params, avisar=None, unidades=None):
                                                 float(escena["t_out"]) - float(escena["t_in"]))
         else:
             propios = elementos_video.de_plano_o_marca(p, uid, escena, es_vertical(salida))
+            propios, sin_dibujar = _trazos_al_cuadro(propios, entrada, del_plano, escena, png,
+                                                     lienzo, aspecto, banda, salida)
+            if foto_explicada.tiene_trazos(propios):
+                # LA MEDIDA ES LA CIFRA DE ESTE PLANO: una «cifra clave» que
+                # salta encima de la cota diria lo mismo dos veces
+                cifras = []
             svg, fija, fichas = capa_de_escena(
                 escena, p, entrada, banda, aspecto, lienzo, salida,
                 extras=extras_de(escena, cifras, propios),
@@ -2068,6 +2093,7 @@ def ejecutar(proyecto, params, avisar=None, unidades=None):
                  "hyperframe": os.path.relpath(
                      os.path.join(dirs["hyper"], f"{sid}.png"), trabajo),
                  "elementos": fichas,
+                 **({"medidas_sin_dibujar": sin_dibujar} if sin_dibujar else {}),
                  "region_segura": [round(v) for v in
                                    region_segura(entrada, lienzo, aspecto)],
                  "centro": entrada["centro"],

@@ -74,6 +74,7 @@ import reglas_estilo  # noqa: E402
 import tipo_relato  # noqa: E402
 import dominios  # noqa: E402
 import guion_visual  # noqa: E402
+import corte_escenas  # noqa: E402
 import quitar_planos  # noqa: E402
 import insertar_planos  # noqa: E402
 import cta  # noqa: E402
@@ -513,6 +514,28 @@ def _beat_de(texto, catalogo, instante=None):
 # que se guarda en 'origen', y es lo que permite reconocer un plano entre dos
 # versiones del guion, conservarlo, y limitar lo que hay que rehacer a lo que de
 # verdad ha cambiado.
+
+
+def _corte_por_escenas(p, palabras, lineas_gv):
+    """El corte por escenas de la Parrilla, o None (rama corte-por-escenas).
+
+    Solo si el guion visual trae `corte_escenas` (los videos creados desde la
+    Parrilla desde el 21-12-2026; regla 1) y el texto de sus escenas se reconoce
+    en la voz. Ver `pasos/corte_escenas.py`."""
+    try:
+        gv = guion_visual.normalizar(p.get("guion_visual"))
+    except ValueError:
+        return None
+    if not gv.get("corte_escenas") or not gv.get("visuales"):
+        return None
+    # «Entra con» (rama visual-anclado) dice en qué palabras empieza cada imagen:
+    # ese corte es más fino que repartir la escena a partes iguales, así que manda
+    if any(pl.get("entra_con") or pl.get("entra_voz") for pl in (lineas_gv or [])):
+        return None
+    escena_de = corte_escenas.escena_de_palabras(palabras, gv["visuales"])
+    if not escena_de:
+        return None
+    return corte_escenas.segmentos(palabras, escena_de, lineas_gv, gv["visuales"])
 
 def tramos_de_bloque(meta):
     """[(t_in, t_out, id)] de cada bloque de la locucion, en segundos.
@@ -1441,8 +1464,15 @@ def planificar(proyecto, params, inventario=None, replantear=False,
                          f"({', '.join(fuera)}): vuelve a revisarlo y aprobarlo"]
             lineas_gv = None
         else:
-            segmentos, lineas_gv, avisos_gv = guion_visual.segmentos(palabras, bloque_de,
-                                                                      lineas_gv)
+            # CADA ESCENA DE LA PARRILLA, SU TRAMO DE VOZ (rama corte-por-escenas):
+            # solo en los videos que traen `corte_escenas` (regla 1). Si el texto
+            # de las escenas no se reconoce en la voz, el corte de siempre
+            por_escenas = _corte_por_escenas(p, palabras, lineas_gv) if origen_gv == "parrilla" else None
+            if por_escenas:
+                segmentos, lineas_gv, avisos_gv = por_escenas
+            else:
+                segmentos, lineas_gv, avisos_gv = guion_visual.segmentos(palabras, bloque_de,
+                                                                          lineas_gv)
             if not segmentos:
                 lineas_gv = None
     if not lineas_gv:

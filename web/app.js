@@ -8957,7 +8957,7 @@ async function aplicarFotoExplicada(pid, planos, que) {
     }
     toast(`${(r.cambiados || []).length} imagen(es) con las medidas ${que}: se aplica al montar el vídeo (gratis)`
       + ((r.saltados || []).length ? ` · ${(r.saltados || []).length} sin aplicar, mira por qué` : ''));
-    if ((r.cambiados || []).length) {
+    if ((r.cambiados || []).length && ELEMENTOS_PLANOS.pid === pid) {
       // un borrador viejo de «✨ Elementos» de esos planos no trae la medida:
       // guardarlo la borraría. Se descarta.
       const conBorrador = (r.cambiados || []).filter(sid => ELEMENTOS_PLANOS.borrador[sid]);
@@ -8971,8 +8971,8 @@ async function aplicarFotoExplicada(pid, planos, que) {
       }
       if (conBorrador.length) toast(`En ${conBorrador.join(', ')} había cambios sin guardar en «✨ Elementos»: se han descartado`, true);
       ELEMENTOS_PLANOS.datos = null;
-      await recargarVideoAbierto();
     }
+    if ((r.cambiados || []).length) await recargarVideoAbierto();
   } catch (err) { toast(err.message, true); }
   const fin = explicadasDelVideo();
   if (fin.pid === pid) fin.aplicando = false;
@@ -23532,6 +23532,8 @@ async function aplicarPropuestaElementos(pid, reemplazar) {
     ELEMENTOS_PLANOS.datos = r;
     ELEMENTOS_PLANOS.propuesta = null;
     Object.keys(planos).forEach(sid => { delete ELEMENTOS_PLANOS.borrador[sid]; });
+    // las medidas de «📐 Medidas» de esos planos pueden haberse ido
+    if ((r.cambiados || []).length && APP.light.video) APP.light.video.explicadas = null;
     toast(`${(r.cambiados || []).length} imagen(es) con elementos: se aplican al montar el vídeo (gratis)`
       + ((r.recortados || []).length ? ` · en ${r.recortados.length} solo caben los 6 primeros` : ''));
     await recargarVideoAbierto();

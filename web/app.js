@@ -3407,6 +3407,8 @@ async function guardarClaves(cambios) {
     });
     repintarClaves();
     toast('claves guardadas');
+    /* la clave de YouTube es una para los dos bloques (rama cierre-studio) */
+    if ('youtube' in cambios) { await cargarConexionesConfig(); pintarModulo(); }
   } catch (e) {
     toast(e.message, true);
   }
@@ -18411,7 +18413,13 @@ function bloqueImagenesLight(e, ficha) {
     { valor: 'voz', nombre: 'Lo que dice la voz' },
     { valor: 'guion', nombre: 'Lo que dice el guion' },
   ];
-  return h('div', { clase: 'guion-visual' },
+  const sinGente = h('label', { clase: 'plano' },
+    h('input', {
+      type: 'checkbox', checked: e.sin_personas === true,
+      onchange: ev => { if (ev.target.checked) e.sin_personas = true; else delete e.sin_personas; pintarLight(); },
+    }),
+    h('span', {}, 'Sin personas: que en las imágenes no salga nadie'));
+  return h('div', { clase: 'guion-visual' }, sinGente,
     campoSelect('Qué dibujan las imágenes', e.imagenes || '', opciones,
       v => { e.imagenes = v; pintarLight(); },
       AYUDA_IMAGENES + (trae ? ` El guion de la Parrilla trae ${trae} escena(s) con líneas «Visual:»: `
@@ -18423,6 +18431,8 @@ function bloqueImagenesLight(e, ficha) {
 function imagenesParaCrear(e) {
   const salida = {};
   if (['guion', 'voz'].includes(e.imagenes)) salida.imagenes = e.imagenes;
+  /* sin personas (rama direccion-al-dia): solo marcado viaja (regla 1) */
+  if (e.sin_personas === true) salida.sin_personas = true;
   if ((e.visuales || []).length) salida.visuales = e.visuales.slice(0, 400);
   /* los ESTADOS DEL ESPACIO de la Parrilla (rama parrilla-estados): viajan con las líneas */
   if ((e.visuales || []).length && e.estados_espacio && Object.keys(e.estados_espacio).length) {
@@ -30835,6 +30845,10 @@ async function cargarConexionesConfig() {
    qué cuenta se mira (como hacía el plegable de Automatizar). */
 async function guardarConexionConfig(cambios) {
   await guardarConexionCuentas(cambios);
+  /* la clave de YouTube es una para los dos bloques (rama cierre-studio) */
+  if ('youtube_clave' in cambios) {
+    try { estadoConfig().ficha = await pedir(API.claves()); } catch (e) { /* se ve al volver a abrir */ }
+  }
   repintarClaves();
 }
 
@@ -30872,13 +30886,17 @@ function seccionClavesAnalizarCuentas() {
         guardarConexionConfig({ [campo]: entrada.value.trim() });
         entrada.value = '';
       } }, puesta ? 'Cambiar' : 'Guardar'),
-      puesta ? h('button', { type: 'button', clase: 'mini fantasma peligro',
+      puesta && !estado.prestada ? h('button', { type: 'button', clase: 'mini fantasma peligro',
         onclick: () => guardarConexionConfig({ [campo]: '' }) }, 'Quitar') : null));
     if (extra) caja.appendChild(extra);
   };
   const meta = c.meta || {};
+  const yt = c.youtube || {};
   clave('YouTube (gratis)', 'Una clave de API de Google Cloud con «YouTube Data API v3» activada. Da '
-    + 'vistas, likes y comentarios de cualquier canal público.', 'youtube_clave', c.youtube || {});
+    + 'vistas, likes y comentarios de cualquier canal público. '
+    + (yt.prestada ? 'Ya está: se usa la que pusiste en «YouTube (búsquedas SEO)», es la misma. Para cambiarla, cámbiala allí.'
+      : 'Es la misma que la de «YouTube (búsquedas SEO)»: basta con ponerla en un sitio.'),
+  'youtube_clave', yt);
   clave('Instagram (gratis, vía oficial de Meta)', 'Un token de tu app de Meta para UNA cuenta tuya, la de '
     + 'tu negocio o una solo para el Studio: tiene que ser profesional y estar vinculada a una Página de Facebook. Para '
     + 'cambiar de cuenta, pega el token nuevo y pulsa «Volver a buscar». Solo ve cuentas profesionales (la mayoría de negocios).',
@@ -30946,7 +30964,9 @@ function seccionClaveYouTube(ficha) {
       'Opcional. Una API key de Google Cloud con la «YouTube Data API v3» activada (console.cloud.google.com → '
       + 'APIs y servicios → Credenciales → Crear credenciales → Clave de API). Con ella, «Investigar búsquedas» en '
       + 'Publicar mide la competencia de cada frase en YouTube. Es gratis, con unas 100 búsquedas al día; no caduca. '
-      + 'Sin ella se mide igual la demanda (autocompletado) y tu historial.'),
+      + 'Sin ella se mide igual la demanda (autocompletado) y tu historial. '
+      + (yt.prestada ? 'Ya está: se usa la que pusiste en «Analizar cuentas», es la misma. Para cambiarla, cámbiala allí.'
+        : 'Sirve también para «Analizar cuentas»: no hace falta ponerla allí.')),
     h('div', { clase: 'fila' },
       h('b', {}, 'YouTube Data API'), h('span', { clase: 'crece' }),
       pastillaEstado(puesta ? 'ok' : 'vacio', puesta ? yt.cola || '' : 'sin poner')),
@@ -30964,7 +30984,7 @@ function seccionClaveYouTube(ficha) {
             + (r.cupo ? ` · quedan ~${r.cupo.busquedas} búsquedas hoy` : '');
         } catch (e) { resultado.textContent = e.message; }
       } }, 'Probar') : null,
-      puesta ? h('button', { clase: 'mini fantasma peligro',
+      puesta && !yt.prestada ? h('button', { clase: 'mini fantasma peligro',
         onclick: () => guardarClaves({ youtube: { clave: '' } }) }, 'Quitar') : null),
     resultado);
 }
@@ -32888,6 +32908,8 @@ async function guardarGuionParrilla(cambios) {
     PAR.guion = await pedir(rutaProyectoParrilla(`/guiones/${encodeURIComponent(PAR.guion.id)}`),
       { method: 'PUT', cuerpo: cambios });
     if ('texto' in cambios) PAR.borradorTexto = null;
+    // «Estilo:» escrito en el guion: el servidor lo resuelve y sale elegido (direccion-al-dia)
+    if ('texto' in cambios && ((PAR.guion.leido || {}).estilo_pedido) && PAR.guion.estilo) PAR.estiloElegido = PAR.guion.estilo;
     toast('guardado');
     await cargarParrilla(true);
   } catch (e) {
@@ -33007,6 +33029,8 @@ async function pasarAlEncargoParrilla(g, indice, estiloId) {
   e.tipo_relato = tipoRelatoDelEncargo(r.tipo_relato);
   /* qué dibujan las imágenes y las líneas «Visual:» (rama guion-visual) */
   e.imagenes = ['guion', 'voz'].includes(r.imagenes) ? r.imagenes : '';
+  /* «Personas: no» del guion (rama direccion-al-dia); un guion sin ella la quita */
+  if (r.sin_personas === true) e.sin_personas = true; else delete e.sin_personas;
   e.visuales = Array.isArray(r.visuales) ? r.visuales : [];
   e.estados_espacio = (r.estados && typeof r.estados === 'object' && !Array.isArray(r.estados)) ? r.estados : {};
   /* la portada propuesta en el guion (rama portada-en-guion): viaja con el

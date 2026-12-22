@@ -169,7 +169,10 @@ _REGLAS = """REGLAS GENERALES
 11. Con "Tipo de relato: espacio_que_cambia" y "Imágenes: guion", pon en cada ESCENA una línea "Estado:" con la etiqueta del estado del sitio en esa escena (corta, en minúsculas y sin espacios: antes, despues, paleta_1…) y la sección ESTADOS DEL ESPACIO con lo que cambia en cada estado respecto a la imagen base, EN INGLÉS y acumulado (el «después» dice todo lo que cambió, no solo lo último); el estado que es la base tal cual se deja vacío. Si no, quita las líneas «Estado:» y esa sección.
 12. PORTADA solo si el original habla de la portada o la miniatura, o si te la piden: "Texto" son las 2–5 palabras grandes que irán encima (en el idioma del vídeo, sin emojis) e "Imagen" describe la imagen de fondo en una frase concreta (quién o qué sale, dónde, el encuadre y la luz), SIN letras, logotipos ni marcas de agua: el texto lo pone el Studio aparte. Si no, quita esa sección.
 13. "Marca" solo si el original enseña en una escena lo que NO se debe hacer o lo que SÍ (un error y su solución, un antes y después, lo correcto frente a lo incorrecto): pon en esa ESCENA, después de «ESCENA n» y antes de «Visual», la línea "Marca: ✗" (lo que no se hace) o "Marca: ✓" (lo que sí). El Studio pone en sus planos una cruz roja o un check verde. Si no, quita la línea.
-14. "Entra con" solo con "Imágenes: guion" y "Uso: exacto", cuando una imagen tiene que verse justo cuando la voz dice algo (un paso de un tutorial, un botón, un objeto que se nombra): escribe esa línea como `Visual (entra con «palabras»): …`, con 2 a 8 palabras SEGUIDAS copiadas tal cual de la «Voz:» de esa escena. La primera línea Visual del vídeo no la lleva. Si no hace falta, escribe «Visual:» a secas."""
+14. "Entra con" solo con "Imágenes: guion" y "Uso: exacto", cuando una imagen tiene que verse justo cuando la voz dice algo (un paso de un tutorial, un botón, un objeto que se nombra): escribe esa línea como `Visual (entra con «palabras»): …`, con 2 a 8 palabras SEGUIDAS copiadas tal cual de la «Voz:» de esa escena. La primera línea Visual del vídeo no la lleva. Si no hace falta, escribe «Visual:» a secas.
+15. "Personas: no" solo si el original pide que no salga nadie en las imágenes (una clase sobre un espacio, un tutorial de objetos, un antes y después de una habitación): entonces ninguna línea «Visual:» nombra personas, manos ni siluetas. Si no lo pide, quita la línea.
+16. "Estilo" solo si el original nombra el estilo del Studio con el que se hace el vídeo: escribe su nombre tal cual. Si no lo nombra, quita la línea.
+17. "Estructura: clase" solo si el original es una clase, un taller o un tutorial que enseña a HACER algo paso a paso, con "Uso: adaptar" y más de 2 minutos: el Studio lo escribe con objetivo, partes, una pregunta de comprobación y un resumen. No es lo mismo que "Tipo de relato: clase", que solo decide cómo se dibuja. Si no, quita la línea."""
 
 _AJUSTE_RED = """AJUSTE POR RED (en "adaptar" aplícalo; en "exacto" solo avisa con ⚠ si algo no encaja)
 - TikTok / Reels / Shorts: vertical. Gancho en los primeros 2–3 s. Un cambio de plano cada 1–3 s. Texto en pantalla frecuente y grande, que refuerce la voz. CTA corto (comenta, guárdalo, link en bio, escríbenos). En TikTok, las palabras clave del tema dichas en la voz.
@@ -191,6 +194,9 @@ CTA: …
 Tono: …
 Tipo de relato: … (opcional; quita la línea si no hace falta)
 Imágenes: … (opcional: «guion» si cada imagen sigue su línea «Visual:»; si no, quita la línea)
+Personas: … (opcional: «no» si en las imágenes no debe salir nadie; si no, quita la línea)
+Estilo: … (opcional: el nombre del estilo del Studio con el que se hace; si no, quita la línea)
+Estructura: … (opcional: «clase» si enseña algo paso a paso; si no, quita la línea)
 
 ESPACIO FIJO (solo si todo el vídeo ocurre en un mismo sitio; si no, quita esta sección)
 - Sitio: [nombre corto del sitio]
@@ -484,6 +490,10 @@ SISTEMA = ("Eres el editor de guiones del Studio: conviertes y escribes guiones 
 
 # ================================================================ EL LECTOR
 
+#: Hasta aqui (en segundos) un video es corto y la clase no se aplica: el mismo
+#: numero que `p3_guion.DURACION_CORTA_S` (lo comprueba `prueba_cierre_studio`).
+CLASE_DESDE_S = 120
+
 _CABECERAS = {
     "cliente / proyecto": "cliente", "cliente/proyecto": "cliente", "cliente": "cliente",
     "proyecto": "cliente", "uso": "uso", "red": "red", "redes": "red", "formato": "formato",
@@ -493,6 +503,12 @@ _CABECERAS = {
     "tipo de relato": "tipo_relato", "tipo relato": "tipo_relato",
     # rama guion-visual: que dibujan las imagenes, la voz o el guion (opcional)
     "imágenes": "imagenes", "imagenes": "imagenes",
+    # rama direccion-al-dia: imagenes sin personas (opcional)
+    "personas": "personas",
+    # rama direccion-al-dia: el estilo con el que se hace (opcional)
+    "estilo": "estilo_pedido",
+    # rama cierre-studio: como se ordena lo que cuenta el guion (opcional)
+    "estructura": "estructura", "estructura del guion": "estructura",
 }
 
 
@@ -648,6 +664,12 @@ def leer_guion(texto):
                 _tipo_relato(g, valor)
             elif clave == "imagenes":
                 _imagenes(g, valor)
+            elif clave == "personas":
+                _personas(g, valor)
+            elif clave == "estilo_pedido":
+                _estilo_pedido(g, valor)
+            elif clave == "estructura":
+                _estructura(g, valor)
             elif clave:
                 g[clave] = valor
             continue
@@ -941,6 +963,48 @@ def _imagenes(g, valor):
         g["imagenes"] = modo
 
 
+def _personas(g, valor):
+    """«Personas: no» → g["sin_personas"] (rama direccion-al-dia, 21-12-2026).
+    Solo «no» (o «sin personas», «ninguna») elige algo; «sí», la plantilla sin
+    rellenar o la linea vacia no escriben nada y el video nace como siempre."""
+    limpio = re.sub(r"\(.*?\)", "", str(valor or "")).strip().lower()
+    limpio = limpio.replace("í", "i").strip(" .")
+    if limpio in ("no", "sin personas", "ninguna", "ninguno", "nadie", "sin gente"):
+        g["sin_personas"] = True
+    elif limpio and limpio not in ("si", "con personas", "…") and "|" not in limpio:
+        g["personas_aviso"] = (f"«Personas: {valor}» no se entiende: vale «no» para que las imágenes "
+                               "no lleven personas; se dejan como diga el estilo")
+
+
+def _estilo_pedido(g, valor):
+    """«Estilo: Interiores de noche» → g["estilo_pedido"] (rama direccion-al-dia).
+    Aqui solo se apunta el NOMBRE: los estilos viven en el servidor, y es
+    `app._estilo_del_guion` quien lo busca. La plantilla sin rellenar no cuenta."""
+    limpio = " ".join(re.sub(r"\(.*?\)", "", str(valor or "")).split()).strip(" .«»\"")
+    if limpio and limpio not in ("…", "...") and "|" not in limpio:
+        g["estilo_pedido"] = limpio[:120]
+
+
+def _falta_estructura(leido, texto):
+    """Si un guion guardado se leyo antes de que existiera «Estructura:» y la
+    lleva escrita: hay que leerlo otra vez o se perderia sin decirlo."""
+    return ("estructura" not in leido and "estructura_aviso" not in leido
+            and bool(re.search(r"(?im)^\W*estructura(?: del guion)?\s*:", str(texto or ""))))
+
+
+def _estructura(g, valor):
+    """«Estructura: clase» → g["estructura"] (rama cierre-studio, 22-12-2026).
+    Solo «clase» elige algo: «relato», la plantilla sin rellenar o la linea
+    vacia no escriben nada y el guion se cuenta como siempre (regla 1)."""
+    limpio = " ".join(re.sub(r"\(.*?\)", "", str(valor or "")).split()).strip(" .«»\"[]").lower()
+    if limpio in ("clase", "una clase", "formato clase", "clase: enseñar paso a paso"):
+        g["estructura"] = "clase"
+    elif limpio and limpio not in ("relato", "la de siempre", "no", "ninguna", "normal", "…", "...") \
+            and "|" not in limpio:
+        g["estructura_aviso"] = (f"«Estructura: {valor}» no se entiende: vale «clase» para contarlo "
+                                 "como una clase; se cuenta como siempre")
+
+
 def _cabecera(linea):
     m = re.match(r"^([A-Za-zÁÉÍÓÚáéíóúñÑ /]+?)\s*:\s*(.*)$", linea)
     if not m:
@@ -1118,6 +1182,23 @@ def encargo_de(guion, indice=0):
         extra["imagenes"] = g["imagenes"]      # «guion» o «voz» explícito
     if g.get("imagenes_aviso"):
         avisos.append(g["imagenes_aviso"])
+    # imagenes sin personas (rama direccion-al-dia); solo si la linea lo pide
+    if g.get("sin_personas"):
+        extra["sin_personas"] = True
+    if g.get("personas_aviso"):
+        avisos.append(g["personas_aviso"])
+    # la estructura del guion (rama cierre-studio): la misma condicion que
+    # `app._clase_aplica`; donde no haria nada, se dice en vez de callarlo
+    if g.get("estructura") == "clase":
+        if exacto:
+            avisos.append("«Estructura: clase» no se aplica con «Uso: exacto»: tu texto se respeta tal "
+                          "cual; pon «Uso: adaptar» para que el Studio lo escriba como una clase")
+        elif duracion and duracion <= CLASE_DESDE_S:
+            avisos.append("«Estructura: clase» no se aplica en vídeos de 2 minutos o menos")
+        else:
+            extra["estructura"] = "clase"
+    if g.get("estructura_aviso"):
+        avisos.append(g["estructura_aviso"])
     visuales = [dict({"voz": _sin_comillas(e.get("voz")), "visual": list(e.get("visual") or [])},
                      **({"estado": e["estado"]} if e.get("estado") else {}),
                      # la cruz o el check de la escena (rama parrilla-marca)
@@ -1432,8 +1513,12 @@ def leer(raiz, cid, gid):
     datos = _leer(raiz, cid)
     m, g = _guion(datos, gid)
     leido = g.get("leido") or leer_guion(g.get("texto"))
-    if any("marca" not in e for e in leido.get("escenas") or []):
-        # leído antes de la rama parrilla-marca: una «Marca:» se habría perdido
+    if any("marca" not in e for e in leido.get("escenas") or []) or (
+            "estilo_pedido" not in leido
+            and re.search(r"(?im)^\W*estilo\s*:", str(g.get("texto") or ""))) \
+            or _falta_estructura(leido, g.get("texto")):
+        # leído antes de la rama parrilla-marca (una «Marca:» se habría perdido)
+        # o de direccion-al-dia (un «Estilo:» se habría perdido)
         leido = leer_guion(g.get("texto"))
     encargos = [encargo_de(leido, i) for i in range(max(1, len(leido.get("encargos") or [])))]
     return dict(_resumen(g), matriz=m["id"], matriz_nombre=m.get("nombre") or "",
@@ -1608,7 +1693,8 @@ def pasar_al_encargo(raiz, cid, gid, indice=0, estilo=""):
         _m, g = _guion(datos, gid)
         leido = g.get("leido") or leer_guion(g.get("texto"))
         if "espacio_fijo" not in leido or "estados" not in leido or "portada" not in leido \
-                or any("marca" not in e for e in leido.get("escenas") or []):
+                or any("marca" not in e for e in leido.get("escenas") or []) \
+                or _falta_estructura(leido, g.get("texto")):
             # leído antes de que existiera ESPACIO FIJO: se lee otra vez
             leido = leer_guion(g.get("texto"))
         n = len(leido.get("encargos") or [])

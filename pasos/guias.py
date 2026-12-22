@@ -1118,6 +1118,9 @@ GUIAS = {
             "12. PORTADA solo si el original habla de la portada o la miniatura, o si te la piden: \"Texto\" son las 2–5 palabras grandes que irán encima (en el idioma del vídeo, sin emojis) e \"Imagen\" describe la imagen de fondo en una frase concreta (quién o qué sale, dónde, el encuadre y la luz), SIN letras, logotipos ni marcas de agua: el texto lo pone el Studio aparte. Si no, quita esa sección.\n"
             "13. \"Marca\" solo si el original enseña en una escena lo que NO se debe hacer o lo que SÍ (un error y su solución, un antes y después, lo correcto frente a lo incorrecto): pon en esa ESCENA, después de «ESCENA n» y antes de «Visual», la línea \"Marca: ✗\" (lo que no se hace) o \"Marca: ✓\" (lo que sí). El Studio pone en sus planos una cruz roja o un check verde. Si no, quita la línea.\n"
             "14. \"Entra con\" solo con \"Imágenes: guion\" y \"Uso: exacto\", cuando una imagen tiene que verse justo cuando la voz dice algo (un paso de un tutorial, un botón, un objeto que se nombra): escribe esa línea como `Visual (entra con «palabras»): …`, con 2 a 8 palabras SEGUIDAS copiadas tal cual de la «Voz:» de esa escena. La primera línea Visual del vídeo no la lleva. Si no hace falta, escribe «Visual:» a secas.\n"
+            "15. \"Personas: no\" solo si el original pide que no salga nadie en las imágenes (una clase sobre un espacio, un tutorial de objetos, un antes y después de una habitación): entonces ninguna línea «Visual:» nombra personas, manos ni siluetas. Si no lo pide, quita la línea.\n"
+            "16. \"Estilo\" solo si el original nombra el estilo del Studio con el que se hace el vídeo: escribe su nombre tal cual. Si no lo nombra, quita la línea.\n"
+            "17. \"Estructura: clase\" solo si el original es una clase, un taller o un tutorial que enseña a HACER algo paso a paso, con \"Uso: adaptar\" y más de 2 minutos: el Studio lo escribe con objetivo, partes, una pregunta de comprobación y un resumen. No es lo mismo que \"Tipo de relato: clase\", que solo decide cómo se dibuja. Si no, quita la línea.\n"
             "\n"
             "AJUSTE POR RED (en \"adaptar\" aplícalo; en \"exacto\" solo avisa con ⚠ si algo no encaja)\n"
             "- TikTok / Reels / Shorts: vertical. Gancho en los primeros 2–3 s. Un cambio de plano cada 1–3 s. Texto en pantalla frecuente y grande, que refuerce la voz. CTA corto (comenta, guárdalo, link en bio, escríbenos). En TikTok, las palabras clave del tema dichas en la voz.\n"
@@ -1139,6 +1142,9 @@ GUIAS = {
             "Tono: …\n"
             "Tipo de relato: … (opcional; quita la línea si no hace falta)\n"
             "Imágenes: … (opcional: «guion» si cada imagen sigue su línea «Visual:»; si no, quita la línea)\n"
+            "Personas: … (opcional: «no» si en las imágenes no debe salir nadie; si no, quita la línea)\n"
+            "Estilo: … (opcional: el nombre del estilo del Studio con el que se hace; si no, quita la línea)\n"
+            "Estructura: … (opcional: «clase» si enseña algo paso a paso; si no, quita la línea)\n"
             "\n"
             "ESPACIO FIJO (solo si todo el vídeo ocurre en un mismo sitio; si no, quita esta sección)\n"
             "- Sitio: [nombre corto del sitio]\n"
@@ -1558,7 +1564,8 @@ GUIAS = {
             "YOUTUBE (gratis): una clave de API de Google. En console.cloud.google.com crea un "
             "proyecto, entra en «APIs y servicios → Biblioteca», activa «YouTube Data API v3» y en "
             "«Credenciales» crea una «Clave de API». Da 10.000 unidades al día gratis; leer una cuenta "
-            "usa 3.",
+            "usa 3. Es la misma que la de «YouTube (búsquedas SEO)»: puesta en uno de los dos sitios, "
+            "sirve para los dos.",
             "INSTAGRAM (gratis): se usa UNA cuenta tuya de Instagram como «ventana» para mirar las "
             "demás. Puede ser la de tu negocio o una creada solo para el Studio: lo único que pide "
             "Meta es que sea PROFESIONAL (Empresa o Creador) y esté vinculada a una Página de "
@@ -1809,8 +1816,9 @@ GUIAS["estructura"] = {
         "el dibujo.",
     ],
     "plantilla": ("En el Encargo → La estructura del guion: «Relato (la de siempre)» o "
-                  "«Clase: enseñar paso a paso». La Parrilla todavía no lee una línea "
-                  "de estructura: se elige en el Encargo."),
+                  "«Clase: enseñar paso a paso». En un guion de la Parrilla, la línea "
+                  "«Estructura: clase» de la cabecera la deja elegida (con «Uso: adaptar» y más de "
+                  "2 minutos)."),
     "ejemplo": (
         "Encargo → La estructura del guion: Clase · 10 minutos\n"
         "\n"

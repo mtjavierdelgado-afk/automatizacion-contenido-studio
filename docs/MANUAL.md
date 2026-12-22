@@ -772,7 +772,8 @@ botón está apagado y la barra dice por qué («Falta el texto de Instagram»,
   pero no suben ni bajan la nota.
 - **La clave de YouTube** (opcional) va en **Configuración → YouTube
   (búsquedas SEO)**: en console.cloud.google.com, activa la «YouTube Data
-  API v3» y crea una «Clave de API». Unas 100 búsquedas gratis al día.
+  API v3» y crea una «Clave de API». Unas 100 búsquedas gratis al día. Es la
+  misma que pide «Analizar cuentas»: basta con ponerla en uno de los dos sitios.
 - **Tu canal** (opcional, **Configuración → YouTube: tu canal**). En el mismo
   proyecto de Google Cloud:
   1. Activa la «YouTube Analytics API».

@@ -2591,10 +2591,19 @@ def ejecutar_paso(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     unidades = _plan_de_ejecucion(ctx, paso_id, datos)
     # Ajustes de ESTA invocacion. No son params y no mueven la firma: describen
     # como se corre esta vez, no que produce el paso.
+    # `solo_cortar` (rama direccion-al-dia, 22-12): la pasada de imagenes que
+    # solo vuelve a cortar --para que unas cartelas nuevas lleguen al plan--
+    # sin dibujar ni pagar nada; lo que falte sigue faltando y se ve en la
+    # pantalla. La misma que usan «Quitar esta imagen» y su deshacer.
     opciones = {clave: bool(datos.get(clave))
                 for clave in ("solo_assets", "replantear", "rehacer",
-                              "solo_montar")
+                              "solo_montar", "solo_cortar")
                 if datos.get(clave)}
+    if opciones.get("solo_cortar"):
+        if paso_id != "assets" or _unidades_pedidas(datos):
+            raise ErrorApi(400, "'solo_cortar' es solo para las imágenes y sin "
+                                "unidades: vuelve a cortar sin dibujar ninguna")
+        unidades = []            # ninguna pedida, como `_pasada_sin_dibujar`
     # 'tipos' limita una pasada de assets a esas clases de pieza ('reparto'
     # para las hojas; 'mapa', 'grafico', 'cabecera' para las piezas). Es una
     # LISTA, no una bandera, asi que no entra por el bucle de arriba -- y sin
@@ -2608,7 +2617,11 @@ def ejecutar_paso(pid: str, paso: str, cuerpo: dict = Body(default=None)):
                                 " (p. ej. [\"reparto\"])")
         if datos["tipos"]:
             opciones["tipos"] = [t.strip() for t in datos["tipos"]]
-    trabajo_id = lanzar_paso(ctx, paso_id, unidades, opciones=opciones)
+    # `solo_cortar` va con nombre propio, como `_pasada_sin_dibujar`: sin el, el
+    # revisor en «autonomo» corria detras, veia los mismos PNG con otro numero y
+    # podia pagar por rehacerlos (cierre-studio, 22-12)
+    trabajo_id = lanzar_paso(ctx, paso_id, unidades, opciones=opciones,
+                             **({"nombre": "solo_cortar"} if opciones.get("solo_cortar") else {}))
     return {"trabajo_id": trabajo_id, "paso": paso_id, "opciones": opciones,
             "unidades": unidades, "estado": "ejecutando",
             "trabajo": ctx.gestor.estado(trabajo_id),
@@ -7769,6 +7782,18 @@ def proponer_plan_cartelas(pid: str, cuerpo: dict = Body(default=None)):
             "eventos": f"/api/trabajos/{trabajo_id}/eventos"}
 
 
+def _ancla_al_guardar(previa, ficha, dice):
+    """El ancla con la que se guarda una cartela. -> str
+
+    La de antes si es la MISMA cartela (misma plantilla y mismos datos): solo
+    se esta volviendo a guardar el plan. Si cambia, es una decision nueva
+    sobre lo que dice ese plano hoy."""
+    previa = previa if isinstance(previa, dict) else {}
+    misma = (previa.get("plantilla") == (ficha or {}).get("plantilla")
+             and previa.get("datos") == (ficha or {}).get("datos"))
+    return (previa.get("ancla") or dice) if misma else dice
+
+
 def _guardar_cartelas_por_unidad(ctx, cartelas, plan):
     """Escribe el plan de cartelas en `unidades` de assets, fusionando.
 
@@ -7784,11 +7809,16 @@ def _guardar_cartelas_por_unidad(ctx, cartelas, plan):
     # tres planos antes de que se dijera.
     dice = {}
     try:
-        actual = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+        # EL CORTE QUE VA A RODAR LA TANDA, no la foto del ultimo plan guardado
+        # (cierre-studio, 22-12): la cartela se decide sobre el nuevo
+        # (`_plan_de_planos`), y con el ancla del viejo acababa en otra frase.
         dice = {e.get("id"): (e.get("narracion") or "")
-                for e in (actual.get("escenas") or []) if e.get("id")}
+                for e in _escenas_que_va_a_rodar(ctx) if e.get("id")}
     except Exception:                                         # noqa: BLE001
         dice = {}        # sin plan no hay ancla; se guarda igual, por su numero
+    # una cartela que ya estaba conserva su ancla: re-anclarla con el texto del
+    # plano que hoy lleva su numero la devolveria a una frase ajena (C6M01)
+    previas = _plan_de_cartelas(ctx)
     limpio = {}
     for sid, ficha in plan.items():
         if not isinstance(ficha, dict):
@@ -7811,7 +7841,8 @@ def _guardar_cartelas_por_unidad(ctx, cartelas, plan):
         limpio[sid] = {"plantilla": plantilla,
                        "fondo": cartelas.fondo_de(ficha),
                        "datos": valores,
-                       "ancla": dice.get(sid, ""),
+                       "ancla": _ancla_al_guardar(previas.get(sid), {"plantilla": plantilla, "datos": valores},
+                                                  dice.get(sid, "")),
                        "por_que": str(ficha.get("por_que") or "").strip()}
     # se escribe el plan ENTERO: los planos que ya no salen se quedan sin
     # cartela, o quitar una desde la pantalla no la quitaria de ningun sitio
@@ -7928,7 +7959,7 @@ def leer_direccion(pid: str):
     }
 
 
-def _guardar_direccion_por_unidad(ctx, plan):
+def _guardar_direccion_por_unidad(ctx, plan, escenas=None, conservar=False):
     """Escribe la dirección en `unidades` de assets, FUSIONANDO.
 
     `actualizar_params` sustituye el diccionario de la unidad entero, así que
@@ -7950,16 +7981,42 @@ def _guardar_direccion_por_unidad(ctx, plan):
         limpio[sid] = linea
     antes = _plan_de_direccion(ctx)
     previos = (ctx.estado.params("assets") or {}).get("unidades") or {}
+    # LA FRASE PARA LA QUE SE ESCRIBIO (21-12-2026, rama direccion-al-dia). La
+    # direccion va por id de plano, y los ids se reutilizan cuando cambia el
+    # corte: en la clase de la sala, al pasar de 30 a 71 planos, S015 «la
+    # primera capa es la luz general» heredo «las tres capas encendidas y dos
+    # taburetes para invitados», que se escribio para otra frase. Con la frase
+    # guardada al lado, `p6_assets.direccion_vigente` descarta la que ya no es
+    # de ese plano en vez de pagar una imagen de otro momento.
+    if escenas is None:
+        escenas = _escenas_que_va_a_rodar(ctx)
+    frases = {str(e.get("id") or "").upper(): PASOS_MODULOS.p6_assets.huella_de_frase(e)
+              for e in escenas if isinstance(e, dict)}
     bloque = {}
-    for sid in set(limpio) | set(antes):
+    # `conservar` (desde la receta): solo se escribe lo pedido y lo que el
+    # modelo no devolvio NO se borra -- ni la escrita a mano ni la de un plano
+    # ya dibujado (ver `_planos_sin_direccion`)
+    for sid in set(limpio) | (set() if conservar else set(antes)):
         uid = f"escena:{sid}"
         actual = previos.get(uid)
         actual = dict(actual) if isinstance(actual, dict) else {}
         if sid in limpio:
+            # LA FRASE SOLO SI CAMBIA EL TEXTO (o ya la llevaba): entra en la
+            # firma de la unidad, y apuntarla en un plano de antes que nadie
+            # toco lo dejaria obsoleto con callouts y render detras (regla 1)
+            # (la receta solo escribe los que faltan: ahi se sella siempre)
+            if actual.get("direccion") != limpio[sid] or conservar:
+                if frases.get(sid):
+                    actual["direccion_de"] = frases[sid]
+                else:
+                    actual.pop("direccion_de", None)
             actual["direccion"] = limpio[sid]
         else:
             actual.pop("direccion", None)
+            actual.pop("direccion_de", None)
         bloque[uid] = actual
+    if not bloque:
+        return len(limpio), avisos
     ctx.estado.actualizar_params("assets", {"unidades": bloque})
     return len(limpio), avisos
 
@@ -8114,6 +8171,12 @@ def _correr_direccion(avisar, ctx, ajuste, aplicar=False):
     # imagen, los sitios con su descripción literal, el reparto y la acción del
     # tramo de cada plano. Es lo que le permite escribir SABIENDO cómo se va a
     # dibujar, en vez de adivinar — y lo que hace que pueda no contradecirlo.
+    if aplicar and _plan_de_direccion(ctx) and not _planos_sin_direccion(ctx, escenas):
+        # DESDE LA RECETA Y SIN NADA QUE ESCRIBIR, no se llama a Claude: el
+        # resultado no se usaria (solo se escriben los planos que faltan)
+        avisar(1.0, "todos los planos ya tienen su direccion")
+        return {"plan": {}, "avisos": [], "planos": len(escenas), "dirigidos": 0,
+                "aplicado": True, "escritos": []}
     ficha = direccion.proponer(
         escenas, ajuste=ajuste, avisar=avisar, proyecto_id=ctx.id,
         titulo=(assets.get("titulo") or ctx.proyecto.id),
@@ -8134,8 +8197,20 @@ def _correr_direccion(avisar, ctx, ajuste, aplicar=False):
     # Desde una receta se APLICA, o la tanda paga la llamada y sigue como si no
     # hubiera pasado nada. Es la misma regla que el plan de cartelas.
     if aplicar and isinstance(ficha.get("plan"), dict):
-        _guardar_direccion_por_unidad(ctx, ficha["plan"])
+        # DESDE LA RECETA SOLO LO QUE FALTA (21-12-2026): reescribirlo todo
+        # borraba la direccion escrita a mano y cambiaba la idea de planos ya
+        # dibujados, que quedaban obsoletos sin que nadie lo pidiera
+        # (la primera vez, sin ninguna direccion en el video, se escribe todo:
+        # lo de siempre, tambien en una tanda «todo» que va a redibujar)
+        if _plan_de_direccion(ctx):
+            faltan = _planos_sin_direccion(ctx, escenas)
+        else:
+            faltan = {str(sid).strip().upper() for sid in ficha["plan"]}
+        _guardar_direccion_por_unidad(
+            ctx, {sid: t for sid, t in ficha["plan"].items()
+                  if str(sid).strip().upper() in faltan}, escenas, conservar=True)
         ficha["aplicado"] = True
+        ficha["escritos"] = sorted(faltan & {str(s).strip().upper() for s in ficha["plan"]})
     avisar(1.0, f"{ficha.get('dirigidos')} de {ficha.get('planos')} planos dirigidos")
     return ficha
 
@@ -8850,6 +8925,18 @@ def _ficha_descripciones(ctx, plan=None):
     if marcha.get("error"):
         ficha["error"] = marcha["error"]
     return ficha
+
+
+@app.get("/api/proyectos/{pid}/planos/prompts")
+async def simular_prompts_de_planos(pid: str, solo: str = ""):
+    """Los prompts de cada plano tal como los recibiria el generador, sin pagar
+    ni escribir nada (rama direccion-al-dia). `solo=S001,S002` para unos pocos."""
+    ctx = await _en_hilo(contexto, pid)
+    ids = [x.strip() for x in (solo or "").split(",") if x.strip()] or None
+    p6 = PASOS_MODULOS.p6_assets
+    planos = await _en_hilo(p6.simular_prompts, ctx.proyecto,
+                            ctx.estado.params("assets") or {}, ids)
+    return {"planos": planos, "total": len(planos)}
 
 
 @app.get("/api/proyectos/{pid}/planos/descripciones")
@@ -13603,8 +13690,7 @@ def _esta_al_dia(ctx, tarea):
         unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
         return any((u or {}).get("cartela") for u in unidades.values())
     if tid == "direccion":
-        unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
-        return any((u or {}).get("direccion") for u in unidades.values())
+        return _direccion_al_dia(ctx)
     if tid == "piezas":
         # las piezas viven dentro de assets: si assets esta al dia, estan
         return ctx.estado.al_dia("assets")
@@ -13613,6 +13699,103 @@ def _esta_al_dia(ctx, tarea):
     if tid == "efectos":
         return bool((ctx.estado.params("render") or {}).get("efectos"))
     return False
+
+
+def _direccion_al_dia(ctx):
+    """Si `direccion` ya esta hecha PARA EL CORTE DE AHORA.
+
+    Antes bastaba con que UN plano tuviera direccion, y eso costo dinero
+    (21-12-2026, clase de la sala): al cambiar el corte de 30 a 71 planos la
+    tarea se dio por hecha, 27 planos pintaron la direccion de otra frase y 44
+    se quedaron con la linea del bloque repetida. Ahora no esta al dia si:
+
+      - no hay ninguna direccion (lo de siempre);
+      - alguna se escribio para otra frase (`direccion_de` no casa); o
+      - hay planos SIN imagen todavia que tampoco tienen direccion: se van a
+        pagar ahora, y sin direccion repiten la linea de su bloque.
+
+    Un video ya hecho con direccion de antes (sin `direccion_de`) y todas sus
+    imagenes sigue al dia: rehacer su direccion cambiaria sus prompts y se
+    pagarian otra vez todas sus imagenes (regla 1 de CLAUDE.md).
+    """
+    unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
+    if not any((u or {}).get("direccion") for u in unidades.values() if isinstance(u, dict)):
+        return False
+    try:
+        return not _planos_sin_direccion(ctx, _escenas_que_va_a_rodar(ctx))
+    except Exception:       # noqa: BLE001 -- sin plan legible, lo de antes
+        return True
+
+
+def _planos_sin_direccion(ctx, escenas):
+    """Los planos que necesitan direccion AHORA. -> set de ids («S015»)
+
+    Uno dirigible (no cartela ni continuacion, no en modo guion) cuya direccion
+    es de otra frase, o que no tiene imagen ni direccion: se va a pagar en esta
+    tanda y sin direccion repite la linea de su bloque.
+    """
+    unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
+    hechas = set(ctx.estado.unidades_producidas("assets"))
+    p6 = PASOS_MODULOS.p6_assets
+    faltan = set()
+    for escena in escenas or []:
+        if not isinstance(escena, dict) or not escena.get("id"):
+            continue
+        if escena.get("linea_gv") or not PASOS_MODULOS.direccion.dirigible(escena):
+            continue        # en modo guion manda la linea del guion visual
+        uid = f"escena:{escena['id']}"
+        ajustes = unidades.get(uid) if isinstance(unidades.get(uid), dict) else {}
+        if ajustes.get("direccion") and not p6.direccion_vigente(ajustes, escena):
+            faltan.add(str(escena["id"]).upper())
+        elif (not ajustes.get("direccion") and uid not in hechas
+              and not escena.get("direccion") and not escena.get("redactado")
+              and not escena.get("insertada")):
+            # (una insertada lleva lo que se pidio al insertarla, y un plano
+            # redactado su parrafo: los dos mandan sobre la direccion)
+            faltan.add(str(escena["id"]).upper())
+    return faltan
+
+
+#: {proyecto: (clave, escenas)}: UNA entrada por proyecto. Planificar no paga
+#: nada pero lee la toma y reparte, y `_esta_al_dia` se pregunta varias veces
+#: por peticion. La clave es la firma de assets MAS los ficheros que viven
+#: fuera de los params (insertadas y quitados, que no mueven la firma).
+_ESCENAS_PLANIFICADAS = {}
+_ESCENAS_LOCK = threading.Lock()
+
+
+def _clave_del_corte(ctx):
+    mtimes = []
+    for nombre in ("planos_insertados.json", "planos_quitados.json"):
+        try:
+            mtimes.append(os.stat(os.path.join(ctx.proyecto.raiz, nombre)).st_mtime_ns)
+        except (OSError, AttributeError):
+            mtimes.append(0)
+    return (ctx.estado.firma("assets"), tuple(mtimes))
+
+
+def _escenas_que_va_a_rodar(ctx):
+    """Las escenas del corte que va a rodar la tanda (no la foto del ultimo
+    plan guardado: ver `_plan_de_planos`). Sin cortar ni escribir nada."""
+    p6 = PASOS_MODULOS.p6_assets
+    try:
+        clave = _clave_del_corte(ctx)
+    except Exception:       # noqa: BLE001
+        clave = None
+    with _ESCENAS_LOCK:
+        guardado = _ESCENAS_PLANIFICADAS.get(ctx.id)
+    if clave is not None and guardado and guardado[0] == clave:
+        return guardado[1]
+    try:
+        escenas = (p6.planificar(ctx.proyecto, ctx.estado.params("assets") or {}) or {}).get("escenas")
+    except Exception:       # noqa: BLE001 -- toma ilegible: el plan guardado
+        escenas = None
+    if not escenas:
+        escenas = (p6.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}).get("escenas") or []
+    if clave is not None and escenas:
+        with _ESCENAS_LOCK:
+            _ESCENAS_PLANIFICADAS[ctx.id] = (clave, escenas)
+    return escenas
 
 
 def _tramos_por_tiempo(ctx, tandas, modo):
@@ -17001,8 +17184,17 @@ def duplicar_preset_light(preset_id: str, cuerpo: dict = Body(default=None)):
                                                   os.path.basename(una)))
             except OSError:
                 pass
+    # LA COPIA SE QUEDA EN EL PROYECTO DEL ORIGINAL (21-12, rama
+    # direccion-al-dia): sin esto salia sin proyecto y no aparecia donde se
+    # duplico («aun no veo el estilo creado en el proyecto Diseño»)
+    cid_origen = CLIENTES.cliente_de(raiz_proyectos(), preset_id)
+    if cid_origen:
+        try:
+            CLIENTES.asignar(raiz_proyectos(), nueva["id"], cid_origen)
+        except Exception:                                   # noqa: BLE001
+            pass
     # LA COPIA NO SE LLEVA LA FICHA DEL NEGOCIO del original: la recibe la de su
-    # proyecto (ninguna hasta que se meta en uno), Etapa Foto C
+    # proyecto, Etapa Foto C
     if PASOS_MODULOS is not None:
         _negocio_al_estilo(nueva["id"])
     return {"preset": nueva, "de": preset_id}
@@ -17879,6 +18071,60 @@ def leer_reglas_estilo(preset_id: str):
     estilo = (ficha.get("datos") or {}).get("estilo") or {}
     return {"reglas": modulo.de_estilo(estilo), "gravedades": list(modulo.GRAVEDADES),
             "maximo": modulo.MAX_REGLAS}
+
+
+#: Los textos de la guia de estilo que se pueden reescribir a mano.
+CAMPOS_GUIA_A_MANO = ("guia", "camara", "luz", "color", "gente", "entorno",
+                      "composicion", "acabado", "evitar", "resumen_es")
+
+
+@app.put("/api/presets-light/{preset_id}/guia")
+def reescribir_guia_del_estilo(preset_id: str, cuerpo: dict = Body(default=None)):
+    """REESCRIBE A MANO LA GUIA DE UN ESTILO (rama direccion-al-dia, 21-12-2026).
+    {guia: {campo: texto}, quitar_referencias: [nombres de fichero]}. Gratis: es
+    texto. Sirve sobre todo en una copia («Duplicar»): la clase de la sala usaba
+    la guia de cocinas y banos de dia, que le pedia a la IA lo contrario. Solo
+    los campos de `CAMPOS_GUIA_A_MANO`; quitar laminas deja al menos una."""
+    presets = _presets()
+    ficha = _preset_o_400(lambda p: p.leer(preset_id))
+    if ficha.get("tipo") != "canal":
+        raise ErrorApi(400, "esto no es un estilo")
+    datos = _cuerpo(cuerpo)
+    nuevos = datos.get("guia") if isinstance(datos.get("guia"), dict) else {}
+    malos = [k for k in nuevos if k not in CAMPOS_GUIA_A_MANO]
+    if malos:
+        raise ErrorApi(400, "campos que no se pueden escribir: " + ", ".join(malos)
+                       + ". Valen: " + ", ".join(CAMPOS_GUIA_A_MANO))
+    contenido = copy.deepcopy(ficha.get("datos") or {})
+    estilo = dict(contenido.get("estilo") or {})
+    guia = dict(estilo.get("guia") or {}) if isinstance(estilo.get("guia"), dict) else {}
+    for clave, valor in nuevos.items():
+        texto = " ".join(str(valor or "").split())
+        if not texto:
+            raise ErrorApi(400, f"«{clave}» no puede quedar vacío")
+        if len(texto) > 4000:
+            raise ErrorApi(400, f"«{clave}» pasa de 4.000 letras")
+        guia[clave] = texto
+    if nuevos:
+        guia["palabras"] = len(str(guia.get("guia") or "").split())
+        guia["a_mano"] = True
+        estilo["guia"] = guia
+    quitar = {os.path.basename(str(x)) for x in (datos.get("quitar_referencias") or [])}
+    if quitar:
+        refs = [r for r in (estilo.get("referencias") or [])
+                if os.path.basename(str(r)) not in quitar]
+        if not refs:
+            raise ErrorApi(400, "el estilo se quedaría sin ninguna lámina: deja al menos una")
+        estilo["referencias"] = refs
+    contenido["estilo"] = estilo
+    try:
+        nueva = presets.guardar("canal", ficha.get("nombre") or "Estilo", contenido,
+                                nota=ficha.get("nota") or "",
+                                miniatura=ficha.get("miniatura") or "", pid=preset_id)
+    except presets.ErrorPreset as fallo:
+        raise ErrorApi(400, str(fallo))
+    return {"preset": nueva, "guia": guia,
+            "referencias": [os.path.basename(str(r)) for r in estilo.get("referencias") or []]}
 
 
 @app.put("/api/presets-light/{preset_id}/reglas")
@@ -20380,6 +20626,10 @@ def _opciones_al_crear(ctx, preset_id, opciones):
     cambios = {}
     if imagenes:
         cambios["imagenes"] = imagenes
+    # SIN PERSONAS (rama direccion-al-dia): solo `True` se escribe; sin elegir,
+    # nada (regla 1)
+    if opciones.get("sin_personas") is True:
+        cambios["sin_personas"] = True
     if visuales:
         # las lineas «Visual:» del guion de la Parrilla se guardan siempre que
         # lleguen: si el estilo dice «guion», o se elige despues, no se pierden
@@ -23064,11 +23314,51 @@ def parrilla_olvidar_trabajo(tid: str, peticion: Request):
     return {"ok": True}
 
 
+def _normal_estilo(texto):
+    import unicodedata  # noqa: PLC0415
+    t = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode()
+    return " ".join(t.lower().split())
+
+
+def _estilo_del_guion(guion, estilos):
+    """El id del estilo que pide la linea «Estilo:» del guion, o "" (rama
+    direccion-al-dia, 21-12-2026). `estilos` es [{id, nombre}]. Vale el id o el
+    nombre, sin mirar mayusculas ni tildes; si dos estilos se llaman igual, no
+    se elige ninguno (adivinar seria pagar un video con el estilo equivocado)."""
+    pedido = str(((guion or {}).get("leido") or {}).get("estilo_pedido") or "").strip()
+    if not pedido:
+        return ""
+    for e in estilos:
+        if e.get("id") == pedido:
+            return e["id"]
+    casan = [e["id"] for e in estilos if _normal_estilo(e.get("nombre")) == _normal_estilo(pedido)]
+    return casan[0] if len(casan) == 1 else ""
+
+
+def _con_estilo_del_guion(guion, peticion):
+    """El guion como lo ve la pantalla: con «Estilo:» resuelto, ese estilo es el
+    que sale elegido (y el que usa el piloto); si no se encuentra, un aviso."""
+    pedido = str(((guion or {}).get("leido") or {}).get("estilo_pedido") or "").strip()
+    if not pedido:
+        return guion
+    estilo = _estilo_del_guion(guion, _estilos_para_parrilla(peticion))
+    if estilo:
+        guion["estilo"] = estilo
+    else:
+        aviso = (f"«Estilo: {pedido}» no es ningún estilo del Studio (o hay dos con ese "
+                 "nombre): elige el estilo a mano")
+        for enc in guion.get("encargo") or []:
+            if isinstance(enc, dict):
+                enc.setdefault("avisos", []).append(aviso)
+    return guion
+
+
 @app.get("/api/parrilla/proyectos/{cid}/guiones/{gid}")
 def parrilla_guion(cid: str, gid: str, peticion: Request):
     """Un guion entero: el texto, lo leído y lo que iría al Encargo."""
     cid = _proyecto_parrilla(cid, peticion)
-    return _por_parrilla(_parrilla().leer, raiz_proyectos(), cid, gid)
+    return _con_estilo_del_guion(
+        _por_parrilla(_parrilla().leer, raiz_proyectos(), cid, gid), peticion)
 
 
 @app.put("/api/parrilla/proyectos/{cid}/guiones/{gid}")
@@ -23076,7 +23366,8 @@ def parrilla_guardar_guion(cid: str, gid: str, peticion: Request,
                            cuerpo: dict = Body(default=None)):
     """{texto?, uso?, formato?, duracion_s?, estado?} -> el guion."""
     cid = _proyecto_parrilla(cid, peticion)
-    return _por_parrilla(_parrilla().guardar_guion, raiz_proyectos(), cid, gid, _cuerpo(cuerpo))
+    return _con_estilo_del_guion(_por_parrilla(
+        _parrilla().guardar_guion, raiz_proyectos(), cid, gid, _cuerpo(cuerpo)), peticion)
 
 
 @app.delete("/api/parrilla/proyectos/{cid}/guiones/{gid}")
@@ -23949,6 +24240,9 @@ def _piloto_opciones(encargo):
                                  if tr["modo"] == "espacio_que_cambia" else {"modo": tr["modo"]})
     if encargo.get("imagenes") in ("guion", "voz"):
         salida["imagenes"] = encargo["imagenes"]
+    # «Personas: no» de la Parrilla (rama direccion-al-dia)
+    if encargo.get("sin_personas") is True:
+        salida["sin_personas"] = True
     if isinstance(encargo.get("visuales"), list) and encargo["visuales"]:
         salida["visuales"] = encargo["visuales"][:400]
         # LOS ESTADOS DEL ESPACIO (rama piloto-estados, 07-11): viajan con las
@@ -24971,6 +25265,15 @@ def _auto_estilos():
             for f in fichas if f.get("id")}
 
 
+def _auto_nombres_estilos():
+    """{id_estilo: nombre} de TODOS los estilos (para leer «Estilo:» del guion)."""
+    try:
+        fichas = ((_presets().listar().get("presets") or {}).get("canal")) or []
+    except Exception:                                       # noqa: BLE001
+        return {}
+    return {f.get("id"): f.get("nombre") or f.get("id") for f in fichas if f.get("id")}
+
+
 def _auto_enlace(vid):
     base = TELEGRAM.base_url() if TELEGRAM is not None else ""
     return f"{base}/aprobar.html?video={vid}" if base else ""
@@ -25490,7 +25793,16 @@ def _auto_programar(raiz, cid, cfg, ahora_):
     estilos = _auto_estilos()
     estilo = ""
     propio = str(guion.get("estilo") or "")
-    if propio and propio in estilos:
+    # «Estilo:» escrito en el guion manda (rama direccion-al-dia)
+    del_texto = _estilo_del_guion(guion, [{"id": k, "nombre": v} for k, v in _auto_nombres_estilos().items()])
+    pedido = str((guion.get("leido") or {}).get("estilo_pedido") or "").strip()
+    if pedido and del_texto not in estilos:
+        # pide uno que no existe (o hay dos iguales): no se paga un video con
+        # otro estilo sin que nadie lo diga (cierre-studio, 22-12)
+        hechos["estilo_pedido_mal"] = pedido
+    if del_texto and del_texto in estilos:
+        estilo = del_texto
+    elif propio and propio in estilos:
         estilo = propio
     elif cfg.get("estilo"):
         estilo = cfg["estilo"]

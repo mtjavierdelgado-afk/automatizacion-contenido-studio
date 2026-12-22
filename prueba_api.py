@@ -8620,7 +8620,7 @@ def probar_tipos_de_negocio():
                                                       "guion": {"instrucciones": "x"}})["id"]
         codigo, _m = _llamar(servidor.guardar_dominio_estilo, pid2, {"dominio": f"cliente-{otro}"})
         igual(codigo, 400, "fijar la ficha de un proyecto que no es el del estilo, 400")
-        # UNA COPIA no se lleva la ficha del original
+        # UNA COPIA se queda en el proyecto del original, con su ficha
         servidor.asignar_estilo_a_cliente(pid2, {"cliente": otro})
         ok(presets.leer(pid2)["datos"]["estilo"].get("dominio") == f"cliente-{otro}",
            "un estilo de foto del proyecto la recibe")
@@ -8631,8 +8631,10 @@ def probar_tipos_de_negocio():
            "uno de dibujo no la lleva (no movería sus firmas)")
         codigo, copia = _llamar(servidor.duplicar_preset_light, pid2, {})
         nuevo = ((copia if isinstance(copia, dict) else {}).get("preset") or {}).get("id")
-        ok(nuevo and "dominio" not in presets.leer(nuevo)["datos"]["estilo"],
-           "duplicarlo: la copia, sin proyecto, no se lleva la ficha")
+        # desde direccion-al-dia (21-12) la copia se queda en el proyecto del
+        # original, y por eso lleva la ficha de ESE proyecto
+        ok(nuevo and presets.leer(nuevo)["datos"]["estilo"].get("dominio") == f"cliente-{otro}",
+           "duplicarlo: la copia se queda en su proyecto y lleva su ficha")
         # EL REVISOR recibe las mismas reglas de la casa que el generador
         foto = {"modo": "foto", "referencias": ["a.png"]}
         plan = {"escenas": [{"prompt": "two kids hold game controllers"}]}

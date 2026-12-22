@@ -488,6 +488,14 @@ def largos(carpeta):
     largo, corto = (C.leer(raiz, CID, publicacion(raiz, foto, t, 6))[1] for t in (titular, "Sala nueva"))
     avisos = [G._con_turno(lambda p, d=d: R.adaptar_doc(p, d, "red_portada", x))["avisos"] for d in (largo, corto)]
     ok(any("La foto casi no se ve" in a for a in avisos[0]) and not avisos[1], f"si el texto se come la foto, se avisa; con uno corto, no ({avisos})")
+    cita = G._con_turno(lambda p: CREAR.crear(p, "publicacion", 9, "v45", [("portada", {"titulo": "Mi sala parece otra", "autor": "Ana, Lima"})], foto,
+                                              x["kit"], None, None, x["marca"], "Cita", x["imagen_de"])[0])
+    for c in cita["laminas"][0]["capas"]:
+        if c["tipo"] == "texto" and c["txt"].startswith("Mi sala"):
+            c["y"] += 6
+    for d in ("h916", "red_tiktok", "red_portada"):
+        r = G._con_turno(lambda p, d=d: R.adaptar_doc(p, C.limpiar_doc(cita), d, x, True))
+        ok(not any("La foto casi" in a for a in r["avisos"]), f"el retrato pequeño de la Testimonio no da ese aviso en {d} ({r['avisos']})")
     doc = C.leer(raiz, CID, publicacion(raiz, foto, titular, 7))[1]
     _a, cruces = G._con_turno(lambda p: R.revisar(p, doc, x))
     pisa = lambda antes: any("pisa el borde" in a for a in G._con_turno(lambda p: R.revisar(p, doc, x, antes))[0])   # noqa: E731

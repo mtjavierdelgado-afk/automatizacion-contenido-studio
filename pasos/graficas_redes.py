@@ -691,7 +691,13 @@ def _adaptar_doc(pincel, original, d, x, colocacion, estilo, limpio):
             if c["tipo"] == "texto" and not c["oculto"] and re.search(r"\w", c["txt"]) and _junto(c["txt"]) not in quedan:
                 avisos.append(f"Con este estilo no sale «{_corto(c['txt'])}».")
     # un titular largo se come la foto de algunos estilos: que no salga una rendija sin decirlo
-    if any(c["tipo"] == "imagen" and c["rol"] == "foto" and not c["oculto"] and min(c["w"], c["h"]) < 8 for lam in doc["laminas"] for c in lam["capas"]):
+    # (una rendija es muy alargada: el retrato redondo de la Testimonio es pequeño, pero se ve bien)
+    f = G.formato(d)
+
+    def rendija(c):
+        ancho, alto = c["w"] * f["W"], c["h"] * f["H"]
+        return min(c["w"], c["h"]) < 8 and max(ancho, alto) > 5 * min(ancho, alto)
+    if any(c["tipo"] == "imagen" and c["rol"] == "foto" and not c["oculto"] and rendija(c) for lam in doc["laminas"] for c in lam["capas"]):
         avisos.append("La foto casi no se ve: el texto ocupa su sitio. Acórtalo en esta versión.")
     mas, _ya = revisar(pincel, doc, x, ya)
     return {"doc": doc, "avisos": avisos + mas, "movida": movida, "a_mano": a_mano, "estilo": estilo}

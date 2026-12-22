@@ -603,7 +603,7 @@ def razones_antes_de_gastar(hechos):
     alguna con `bloquea`. `salta` = la salta «Hacer igualmente».
 
     `hechos` (los junta app.py): avisos_encargo, sin_material, falta_duracion,
-    falta_formato, estilo_existe, estilo_del_proyecto, perfil, clave_upload,
+    falta_formato, estilo_pedido_mal, estilo_existe, estilo_del_proyecto, perfil, clave_upload,
     redes_sin_cuenta, freno {pendientes, max}."""
     h = hechos or {}
     salida = []
@@ -618,7 +618,11 @@ def razones_antes_de_gastar(hechos):
                                           ("el formato", h.get("falta_formato"))) if s)
         salida.append(_razon("duracion", f"el guion no dice {falta} y la ficha tampoco",
                              "escríbelo en el guion o en la ficha del piloto automático"))
-    if not h.get("estilo_existe", True):
+    if h.get("estilo_pedido_mal"):
+        salida.append(_razon("estilo", f"el guion pide «Estilo: {h['estilo_pedido_mal']}» y no hay ningún "
+                                       "estilo con ese nombre (o hay dos)",
+                             "corrige esa línea del guion, o bórrala para usar el estilo de la ficha"))
+    elif not h.get("estilo_existe", True):
         salida.append(_razon("estilo", "el estilo elegido ya no existe",
                              "elige otro estilo en la ficha del piloto automático"))
     elif not h.get("estilo_del_proyecto", True):

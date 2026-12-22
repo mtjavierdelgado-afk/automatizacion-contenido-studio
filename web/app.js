@@ -3408,7 +3408,7 @@ async function guardarClaves(cambios) {
     repintarClaves();
     toast('claves guardadas');
     /* la clave de YouTube es una para los dos bloques (rama cierre-studio) */
-    if ('youtube' in cambios) cargarConexionesConfig();
+    if ('youtube' in cambios) { await cargarConexionesConfig(); pintarModulo(); }
   } catch (e) {
     toast(e.message, true);
   }
@@ -30824,7 +30824,7 @@ function seccionClavesAnalizarCuentas() {
   const yt = c.youtube || {};
   clave('YouTube (gratis)', 'Una clave de API de Google Cloud con «YouTube Data API v3» activada. Da '
     + 'vistas, likes y comentarios de cualquier canal público. '
-    + (yt.prestada ? 'Ya está: se usa la que pusiste en «YouTube (búsquedas SEO)», es la misma.'
+    + (yt.prestada ? 'Ya está: se usa la que pusiste en «YouTube (búsquedas SEO)», es la misma. Para cambiarla, cámbiala allí.'
       : 'Es la misma que la de «YouTube (búsquedas SEO)»: basta con ponerla en un sitio.'),
   'youtube_clave', yt);
   clave('Instagram (gratis, vía oficial de Meta)', 'Un token de tu app de Meta para UNA cuenta tuya, la de '
@@ -30895,7 +30895,7 @@ function seccionClaveYouTube(ficha) {
       + 'APIs y servicios → Credenciales → Crear credenciales → Clave de API). Con ella, «Investigar búsquedas» en '
       + 'Publicar mide la competencia de cada frase en YouTube. Es gratis, con unas 100 búsquedas al día; no caduca. '
       + 'Sin ella se mide igual la demanda (autocompletado) y tu historial. '
-      + (yt.prestada ? 'Ya está: se usa la que pusiste en «Analizar cuentas», es la misma.'
+      + (yt.prestada ? 'Ya está: se usa la que pusiste en «Analizar cuentas», es la misma. Para cambiarla, cámbiala allí.'
         : 'Sirve también para «Analizar cuentas»: no hace falta ponerla allí.')),
     h('div', { clase: 'fila' },
       h('b', {}, 'YouTube Data API'), h('span', { clase: 'crece' }),

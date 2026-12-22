@@ -2617,7 +2617,11 @@ def ejecutar_paso(pid: str, paso: str, cuerpo: dict = Body(default=None)):
                                 " (p. ej. [\"reparto\"])")
         if datos["tipos"]:
             opciones["tipos"] = [t.strip() for t in datos["tipos"]]
-    trabajo_id = lanzar_paso(ctx, paso_id, unidades, opciones=opciones)
+    # `solo_cortar` va con nombre propio, como `_pasada_sin_dibujar`: sin el, el
+    # revisor en «autonomo» corria detras, veia los mismos PNG con otro numero y
+    # podia pagar por rehacerlos (cierre-studio, 22-12)
+    trabajo_id = lanzar_paso(ctx, paso_id, unidades, opciones=opciones,
+                             **({"nombre": "solo_cortar"} if opciones.get("solo_cortar") else {}))
     return {"trabajo_id": trabajo_id, "paso": paso_id, "opciones": opciones,
             "unidades": unidades, "estado": "ejecutando",
             "trabajo": ctx.gestor.estado(trabajo_id),
@@ -7805,9 +7809,11 @@ def _guardar_cartelas_por_unidad(ctx, cartelas, plan):
     # tres planos antes de que se dijera.
     dice = {}
     try:
-        actual = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+        # EL CORTE QUE VA A RODAR LA TANDA, no la foto del ultimo plan guardado
+        # (cierre-studio, 22-12): la cartela se decide sobre el nuevo
+        # (`_plan_de_planos`), y con el ancla del viejo acababa en otra frase.
         dice = {e.get("id"): (e.get("narracion") or "")
-                for e in (actual.get("escenas") or []) if e.get("id")}
+                for e in _escenas_que_va_a_rodar(ctx) if e.get("id")}
     except Exception:                                         # noqa: BLE001
         dice = {}        # sin plan no hay ancla; se guarda igual, por su numero
     # una cartela que ya estaba conserva su ancla: re-anclarla con el texto del
@@ -25776,6 +25782,11 @@ def _auto_programar(raiz, cid, cfg, ahora_):
     propio = str(guion.get("estilo") or "")
     # «Estilo:» escrito en el guion manda (rama direccion-al-dia)
     del_texto = _estilo_del_guion(guion, [{"id": k, "nombre": v} for k, v in _auto_nombres_estilos().items()])
+    pedido = str((guion.get("leido") or {}).get("estilo_pedido") or "").strip()
+    if pedido and del_texto not in estilos:
+        # pide uno que no existe (o hay dos iguales): no se paga un video con
+        # otro estilo sin que nadie lo diga (cierre-studio, 22-12)
+        hechos["estilo_pedido_mal"] = pedido
     if del_texto and del_texto in estilos:
         estilo = del_texto
     elif propio and propio in estilos:

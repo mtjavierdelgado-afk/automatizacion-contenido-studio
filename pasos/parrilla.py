@@ -508,7 +508,7 @@ _CABECERAS = {
     # rama direccion-al-dia: el estilo con el que se hace (opcional)
     "estilo": "estilo_pedido",
     # rama cierre-studio: como se ordena lo que cuenta el guion (opcional)
-    "estructura": "estructura",
+    "estructura": "estructura", "estructura del guion": "estructura",
 }
 
 
@@ -985,14 +985,22 @@ def _estilo_pedido(g, valor):
         g["estilo_pedido"] = limpio[:120]
 
 
+def _falta_estructura(leido, texto):
+    """Si un guion guardado se leyo antes de que existiera «Estructura:» y la
+    lleva escrita: hay que leerlo otra vez o se perderia sin decirlo."""
+    return ("estructura" not in leido and "estructura_aviso" not in leido
+            and bool(re.search(r"(?im)^\W*estructura(?: del guion)?\s*:", str(texto or ""))))
+
+
 def _estructura(g, valor):
     """«Estructura: clase» → g["estructura"] (rama cierre-studio, 22-12-2026).
     Solo «clase» elige algo: «relato», la plantilla sin rellenar o la linea
     vacia no escriben nada y el guion se cuenta como siempre (regla 1)."""
-    limpio = " ".join(re.sub(r"\(.*?\)", "", str(valor or "")).split()).strip(" .«»\"").lower()
-    if limpio in ("clase", "una clase", "formato clase"):
+    limpio = " ".join(re.sub(r"\(.*?\)", "", str(valor or "")).split()).strip(" .«»\"[]").lower()
+    if limpio in ("clase", "una clase", "formato clase", "clase: enseñar paso a paso"):
         g["estructura"] = "clase"
-    elif limpio and limpio not in ("relato", "la de siempre", "…", "...") and "|" not in limpio:
+    elif limpio and limpio not in ("relato", "la de siempre", "no", "ninguna", "normal", "…", "...") \
+            and "|" not in limpio:
         g["estructura_aviso"] = (f"«Estructura: {valor}» no se entiende: vale «clase» para contarlo "
                                  "como una clase; se cuenta como siempre")
 
@@ -1507,7 +1515,8 @@ def leer(raiz, cid, gid):
     leido = g.get("leido") or leer_guion(g.get("texto"))
     if any("marca" not in e for e in leido.get("escenas") or []) or (
             "estilo_pedido" not in leido
-            and re.search(r"(?im)^\W*estilo\s*:", str(g.get("texto") or ""))):
+            and re.search(r"(?im)^\W*estilo\s*:", str(g.get("texto") or ""))) \
+            or _falta_estructura(leido, g.get("texto")):
         # leído antes de la rama parrilla-marca (una «Marca:» se habría perdido)
         # o de direccion-al-dia (un «Estilo:» se habría perdido)
         leido = leer_guion(g.get("texto"))
@@ -1684,7 +1693,8 @@ def pasar_al_encargo(raiz, cid, gid, indice=0, estilo=""):
         _m, g = _guion(datos, gid)
         leido = g.get("leido") or leer_guion(g.get("texto"))
         if "espacio_fijo" not in leido or "estados" not in leido or "portada" not in leido \
-                or any("marca" not in e for e in leido.get("escenas") or []):
+                or any("marca" not in e for e in leido.get("escenas") or []) \
+                or _falta_estructura(leido, g.get("texto")):
             # leído antes de que existiera ESPACIO FIJO: se lee otra vez
             leido = leer_guion(g.get("texto"))
         n = len(leido.get("encargos") or [])

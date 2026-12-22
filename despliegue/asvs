@@ -497,7 +497,8 @@ actualizar() {
   activos="$(_trabajos_activos)"
   if [ -n "$activos" ] && [ "$activos" -gt 0 ] && [ "$forzar" = 0 ]; then
     no "hay $activos trabajo(s) en marcha (una tanda de imagenes, un render, un video del piloto...)."
-    echo "  Actualizar ahora lo cortaria a medias. Espera a que acabe, o fuerza con:"
+    echo "  Actualizar ahora lo cortaria a medias. Espera a que acabe (si es un video del"
+    echo "  piloto que no avanza, pulsa «Parar» en Automatizar -> Piloto), o fuerza con:"
     echo "      asvs actualizar --forzar"
     exit 1
   fi

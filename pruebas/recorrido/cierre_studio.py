@@ -47,7 +47,7 @@ def cierre_studio_estructura_clase(navegador, datos):
              "Estructura: clase\n\nESCENA 1\nVisual: una calculadora\nVoz: «Hoy aprendes a calcular el IGV.»\n")
     r, g = api.post(f"/api/parrilla/proyectos/{cid}/guiones", {"texto": texto})
     ok(r.status_code in (200, 201), f"el guion se guarda ({r.status_code})")
-    gid = ((g or {}).get("guion") or ((g or {}).get("guiones") or [{}])[0]).get("id")
+    gid = ((g or {}).get("guiones") or [""])[0]
     r, e = api.post(f"/api/parrilla/proyectos/{cid}/guiones/{gid}/encargo", {"indice": 0, "estilo": ""})
     if r.status_code == 200:
         ok((e or {}).get("encargo", {}).get("estructura") == "clase", "el encargo del guion trae la clase")

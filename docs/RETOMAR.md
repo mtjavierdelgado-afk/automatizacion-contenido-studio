@@ -761,6 +761,11 @@ Salió al probar el carrusel en el servidor. Lo que hay que saber antes de
 - **Nada se pisa por una carrera:** el sello de la versión se lee antes de componer,
   así que si se retoca mientras se actualiza, se salta y se dice; y «Mantener la mía»
   manda la huella de la original que se estaba viendo (409 si ya es otra).
+  «Rehacer» manda el sello de la versión que se veía (`vistos`): si ya es otro, no se toca.
+- **El PNG de la original también puede ser de otro Kit**: al pintar se apunta `con`
+  (`G.huella_kit`: colores, letras y, si lleva logo, el contenido de sus ficheros). En
+  las guardadas antes manda la fecha del Kit. `original_antigua` lo dice en la pantalla y
+  «Actualizar» la vuelve a pintar (`original: true`), sin cambiar su diseño.
 - **Cerrar la pantalla no para el trabajo**: sigue en el servidor y, al volver a
   abrirla, `GET …/redes` trae `trabajo` y la barra se retoma. Reiniciar el servicio
   sí lo corta; lo que ya estaba hecho se queda.

@@ -11,6 +11,7 @@ body.ce-abierto { overflow: hidden; }
   padding-top: env(safe-area-inset-top, 0px);
   font-size: 14px;
 }
+.ce:focus { outline: none; }
 .ce-cargando { padding: 24px; color: var(--tenue); }
 /* las etiquetas del Studio van en versalitas pequeñas: aquí, letra normal */
 .ce label { text-transform: none; letter-spacing: normal; font-size: inherit; color: inherit; margin: 0; }

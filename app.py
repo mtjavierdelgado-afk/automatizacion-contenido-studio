@@ -27068,10 +27068,11 @@ def graficas_vista(cid: str, peticion: Request, cuerpo: dict = Body(default=None
 def graficas_piezas(cid: str, peticion: Request):
     """Las gráficas del proyecto, la última primero. Las que se adaptaron a las
     redes traen `redes` (sus versiones y su estado); cada versión, `red`."""
-    _ficha_de_graficas(cid, peticion)
+    ficha = _ficha_de_graficas(cid, peticion)
     piezas = _por_graficas(_graficas().listar_piezas, raiz_proyectos(), cid)
     if GRAFICAS_REDES is not None:
-        piezas = _por_graficas(GRAFICAS_REDES.agrupar, raiz_proyectos(), cid, piezas)
+        logos = _logos_de_graficas(ficha, _por_graficas(_graficas().leer_kit, raiz_proyectos(), cid))
+        piezas = _por_graficas(GRAFICAS_REDES.agrupar, raiz_proyectos(), cid, piezas, logos)
     return {"piezas": piezas}
 
 
@@ -27909,8 +27910,8 @@ def graficas_redes_catalogo():
 def graficas_ver_redes(cid: str, pieza_id: str, peticion: Request):
     """Las versiones por red de una gráfica (o las de su original, si es una
     versión), con su estado. Solo lee."""
-    R, _M, raiz, _x = _contexto_redes(cid, peticion)
-    estado = _por_capas(R.estado_de, raiz, cid, pieza_id)
+    R, _M, raiz, x = _contexto_redes(cid, peticion)
+    estado = _por_capas(R.estado_de, raiz, cid, pieza_id, (x["logo"], x["oscuro"]))
     with _CERROJO_TRABAJOS_CAPAS:
         # si se está adaptando (se cerró la pantalla a medias), la barra se retoma
         estado["trabajo"] = next((t for t, v in _TRABAJOS_CAPAS.items() if v.get("redes") and v["cid"] == cid
@@ -27921,10 +27922,15 @@ def graficas_ver_redes(cid: str, pieza_id: str, peticion: Request):
 @app.post("/api/graficas/{cid}/piezas/{pieza_id}/redes", status_code=202)
 def graficas_adaptar_redes(cid: str, pieza_id: str, peticion: Request, cuerpo: dict = Body(default=None)):
     """Hace, o pone al día, las versiones de una gráfica para los sitios marcados:
-    {sitios, rehacer?: [diseño], opciones?: {diseño: {colocacion?, estilo?}}}. Un
-    trabajo con barra. Las retocadas a mano no se tocan salvo en `rehacer`."""
+    {sitios, rehacer?: [diseño], vistos?: {diseño: sello}, opciones?: {diseño:
+    {colocacion?, estilo?}}, original?}. Un trabajo con barra. Las retocadas a mano
+    no se tocan salvo en `rehacer`, y ahí solo si siguen como se vieron (`vistos`).
+    `original`: true vuelve a pintarla si es de antes de cambiar el Kit."""
     R, _M, raiz, x = _contexto_redes(cid, peticion)
     sitios, rehacer, opciones = _pedido_de_redes(cuerpo)
+    vistos = (cuerpo or {}).get("vistos")
+    vistos = {str(d): str(s) for d, s in vistos.items()} if isinstance(vistos, dict) else {}
+    original = (cuerpo or {}).get("original") is True
     estado = _por_capas(R.estado_de, raiz, cid, pieza_id)
     if estado["id"] != pieza_id:
         raise ErrorApi(400, "esta ya es la versión de una red: adapta su original")
@@ -27933,7 +27939,7 @@ def graficas_adaptar_redes(cid: str, pieza_id: str, peticion: Request, cuerpo: d
         raise ErrorApi(400, "marca al menos una red")
 
     def hacer(_trabajo, avisar, sigue):
-        hecho = R.adaptar(raiz, cid, pieza_id, sitios, x, avisar, sigue, rehacer, opciones)
+        hecho = R.adaptar(raiz, cid, pieza_id, sitios, x, avisar, sigue, rehacer, opciones, vistos, original)
         return dict(hecho, id=pieza_id)
     return _trabajo_de_redes(cid, pieza_id, total, hacer)
 
@@ -28045,7 +28051,7 @@ def graficas_crear_con_plantilla(cid: str, tid: str, peticion: Request, cuerpo: 
             raise R.Cancelado
         pid = GRAFICAS_CAPAS.guardar(raiz, cid, doc, None, x["logo"], x["oscuro"])["id"]
         trabajo["pieza"] = pid
-        hecho = {"hechas": [], "saltadas": [], "fallos": []}
+        hecho = {"hechas": [], "saltadas": [], "tocadas": [], "fallos": []}
         if sitios:
             try:
                 hecho = R.adaptar(raiz, cid, pid, sitios, x, lambda h, t, n: avisar(1 + h, 1 + t, n), sigue)

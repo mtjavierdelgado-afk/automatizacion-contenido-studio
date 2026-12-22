@@ -410,6 +410,11 @@ def huella_doc(doc):
     return hashlib.sha256(json.dumps(_numeros(cuenta), sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
 
 
+def lleva_logo(doc):
+    """¿Sale el logo del Kit en alguna lámina?"""
+    return any(c["tipo"] == "logo" for lam in doc["laminas"] for c in lam["capas"])
+
+
 # ====================================================================== pintar
 
 def _f(n):
@@ -1716,7 +1721,8 @@ def guardar(raiz, cid, doc, pieza_id=None, logo=None, logo_oscuro=None, avisar=N
         extra = {"avisos_laminas": [x["avisos"] for x in laminas]} if varias else {}
         G._escribir_json(rutas["json"], dict(doc, avisos=avisos, cambiada=ahora, medida=f"{f['W']}×{f['H']}", **extra))
         meta = {"sello": ficha["sello"], "guardado": doc["origen"]["guardado"], "cambiada": ahora,
-                "nombre": doc["nombre"] or ficha.get("nombre") or "", "ahora": huella_doc(doc)}
+                "nombre": doc["nombre"] or ficha.get("nombre") or "", "ahora": huella_doc(doc), "logo": lleva_logo(doc),
+                "con": G.huella_kit(kit, doc, (logo, logo_oscuro) if lleva_logo(doc) else ())}
         if unida:
             meta["red"] = unida
         if varias:

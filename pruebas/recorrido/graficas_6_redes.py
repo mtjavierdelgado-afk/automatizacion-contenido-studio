@@ -218,6 +218,20 @@ def graficas_6_redes(navegador, datos):
         else:
             ok(True, "Tab da la vuelta dentro de la pantalla")
 
+        # ---------------------------------------------------- otra ventana retoca mientras miras
+        foco = "() => { const n = document.activeElement; return (n.closest('.tarjeta-pieza') ? 'tarjeta' : '') + (n.closest('#editor-capas') ? 'editor' : ''); }"
+        pg.pulsar('#graficas-redes .gr-version[data-sitio="tt_fotos"]')
+        ok(pg.esperar("#graficas-redes .gr-retocar", segundos=10), "se abre la de TikTok")
+        pg.pulsar("#graficas-redes .gr-retocar")
+        ok(pg.esperar("#editor-capas .ce-barra", segundos=30) and _esperar_js(pg, f"() => ({foco})() === 'editor'", 5),
+           "«Retocar» deja el teclado en el editor, no en la lista de detrás")
+        pg.p.locator("#editor-capas .ce-barra button").first.click()
+        ok(pg.esperar("#graficas-redes .gr-retocar", segundos=20), "al cerrarlo se vuelve a la versión")
+        pg.p.keyboard.press("Escape")
+        ok(_esperar_js(pg, f"() => ({foco})() === 'tarjeta'", 5), "y al salir, el teclado queda en su tarjeta")
+        pg.pulsar(".tarjeta-pieza .ver-versiones")
+        ok(pg.esperar("#graficas-redes .gr-version", segundos=20), "se vuelven a abrir las versiones")
+
         # ---------------------------------------------------- cancelar, y cerrar a medias
         pg.pulsar("#graficas-redes .gr-cambiar")
         pg.pulsar("#graficas-redes .gr-todas")

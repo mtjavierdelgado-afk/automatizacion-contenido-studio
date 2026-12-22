@@ -15,6 +15,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -405,6 +406,13 @@ def a_la_vez(carpeta):
     R.adaptar(raiz, CID, pid, sitios, x, rehacer=["h916", "red_tiktok"])
     ok(titular("h916") == "Titular tres", "pedir «Rehacerla» sí la rehace")
 
+    vio = _versiones(raiz, pid)["h916"]["sello"]
+    _cambiar(raiz, v["h916"]["id"], lambda d: _capa(d, "titulo").update(txt="DESPUÉS DE MIRAR"))
+    r = R.adaptar(raiz, CID, pid, sitios, x, rehacer=["h916"], opciones={"h916": {"estilo": 3}}, vistos={"h916": vio})
+    ok(titular("h916") == "DESPUÉS DE MIRAR" and r["tocadas"] == ["Historias"], f"rehacer desde una pantalla vieja no borra un retoque que no se vio ({r})")
+    R.adaptar(raiz, CID, pid, sitios, x, rehacer=["h916"], vistos={"h916": _versiones(raiz, pid)["h916"]["sello"]})
+    ok(titular("h916") == "Titular tres", "y habiéndolo visto, sí")
+
     otro("Titular cuatro")
     falla("«Está bien así» no da por buena una versión vieja", lambda: R.aceptar(raiz, CID, v["h916"]["id"], x), dice="actualiza")
     ok(_versiones(raiz, pid)["h916"]["estado"] == R.CAMBIO, "y sigue pidiendo ponerse al día")
@@ -446,6 +454,14 @@ def a_la_vez(carpeta):
     _cambiar(raiz, p2, lambda d: d.update(formato="v45", nombre="Nombre nuevo"))
     redes = R.estado_de(raiz, CID, p2)["redes"]
     ok([(q["id"], q["igual_que_original"]) for q in redes["sin_usar"]] == [(suya["id"], True)], "su versión de ese tamaño queda en «Sin usar», no desaparece")
+    p3 = publicacion(raiz, foto, "Sobra una")
+    _cambiar(raiz, p3, lambda d: d.update(formato="c11"))
+    R.adaptar(raiz, CID, p3, ["ig_publicacion", "fb_publicacion", "tt_fotos"], x)
+    _cambiar(raiz, p3, lambda d: d.update(formato="v45"))
+    R.borrar(raiz, CID, _versiones(raiz, p3)["v45"]["id"])
+    redes = R.estado_de(raiz, CID, p3)["redes"]
+    ok(redes["sitios"] == [s["id"] for s in R.SITIOS if s["id"] in ("ig_publicacion", "fb_publicacion", "tt_fotos")] and not redes["faltan"],
+       f"borrar la que sobra no quita sus redes: las cubre la original ({redes['sitios']})")
     R.borrar(raiz, CID, p2)
     suelta = next(p for p in G.listar_piezas(raiz, CID) if p["id"] == suya["id"])
     ok(not suelta.get("red") and suelta["nombre"] == "Nombre nuevo · Publicación", f"y al borrar solo la original, lleva su nombre de hoy ({suelta['nombre']})")
@@ -459,6 +475,89 @@ def a_la_vez(carpeta):
     finally:
         os.unlink(ruta)
     ok(alt.count("Imagen ") == 3 and "3 imágenes" in leeme, f"los textos alternativos de las 3 imágenes, aunque la primera carpeta sea una portada ({alt})")
+
+
+# ================================================================ el Kit cambia
+
+def _colores_en(jpg):
+    from PIL import Image                                   # noqa: PLC0415
+    import io                                               # noqa: PLC0415
+    pixeles = list(Image.open(io.BytesIO(jpg)).convert("RGB").resize((270, 270)).getdata())
+    return {"rojo": sum(r > 200 and g < 60 and b < 60 for r, g, b in pixeles), "verde": sum(g > 200 and r < 60 and b < 60 for r, g, b in pixeles)}
+
+
+def _del_zip(raiz, pid):
+    ruta, _n = R.zip_redes(raiz, CID, pid)
+    try:
+        with zipfile.ZipFile(ruta) as z:
+            return {n.split("/", 1)[1].rsplit("/", 1)[0]: _colores_en(z.read(n)) for n in z.namelist() if n.endswith(".jpg")}
+    finally:
+        os.unlink(ruta)
+
+
+def el_kit(carpeta):
+    print("el Kit: un color o un logo nuevos llegan a todas, también a la original")
+    from PIL import Image                                   # noqa: PLC0415
+    raiz = os.path.join(carpeta, "kit")
+    os.makedirs(raiz)
+    foto = _foto(raiz, (40, 60, 80))
+    sitios = ["ig_publicacion", "ig_historia", "tt_fotos"]
+    logo = os.path.join(raiz, "logo.png")
+    Image.new("RGB", (400, 200), (255, 0, 0)).save(logo)
+    con_logo = lambda: dict(contexto(raiz), logo=logo, oscuro=logo)   # noqa: E731
+    dos = (logo, logo)
+    x = con_logo()
+    doc = C.leer(raiz, CID, publicacion(raiz, foto, "Con logo"))[1]
+    doc["origen"] = {}
+    doc["laminas"][0]["capas"].append({"tipo": "logo", "id": "lg", "rol": "", "x": 5, "y": 5, "w": 30, "h": 12, "variante": "claro"})
+    pid = C.guardar(raiz, CID, C.limpiar_doc(doc), None, logo, logo)["id"]
+    R.adaptar(raiz, CID, pid, sitios, x)
+    redes = R.estado_de(raiz, CID, pid, dos)["redes"]
+    ok(not redes["original_antigua"] and all(v["estado"] in (R.AL_DIA, R.REVISA) for v in redes["versiones"]), "recién hechas, todas al día")
+    ok(all(c["rojo"] and not c["verde"] for c in _del_zip(raiz, pid).values()), "y con el logo de hoy")
+
+    Image.new("RGB", (400, 200), (0, 255, 0)).save(logo)
+    redes = R.estado_de(raiz, CID, pid, dos)["redes"]
+    ok(redes["original_antigua"] and {v["estado"] for v in redes["versiones"]} == {R.CAMBIO}, "con otro logo, la original y sus versiones lo dicen")
+    antes = C.leer(raiz, CID, pid)[1]
+    r = R.adaptar(raiz, CID, pid, sitios, x, original=True)
+    redes = R.estado_de(raiz, CID, pid, dos)["redes"]
+    ok(len(r["hechas"]) == 2 and not redes["original_antigua"] and all(v["estado"] in (R.AL_DIA, R.REVISA) for v in redes["versiones"]),
+       f"«Actualizar» las pone todas al día ({r})")
+    ok(C.huella_doc(C.leer(raiz, CID, pid)[1]) == C.huella_doc(antes), "sin cambiar el diseño de la original")
+    en_zip = _del_zip(raiz, pid)
+    ok(all(c["verde"] and not c["rojo"] for c in en_zip.values()), f"y el ZIP sale entero con el logo nuevo ({en_zip})")
+
+    print("  sin logo en la gráfica, el logo no la deja vieja; los colores sí")
+    p2 = publicacion(raiz, foto, "Sin logo")
+    R.adaptar(raiz, CID, p2, sitios, x)
+    Image.new("RGB", (400, 200), (0, 0, 255)).save(logo)
+    redes = R.estado_de(raiz, CID, p2, dos)["redes"]
+    ok(not redes["original_antigua"] and all(v["estado"] in (R.AL_DIA, R.REVISA) for v in redes["versiones"]), "un logo que no usa no cuenta")
+    siempre = G.guardar_pieza(raiz, CID, {"plantilla": 2, "formato": "v45", "textos": {"titulo": "De siempre"}, "imagen": foto}, None, logo, logo)
+    R.adaptar(raiz, CID, siempre["id"], sitios, con_logo())
+    ok(not R.estado_de(raiz, CID, siempre["id"], dos)["redes"]["original_antigua"], "una del editor de siempre, recién hecha, está al día")
+    G.guardar_kit(raiz, CID, {"colores": {"principal": "#00AA55", "oscuro": "#003311", "claro": "#FFF0AA", "acento": "#FF00FF"}})
+    for quien, cual in (("en capas", p2), ("de siempre", siempre["id"])):
+        redes = R.estado_de(raiz, CID, cual, dos)["redes"]
+        ok(redes["original_antigua"] and {v["estado"] for v in redes["versiones"]} == {R.CAMBIO}, f"{quien}: con otros colores, lo dicen todas")
+        R.adaptar(raiz, CID, cual, sitios, con_logo())
+        ok(R.estado_de(raiz, CID, cual, dos)["redes"]["original_antigua"], f"{quien}: sin pedirlo, la original no se toca y se sigue diciendo")
+        r = R.adaptar(raiz, CID, cual, sitios, con_logo(), original=True)
+        redes = R.estado_de(raiz, CID, cual, dos)["redes"]
+        ok(not r["hechas"] and not r["fallos"] and not redes["original_antigua"] and all(v["estado"] in (R.AL_DIA, R.REVISA) for v in redes["versiones"]),
+           f"{quien}: pidiéndolo, se pinta con el Kit de hoy y sus versiones siguen al día ({r})")
+
+    print("  guardada antes de que se apuntara el Kit: vale la fecha")
+    ruta = C._rutas(raiz, CID, p2)["meta"]
+    meta = G._leer_json(ruta)
+    meta.pop("con")
+    G._escribir_json(ruta, meta)
+    os.utime(G._ruta_kit(raiz, CID), (1, 1))
+    ok(not R.estado_de(raiz, CID, p2, dos)["redes"]["original_antigua"], "un Kit anterior a ella no avisa")
+    luego = time.time() + 60
+    os.utime(G._ruta_kit(raiz, CID), (luego, luego))
+    ok(R.estado_de(raiz, CID, p2, dos)["redes"]["original_antigua"], "uno posterior, sí")
 
 
 # ================================================================ por la API
@@ -554,7 +653,7 @@ def por_la_api(carpeta):
 
 
 PARTES = {"siempre": de_siempre, "guardado": guardado, "borrados": borrados, "sin_capas": sin_capas, "plantillas": plantillas,
-          "descarga": descarga, "a_la_vez": a_la_vez, "api": por_la_api}
+          "descarga": descarga, "a_la_vez": a_la_vez, "el_kit": el_kit, "api": por_la_api}
 
 
 def main():

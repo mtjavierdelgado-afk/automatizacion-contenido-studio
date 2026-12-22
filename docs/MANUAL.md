@@ -1181,7 +1181,7 @@ Las piezas quedan en la sección **Gráficas** del proyecto, donde se pueden abr
 
 1. En la tarjeta de la gráfica, pulsa **Adaptar a las redes**. Marca los sitios (publicación, historia, fotos de TikTok, comunidad de YouTube; y, si es para un vídeo, la portada o la miniatura) y pulsa **Adaptar a las redes**. Es gratis y tu gráfica no cambia.
 2. Toca una versión para verla de cerca: **La app encima**, **Zona a evitar** y **Recorte del perfil**. Si dice **Revísala**, lee el aviso: puedes retocarla o pulsar **Está bien así**.
-3. **Retocar esta versión** cambia solo esa. Si luego cambias la original, pulsa **Actualizar las que no retocaste**; en las retocadas eliges **Mantener la mía** o **Rehacerla** (pierde tus retoques).
+3. **Retocar esta versión** cambia solo esa. Si luego cambias la original, pulsa **Actualizar las que no retocaste**; en las retocadas eliges **Mantener la mía** o **Rehacerla** (pierde tus retoques). Si cambias los colores, las letras o el logo en el Kit, el mismo botón pone al día también tu original, sin cambiar su diseño.
 4. **Descargar por redes (ZIP)**: una carpeta por red, con una hoja que dice dónde se sube cada imagen.
 
 Para quitar una red, **Cambiar las redes** y desmárcala: su versión pasa a «Sin usar» y no se borra.

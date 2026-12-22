@@ -289,6 +289,23 @@ def colores_finales(kit, pieza):
     return finales
 
 
+def huella_kit(kit, pieza, logos=()):
+    """La cuenta de lo del Kit con lo que se pinta una pieza: sus colores y letras
+    ya decididos y, si lleva logo, el contenido de sus ficheros (`logos`: normal y
+    oscuro). Se apunta al pintar (`con`) para saber si el PNG sigue al día."""
+    kit, pieza = kit or {}, pieza or {}
+    del_logo = []
+    for ruta in logos:
+        if ruta and os.path.isfile(ruta):
+            with open(ruta, "rb") as fh:
+                del_logo.append(hashlib.sha256(fh.read()).hexdigest()[:16])
+        else:
+            del_logo.append("")
+    usa = [colores_finales(kit, pieza), pieza.get("fuente_titulos") or kit.get("fuente_titulos") or "",
+           pieza.get("fuente_texto") or kit.get("fuente_texto") or "", del_logo if any(del_logo) else []]
+    return hashlib.sha256(json.dumps(usa, sort_keys=True).encode()).hexdigest()[:32]
+
+
 # ------------------------------------------------------------------ fuentes
 
 def _ruta_fuente(fichero):
@@ -1102,7 +1119,8 @@ def guardar_pieza(raiz, cid, datos, pieza_id=None, logo=None, logo_oscuro=None):
     jpg = a_jpg(png)
     f = formato(pieza["formato"])
     ficha = dict(pieza, id=pieza_id, cid=cid, avisos=avisos, medida=f"{f['W']}×{f['H']}",
-                 cambiada=time.strftime("%Y-%m-%dT%H:%M:%S"), sello=secrets.token_hex(4))
+                 cambiada=time.strftime("%Y-%m-%dT%H:%M:%S"), sello=secrets.token_hex(4),
+                 con=huella_kit(kit, pieza, (logo, logo_oscuro)))
     ficha["nombre"] = pieza["nombre"] or pieza["textos"].get("titulo") or pieza["textos"].get("cita") or "Pieza sin título"
     with cerrojo_pieza(cid, pieza_id):
         if existente:

@@ -15,10 +15,10 @@ YouTube. Tres partes:
 Gratis: nada de aquí llama a una IA. No toca vídeos ni firmas (regla 1), y
 abrir una pantalla no escribe nada: solo «Adaptar» y los botones que lo dicen."""
 import copy
-import json
 import os
 import re
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -711,7 +711,8 @@ def leer_redes(raiz, cid, pieza_id):
     marca = crudo.get("de_siempre") if isinstance(crudo.get("de_siempre"), dict) else {}
     return {"sitios": [s["id"] for s in SITIOS if s["id"] in (crudo.get("sitios") or [])],
             "versiones": {d: v for d, v in versiones.items() if d in G.DISENOS_RED and G._RE_PIEZA.match(str(v))},
-            "de_siempre": {"sello": str(marca.get("sello") or ""), "huella": str(marca.get("huella") or "")}}
+            "de_siempre": {"sello": str(marca.get("sello") or ""), "huella": str(marca.get("huella") or ""),
+                           "logo": marca.get("logo") is not False}}
 
 
 def _escribir_redes(raiz, cid, pieza_id, cambio):
@@ -726,14 +727,11 @@ def _escribir_redes(raiz, cid, pieza_id, cambio):
         return datos
 
 
-def _con_kit(huella, kit, colores=None, letras=("", "")):
-    """La huella de la original con los valores del Kit que usa: cambiar un color
-    del Kit también la cambia; la versión se compara sin Kit."""
+def _con_kit(huella, con):
+    """La huella de la original con lo que usa del Kit (`G.huella_kit`): cambiar un
+    color o el logo del Kit también la cambia; la versión se compara sin Kit."""
     import hashlib                                          # noqa: PLC0415
-    kit = kit or {}
-    usa = [G.colores_finales(kit, {"colores": colores or {}}), letras[0] or kit.get("fuente_titulos") or "",
-           letras[1] or kit.get("fuente_texto") or ""]
-    return hashlib.sha256(json.dumps([huella, usa], sort_keys=True).encode()).hexdigest()[:32]
+    return hashlib.sha256(f"{huella}|{con}".encode()).hexdigest()[:32]
 
 
 def _ahora(raiz, cid, pieza_id, ficha, de_siempre=None):
@@ -788,10 +786,11 @@ def _resumen_version(raiz, cid, v, huella_original):
             "estilo": red["estilo"], "aceptado": bool(red.get("aceptado"))}
 
 
-def agrupar(raiz, cid, piezas):
+def agrupar(raiz, cid, piezas, logos=(None, None)):
     """La lista de piezas con sus redes: cada original gana `redes` ({sitios,
     versiones, sin_usar}); una versión cuya original ya no está sale suelta.
-    Solo lee, y solo mira de más en las que se adaptaron."""
+    `logos`: el del proyecto y el de fondo oscuro. Solo lee, y solo mira de más
+    en las que se adaptaron."""
     ids = {p["id"] for p in piezas}
     for p in piezas:
         red = C.limpiar_red(p.get("red")) if p.get("red") else None
@@ -808,24 +807,40 @@ def agrupar(raiz, cid, piezas):
             continue
         kit = kit if kit is not None else G.leer_kit(raiz, cid)
         redes = redes or {"sitios": [], "versiones": {}, "de_siempre": {}}
-        p["redes"] = _resumen(raiz, cid, p, redes, suyas, kit)
+        p["redes"] = _resumen(raiz, cid, p, redes, suyas, kit, logos)
     return piezas
 
 
-def _colores_y_letras(raiz, cid, p):
-    """Los colores y letras propios de la pieza (los que mandan sobre el Kit)."""
-    fuente = p
-    if p.get("en_capas") and not p.get("nacida_en_capas"):
-        try:
-            fuente = G._leer_json(C._rutas(raiz, cid, p["id"])["json"])
-        except Exception:                                   # noqa: BLE001
-            fuente = p
-    return fuente.get("colores") or {}, (fuente.get("fuente_titulos") or "", fuente.get("fuente_texto") or "")
+def _lo_del_kit(raiz, cid, p, redes, kit, logos):
+    """-> (lo que esta pieza usa hoy del Kit, si su PNG se pintó con otro Kit)."""
+    fuente, lleva, con = p, True, p.get("con")
+    if p.get("en_capas"):
+        meta = G.capas_que_valen(raiz, cid, p["id"]) or {}
+        lleva, con = meta.get("logo"), meta.get("con")
+        if lleva is None or not p.get("nacida_en_capas"):
+            try:
+                fuente = C.limpiar_doc(G._leer_json(C._rutas(raiz, cid, p["id"])["json"]))
+                lleva = C.lleva_logo(fuente)
+            except Exception:                               # noqa: BLE001
+                lleva = True
+    elif redes["de_siempre"].get("sello") == p.get("sello"):
+        lleva = redes["de_siempre"]["logo"]
+    hoy = G.huella_kit(kit, fuente, logos if lleva else ())
+    if con:
+        # la de siempre lo apunta con sus logos, los use o no
+        return hoy, con != (hoy if p.get("en_capas") else G.huella_kit(kit, fuente, logos))
+    # pintada antes de que se apuntara: vale la fecha del Kit y la del logo
+    try:
+        pintada = time.mktime(time.strptime(str(p.get("cambiada")), "%Y-%m-%dT%H:%M:%S")) + 1
+    except ValueError:
+        return hoy, False
+    ficheros = [G._ruta_kit(raiz, cid)] + ([r for r in logos if r] if lleva else [])
+    return hoy, any(os.path.isfile(f) and os.path.getmtime(f) > pintada for f in ficheros)
 
 
-def _resumen(raiz, cid, p, redes, suyas, kit):
-    colores, letras = _colores_y_letras(raiz, cid, p)
-    hoy = _con_kit(_ahora(raiz, cid, p["id"], p, redes["de_siempre"]), kit, colores, letras)
+def _resumen(raiz, cid, p, redes, suyas, kit, logos):
+    con, antigua = _lo_del_kit(raiz, cid, p, redes, kit, logos)
+    hoy = _con_kit(_ahora(raiz, cid, p["id"], p, redes["de_siempre"]), con)
     usados = {POR_SITIO[s]["diseno"] for s in redes["sitios"]}
     propio = p.get("formato") if p.get("formato") in G.DISENOS_RED else ""
     if p.get("en_capas") and not p.get("nacida_en_capas"):
@@ -839,20 +854,23 @@ def _resumen(raiz, cid, p, redes, suyas, kit):
     versiones.sort(key=lambda v: G.DISENOS_RED.index(v["diseno"]))
     en_uso = lambda v: v["diseno"] in usados and not v["igual_que_original"]   # noqa: E731
     return {"sitios": redes["sitios"], "diseno_original": propio, "huella": hoy,
+            # su PNG es de antes de cambiar el Kit: en el ZIP saldría distinto de sus versiones
+            "original_antigua": antigua and propio in usados,
             "versiones": [v for v in versiones if en_uso(v)],
             "sin_usar": [v for v in versiones if not en_uso(v)],
             "faltan": sorted(usados - {propio} - set(suyas))}
 
 
-def estado_de(raiz, cid, pieza_id):
+def estado_de(raiz, cid, pieza_id, logos=(None, None)):
     """Las redes de una gráfica (o de la original, si es una versión). Solo lee."""
-    piezas = agrupar(raiz, cid, G.listar_piezas(raiz, cid))
+    piezas = agrupar(raiz, cid, G.listar_piezas(raiz, cid), logos)
     p = next((q for q in piezas if q["id"] == pieza_id), None)
     if p is None:
         raise G.ErrorNoEsta("esa pieza no está")
     if p.get("red"):
         p = next(q for q in piezas if q["id"] == p["red"]["de"])
-    vacio = {"sitios": [], "huella": "", "versiones": [], "sin_usar": [], "faltan": [], "diseno_original": _formato_de(raiz, cid, p)}
+    vacio = {"sitios": [], "huella": "", "versiones": [], "sin_usar": [], "faltan": [], "original_antigua": False,
+             "diseno_original": _formato_de(raiz, cid, p)}
     return {"id": p["id"], "nombre": p.get("nombre") or "", "sello": p.get("sello") or "",
             "cambiada": p.get("cambiada") or "", "laminas": p.get("laminas") or 1,
             "medida": p.get("medida") or "", "redes": p.get("redes") or vacio}
@@ -885,28 +903,48 @@ def _original(raiz, cid, pieza_id, x):
     return doc, C.huella_doc(doc), None
 
 
-def adaptar(raiz, cid, pieza_id, sitios, x, avisar=None, sigue=None, rehacer=(), opciones=None):
+def adaptar(raiz, cid, pieza_id, sitios, x, avisar=None, sigue=None, rehacer=(), opciones=None,
+            vistos=None, original=False):
     """Hace (o pone al día) las versiones de una gráfica para `sitios`.
 
     `rehacer`: diseños que se vuelven a hacer aunque estén retocados o al día.
+    `vistos`: {diseño: sello} de las de `rehacer`, tal como las veía quien lo
+    pide: si ya es otro, esa no se toca. `original`: si se pintó con otro Kit, se
+    vuelve a pintar (el diseño no cambia).
     `opciones`: {diseño: {colocacion, estilo}}. `sigue()`: False para cancelar.
     `avisar(hechos, total, nombre)`. Una versión que falla, o que se borra o se
     retoca mientras tanto, no para a las demás; solo para si falta la original.
     -> {hechas, saltadas, tocadas: [nombre], fallos: [{diseno, nombre, error}]}"""
-    avisar, sigue, opciones = avisar or (lambda *_: None), sigue or (lambda: True), opciones or {}
+    avisar, sigue, opciones, vistos = avisar or (lambda *_: None), sigue or (lambda: True), opciones or {}, vistos or {}
     sitios = [s["id"] for s in SITIOS if s["id"] in set(sitios or [])]
     if not sitios:
         raise ErrorGraficas("marca al menos una red")
-    estado = estado_de(raiz, cid, pieza_id)
+    logos = (x["logo"], x["oscuro"])
+    estado = estado_de(raiz, cid, pieza_id, logos)
     if estado["id"] != pieza_id:
         raise ErrorGraficas("esta ya es la versión de una red: adapta su original")
+    hechas, fallos, tocadas = [], [], []
+    if original and estado["redes"]["original_antigua"]:
+        avisar(0, 1, "tu original")
+        try:
+            _repintar(raiz, cid, pieza_id, x)
+        except C.ErrorConflicto:
+            tocadas.append("tu original")
+        except G.ErrorNoEsta:
+            raise
+        except Exception as fallo:                          # noqa: BLE001
+            fallos.append(_fallo("", "tu original", fallo))
+        if not sigue():
+            raise Cancelado
     doc, sin_kit, de_siempre = _original(raiz, cid, pieza_id, x)
-    huella = _con_kit(sin_kit, x["kit"], doc["colores"], (doc["fuente_titulos"], doc["fuente_texto"]))
+    # la de siempre sin logo que poner: si algún día lo hay, su plantilla lo pondrá
+    lleva = C.lleva_logo(doc) or (de_siempre is not None and not any(logos))
+    huella = _con_kit(sin_kit, G.huella_kit(x["kit"], doc, logos if lleva else ()))
 
     def apuntar(datos):
         datos["sitios"] = sitios
         if de_siempre is not None:
-            datos["de_siempre"] = {"sello": de_siempre["sello"], "huella": sin_kit}
+            datos["de_siempre"] = {"sello": de_siempre["sello"], "huella": sin_kit, "logo": lleva}
     if _escribir_redes(raiz, cid, pieza_id, apuntar) is None:
         raise G.ErrorNoEsta("esa pieza no está")
     ya = {v["diseno"]: v for v in estado["redes"]["versiones"] + estado["redes"]["sin_usar"]}
@@ -923,12 +961,13 @@ def adaptar(raiz, cid, pieza_id, sitios, x, avisar=None, sigue=None, rehacer=(),
                 saltadas.append(d)
                 continue
         pendientes.append(d)
-    hechas, fallos, tocadas = [], [], []
     for n, d in enumerate(pendientes):
         if not sigue():
             raise Cancelado
         avisar(n, len(pendientes), NOMBRE_DISENO[d])
         try:
+            if d in rehacer and d in vistos and ya.get(d) and ya[d]["sello"] != vistos[d]:
+                raise _RecienTocada
             _hacer_version(raiz, cid, pieza_id, d, doc, huella, ya.get(d), x, opciones.get(d) or {}, sigue, d in rehacer)
             hechas.append(d)
         except Cancelado:
@@ -942,10 +981,30 @@ def adaptar(raiz, cid, pieza_id, sitios, x, avisar=None, sigue=None, rehacer=(),
             if isinstance(fallo, G.ErrorNoEsta):
                 saltadas.append(d)                          # se borró esa versión mientras se rehacía
                 continue
-            fallos.append({"diseno": d, "nombre": NOMBRE_DISENO[d], "error": str(fallo) if isinstance(fallo, ErrorGraficas)
-                           else "ha fallado al pintarla; vuelve a intentarlo"})
+            fallos.append(_fallo(d, NOMBRE_DISENO[d], fallo))
     avisar(len(pendientes), len(pendientes), "")
     return {"hechas": hechas, "saltadas": saltadas, "tocadas": tocadas, "fallos": fallos}
+
+
+def _fallo(d, nombre, fallo):
+    return {"diseno": d, "nombre": nombre, "error": str(fallo) if isinstance(fallo, ErrorGraficas)
+            else "ha fallado al pintarla; vuelve a intentarlo"}
+
+
+def _repintar(raiz, cid, pieza_id, x):
+    """Vuelve a guardar la original tal cual, para que su PNG lleve el Kit de hoy."""
+    ficha, doc = C.leer(raiz, cid, pieza_id)
+    if doc is not None:
+        doc["origen"].pop("envio", None)
+        C.guardar(raiz, cid, doc, pieza_id, x["logo"], x["oscuro"])
+        return
+    nueva = G.guardar_pieza(raiz, cid, ficha, pieza_id, x["logo"], x["oscuro"])
+
+    def mismo_diseno(datos):
+        # estrena sello, pero es la misma: sus versiones no se quedan viejas por esto
+        if datos["de_siempre"].get("sello") == ficha["sello"]:
+            datos["de_siempre"]["sello"] = nueva["sello"]
+    _escribir_redes(raiz, cid, pieza_id, mismo_diseno)
 
 
 def componer(pincel, raiz, cid, original, d, x, opciones=None, antes=None):
@@ -1010,8 +1069,8 @@ def aceptar(raiz, cid, version_id, x, huella=""):
     p = piezas.get(red["de"])
     if p is None:
         raise G.ErrorNoEsta("su gráfica original ya no está")
-    colores, letras = _colores_y_letras(raiz, cid, p)
-    hoy = _con_kit(_ahora(raiz, cid, p["id"], p, redes["de_siempre"]), x["kit"], colores, letras)
+    con, _antigua = _lo_del_kit(raiz, cid, p, redes, x["kit"], (x["logo"], x["oscuro"]))
+    hoy = _con_kit(_ahora(raiz, cid, p["id"], p, redes["de_siempre"]), con)
     v = next((q for q in piezas.values() if q["id"] == version_id), None)
     if v is None:
         raise G.ErrorNoEsta("esa versión no está")
@@ -1023,7 +1082,7 @@ def aceptar(raiz, cid, version_id, x, huella=""):
         if red["huella_original"] != hoy:
             raise C.ErrorConflicto("la original ha cambiado: actualiza esta versión")
         C.cambiar_red(raiz, cid, version_id, lambda r: dict(r, avisos=[], aceptado=True))
-    return estado_de(raiz, cid, red["de"])
+    return estado_de(raiz, cid, red["de"], (x["logo"], x["oscuro"]))
 
 
 def borrar(raiz, cid, pieza_id, versiones="soltar"):
@@ -1050,9 +1109,13 @@ def borrar(raiz, cid, pieza_id, versiones="soltar"):
         except ErrorGraficas:
             continue                                        # ya no estaba
     if red:
+        madre = next((p for p in piezas if p["id"] == red["de"]), None)
+        # si la original ya tiene ese tamaño, sus sitios los cubre ella: no se quitan
+        la_cubre = madre is not None and _formato_de(raiz, cid, madre) == red["diseno"]
+
         def olvidar(datos):
             datos["versiones"] = {d: v for d, v in datos["versiones"].items() if v != pieza_id}
-            datos["sitios"] = [s for s in datos["sitios"] if POR_SITIO[s]["diseno"] != red["diseno"]]
+            datos["sitios"] = [s for s in datos["sitios"] if la_cubre or POR_SITIO[s]["diseno"] != red["diseno"]]
         if leer_redes(raiz, cid, red["de"]) is not None:
             _escribir_redes(raiz, cid, red["de"], olvidar)
     return {"ok": True, "versiones": len(suyas)}

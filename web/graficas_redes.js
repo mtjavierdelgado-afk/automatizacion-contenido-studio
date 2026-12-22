@@ -181,7 +181,18 @@
   const sePuedePerder = () => !hayEscrito() || window.confirm('¿Salir y perder lo que has escrito?');
   const salir = () => { if (sePuedePerder()) cerrar(); };
 
-  function cerrar() {
+  /** Lo que hay que decir cuando acaba un trabajo, o null si ha ido bien -> {texto, mal}. */
+  function comoAcabo(t) {
+    const r = t.resultado || {};
+    if (t.estado === 'error' && t.codigo !== 499) return { texto: `No se ha podido terminar: ${t.error}`, mal: true };
+    if (t.codigo === 499 || r.cancelado) return { texto: 'Cancelado. Lo que ya estaba hecho se queda.', mal: false };
+    if ((r.fallos || []).length) return { texto: `No ha salido todo. ${r.fallos.map(f => `${f.nombre}: ${f.error}`).join('; ')}`, mal: true };
+    if ((r.tocadas || []).length) return { texto: `No he cambiado ${r.tocadas.join(' ni ')}: se acaba de retocar en otra ventana.`, mal: true };
+    return null;
+  }
+
+  /** `sinFoco`: se cierra para abrir otra pantalla, no para volver a la lista. */
+  function cerrar(sinFoco) {
     if (!P) return;
     const S = P;
     S.cerrada = true;
@@ -191,7 +202,7 @@
     S.raiz.remove();
     document.body.classList.remove('ce-abierto');
     P = null;
-    if (S.antes && S.antes.isConnected) S.antes.focus({ preventScroll: true });
+    if (!sinFoco && S.antes && S.antes !== document.body && S.antes.isConnected) S.antes.focus({ preventScroll: true });
     if (S.trabajo) S.opc.toast('Se sigue haciendo aunque cierres: lo verás en la lista al terminar.');
     if (S.trabajo && S.trabajo.tid) S.opc.vigilar(S.trabajo.tid);
     if (S.opc.alCerrar) S.opc.alCerrar(S.cambio);
@@ -329,11 +340,8 @@
     if (P !== S) return null;                               // se cerró: el servidor sigue
     S.trabajo = null;
     S.cambio = true;
-    const r = fin.resultado || {};
-    if (fin.estado === 'error' && fin.codigo !== 499) decir(`No se ha podido terminar: ${fin.error}`, true);
-    else if (fin.codigo === 499 || r.cancelado) decir('Cancelado. Lo que ya estaba hecho se queda.');
-    else if ((r.fallos || []).length) decir(`No ha salido todo. ${r.fallos.map(f => `${f.nombre}: ${f.error}`).join('; ')}`, true);
-    else if ((r.tocadas || []).length) decir(`No he cambiado ${r.tocadas.join(' ni ')}: se acaba de retocar en otra ventana.`, true);
+    const r = fin.resultado || {}, dicho = comoAcabo(fin);
+    if (dicho) decir(dicho.texto, dicho.mal);
     if (r.id) S.pieza = r.id;
     try {
       if (S.pieza) { S.marcadas = null; await leer(); }
@@ -343,7 +351,7 @@
     }
     if (P !== S) return null;
     const listo = fin.estado === 'listo';
-    const bien = listo && !r.cancelado && !(r.fallos || []).length && !(r.tocadas || []).length;
+    const bien = listo && !dicho;
     if (bien && !despues) decir('Listas. La original sigue igual.');
     // solo se cambia de pantalla si se sigue donde se pulsó: lo demás puede tener algo a medio escribir
     if (despues) despues(bien, listo);
@@ -373,23 +381,29 @@
   /* ---------------------------------------------------------------- las versiones */
 
   function chapa(v) {
-    const [clase, texto] = !v ? ['', 'Es la original'] : (v.estado === 'al_dia' && v.aceptado ? ['bien', 'La diste por buena'] : ESTADO[v.estado]);
+    const [clase, texto] = !v ? (P.datos.redes.original_antigua ? ['ojo', 'Con el Kit de antes'] : ['', 'Es la original']) : (v.estado === 'al_dia' && v.aceptado ? ['bien', 'La diste por buena'] : ESTADO[v.estado]);
     return el('span', { clase: `gr-chapa ${clase}` }, texto);
   }
 
   const hayQueActualizar = () => P.datos.redes.versiones.filter(v => v.estado === 'cambio' && !v.retocada).length;
-  const actualizar = () => adaptar(P.datos.redes.sitios, null, bien => {
-    if (bien) decir('Actualizadas. Las que retocaste siguen como las dejaste.');
+  const actualizar = () => adaptar(P.datos.redes.sitios, { original: P.datos.redes.original_antigua }, bien => {
+    if (bien) decir('Todo al día. Las que retocaste siguen como las dejaste.');
     if (P.pantalla !== 'guardar') pintar();
   });
+  const botonActualizar = () => boton(!P.datos.redes.original_antigua ? 'Actualizar las que no retocaste'
+    : (hayQueActualizar() ? 'Actualizar la original y las que no retocaste' : 'Ponerle el Kit de ahora'), 'gr-actualizar', actualizar, { disabled: !!P.trabajo });
+  const DE_ANTES = 'Cambiaste el Kit y tu original sigue guardada con los colores, letras o logo de antes. Al actualizarla no cambia su diseño.';
+  const faltan = n => `${n === 1 ? 'Falta' : 'Faltan'} ${plural(n, 'versión', 'versiones')} por hacer.`;
 
   function avisoDeCambio() {
     const viejas = P.datos.redes.versiones.filter(v => v.estado === 'cambio');
-    if (!viejas.length) return null;
-    const solas = hayQueActualizar();
-    return el('div', { clase: 'gr-nota ojo gr-nota-cambio' }, el('p', {}, solas ? 'Cambiaste la original (o el Kit) después de hacer estas versiones.'
-      : 'Cambiaste la original (o el Kit). Abre las que retocaste para decidir.'),
-    solas ? boton('Actualizar las que no retocaste', 'gr-actualizar', actualizar, { disabled: !!P.trabajo }) : null);
+    const antigua = P.datos.redes.original_antigua, solas = hayQueActualizar();
+    if (!viejas.length && !antigua) return null;
+    return el('div', { clase: 'gr-nota ojo gr-nota-cambio' },
+      antigua ? el('p', {}, DE_ANTES) : null,
+      viejas.length ? el('p', {}, solas ? 'Cambiaste la original (o el Kit) después de hacer estas versiones.'
+        : 'Cambiaste la original (o el Kit). Abre las que retocaste para decidir.') : null,
+      solas || antigua ? botonActualizar() : null);
   }
 
   function versiones() {
@@ -406,7 +420,7 @@
     return [
       cabecera(`${d.nombre}, en cada red`, 'Toca una para verla dentro de la app y retocarla.'),
       avisoDeCambio(), barra(),
-      d.redes.faltan.length && !S.trabajo ? el('div', { clase: 'gr-nota ojo' }, el('p', {}, `Falta ${plural(d.redes.faltan.length, 'versión', 'versiones')} por hacer.`),
+      d.redes.faltan.length && !S.trabajo ? el('div', { clase: 'gr-nota ojo' }, el('p', {}, faltan(d.redes.faltan.length)),
         boton('Hacerlas', 'gr-hacerlas', () => adaptar(d.redes.sitios))) : null,
       ...S.cat.redes.map(red => {
         const suyos = sitiosDe(red);
@@ -450,7 +464,7 @@
     const S = P;
     const volver = { pantalla: S.pantalla === 'detalle' ? 'detalle' : 'versiones', pieza: S.datos.id, version: id === S.datos.id ? '' : id };
     S.opc.alCerrar = null;
-    cerrar();
+    cerrar(true);
     S.opc.editar(id, volver, !!copia);
   }
 
@@ -486,6 +500,7 @@
             el('span', {}, `${S.lamina + 1} de ${total}`),
             boton('→', '', () => { S.lamina += 1; pintar(); }, { id: 'gr-sigue', 'aria-label': 'Imagen siguiente', disabled: S.lamina === total - 1 })) : null),
         el('section', { clase: 'gr-panel' }, v ? panelVersion(v) : [chapa(null), el('p', {}, 'Este sitio usa tu gráfica tal cual: no hace falta otra versión.'),
+          d.redes.original_antigua ? el('div', { clase: 'gr-nota ojo' }, el('p', {}, DE_ANTES), botonActualizar()) : null,
           boton('Editar la original', 'gr-editar-original', () => editar(d.id), { disabled: !!S.trabajo })], barra())),
     ];
   }
@@ -494,7 +509,7 @@
     if (v.retocada && !window.confirm(pregunta || 'Si la rehaces, pierdes tus retoques en esta versión. ¿Seguir?')) return;
     const sitios = P.datos.redes.sitios.some(id => sitio(id).diseno === v.diseno) ? P.datos.redes.sitios
       : P.datos.redes.sitios.concat(P.cat.sitios.filter(s => s.diseno === v.diseno).map(s => s.id));
-    adaptar(sitios, { rehacer: [v.diseno], opciones: opciones ? { [v.diseno]: opciones } : {} }, () => pintar());
+    adaptar(sitios, { rehacer: [v.diseno], vistos: { [v.diseno]: v.sello }, opciones: opciones ? { [v.diseno]: opciones } : {} }, () => pintar());
   }
 
   async function aceptar(v, dicho) {
@@ -523,7 +538,7 @@
           boton('Rehacerla', 'gr-rehacer', () => rehacer(v), { disabled: ocupado }))));
     } else if (v.estado === 'cambio') {
       uno.push(el('div', { clase: 'gr-nota ojo' }, el('p', {}, 'Cambiaste la original (o el Kit) después de hacer esta versión.'),
-        boton('Actualizar las que no retocaste', 'gr-actualizar', actualizar, { disabled: ocupado })));
+        botonActualizar()));
     }
     if (v.avisos.length) {
       uno.push(el('div', { clase: 'gr-nota ojo gr-avisos' }, el('ul', {}, ...v.avisos.map(a => el('li', {}, a))),
@@ -566,11 +581,12 @@
     const viejas = d.redes.versiones.filter(v => v.estado === 'cambio').length;
     const conAvisos = d.redes.versiones.filter(v => v.estado === 'revisala' || (v.estado === 'retocada' && v.avisos.length)).length;
     const pasadas = suyas.filter(s => s.tope && cuantas(s) > s.tope);
-    const faltan = d.redes.faltan.length;
+    const porHacer = d.redes.faltan.length;
     return [
       cabecera('Un ZIP con una carpeta por red', `${plural(total, 'imagen', 'imágenes')} de «${d.nombre}» en JPG, más la descripción de cada imagen para personas ciegas y una hoja con dónde va cada cosa.`,
         ['Volver a las versiones', () => ir('versiones')]),
-      faltan ? el('div', { clase: 'gr-nota ojo' }, el('p', {}, `Falta ${plural(faltan, 'versión', 'versiones')} por hacer.`), boton('Hacerlas', 'gr-hacerlas', () => adaptar(d.redes.sitios))) : null,
+      d.redes.original_antigua ? el('div', { clase: 'gr-nota ojo' }, el('p', {}, DE_ANTES), botonActualizar()) : null,
+      porHacer ? el('div', { clase: 'gr-nota ojo' }, el('p', {}, faltan(porHacer)), boton('Hacerlas', 'gr-hacerlas', () => adaptar(d.redes.sitios))) : null,
       viejas ? el('p', { clase: 'gr-nota ojo' }, `Hay ${plural(viejas, 'versión que no está al día', 'versiones que no están al día')} con la original: revísalas antes de bajar el ZIP.`) : null,
       conAvisos ? el('p', { clase: 'gr-nota ojo' }, `${plural(conAvisos, 'versión tiene', 'versiones tienen')} avisos de diseño: míralos en su ficha.`) : null,
       ...pasadas.map(s => el('p', { clase: 'gr-nota ojo' }, `${s.red} · ${s.nombre}: caben ${s.tope} imágenes y tienes ${cuantas(s)}.`)),
@@ -579,7 +595,7 @@
         return q.length ? el('li', {}, el('h3', {}, red), el('ul', {}, ...q.map(s => el('li', {},
           el('code', {}, `${s.carpeta}/`), ` ${plural(cuantas(s), 'imagen', 'imágenes')} de ${formatoDe(s.diseno).W}×${formatoDe(s.diseno).H}`, el('small', {}, s.donde))))) : null;
       }), el('li', {}, el('code', {}, 'textos-alternativos.txt'), ' ', el('code', {}, 'LEEME.txt')))),
-      el('div', { clase: 'gr-botones gr-pie' }, boton(S.bajando ? 'Preparando el ZIP…' : 'Descargar por redes (ZIP)', 'ce-primario gr-bajar', bajarZip, { disabled: !!faltan || S.bajando || !!S.trabajo }), barra()),
+      el('div', { clase: 'gr-botones gr-pie' }, boton(S.bajando ? 'Preparando el ZIP…' : 'Descargar por redes (ZIP)', 'ce-primario gr-bajar', bajarZip, { disabled: !!porHacer || S.bajando || !!S.trabajo }), barra()),
     ];
   }
 
@@ -875,5 +891,5 @@
     });
   }
 
-  window.GraficasRedes = { abrir, encima, vistasDe, preguntarBorrar, _estado: () => P };
+  window.GraficasRedes = { abrir, encima, vistasDe, preguntarBorrar, comoAcabo, _estado: () => P };
 }());

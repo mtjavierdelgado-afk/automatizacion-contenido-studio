@@ -37487,12 +37487,24 @@ let ABRIENDO_REDES = false;
 async function abrirRedesGrafica(cid, que) {
   if (ABRIENDO_REDES) return;
   ABRIENDO_REDES = true;
-  GRAF.focoAlVolver = que.pieza || '';
   try {
     const [cat] = await Promise.all([catalogoGraficas(), cargarEditorCapas()]);
     if (GRAF.kits[cid] === undefined) GRAF.kits[cid] = (await pedir(apiGraficas(cid, '/kit'))).kit || null;
-    await window.GraficasRedes.abrir(opcionesEditorCapas(cid, cat), que);
+    const opciones = opcionesEditorCapas(cid, cat), repintar = opciones.alCerrar;
+    // al cerrar, el teclado sigue en la tarjeta de la que se salió: ya, o cuando se repinte la lista
+    opciones.alCerrar = cambio => {
+      if (cambio) GRAF.focoAlVolver = que.pieza || '';
+      else enfocarGrafica(que.pieza);
+      repintar(cambio);
+    };
+    await window.GraficasRedes.abrir(opciones, que);
   } catch (e) { toast(e.message, true); } finally { ABRIENDO_REDES = false; }
+}
+
+/** Pone el teclado en la tarjeta de una gráfica, si no está ya en otro sitio. */
+function enfocarGrafica(id) {
+  const b = document.querySelector(`[data-pieza="${id}"] .fila-redes button`);
+  if (b && document.activeElement === document.body) b.focus({ preventScroll: true });
 }
 
 /** Se cerró la pantalla con versiones haciéndose: al acabar, la lista se pone al día. */
@@ -37506,8 +37518,9 @@ async function vigilarRedes(cid, tid) {
       continue;
     }
     if (t.estado === 'pintando') continue;
-    const mal = t.estado === 'error' ? t.error : ((t.resultado || {}).fallos || []).map(f => `${f.nombre}: ${f.error}`).join('; ');
-    if (t.codigo !== 499) toast(mal ? `No han salido todas las versiones: ${mal}` : 'Listas: ya están en tus gráficas.', !!mal);
+    const dicho = window.GraficasRedes.comoAcabo(t), nueva = (t.resultado || {}).cancelado;
+    if (dicho) toast(nueva ? 'Cancelado: tu gráfica está creada, pero faltan versiones.' : dicho.texto, dicho.mal);
+    else toast('Listas: ya están en tus gráficas.');
     break;
   }
   GRAF.piezas[cid] = undefined;
@@ -37516,6 +37529,7 @@ async function vigilarRedes(cid, tid) {
 
 /** Abre una gráfica (o una versión) en el editor y, al cerrarlo, vuelve a las redes. */
 async function editarDesdeRedes(cid, id, volver, duplicar) {
+  GRAF.focoAlVolver = '';
   let lista;
   try { lista = (await pedir(apiGraficas(cid, '/piezas'))).piezas; } catch (e) { toast(e.message, true); return; }
   GRAF.piezas[cid] = lista;
@@ -37526,13 +37540,16 @@ async function editarDesdeRedes(cid, id, volver, duplicar) {
     if (cambio) { GRAF.piezas[cid] = undefined; pintarLight(); }
     abrirRedesGrafica(cid, volver);
   } });
+  // el teclado, en el editor: no en la lista de detrás
+  const caja = document.getElementById('editor-capas');
+  if (caja && !caja.contains(document.activeElement)) { caja.tabIndex = -1; caja.focus({ preventScroll: true }); }
 }
 
 /** Lo de las redes en la tarjeta de una gráfica: sus versiones no salen sueltas. */
 function filaDeRedesGrafica(cid, p) {
   const r = p.redes || { sitios: [], versiones: [], sin_usar: [] };
   const n = r.versiones.length + r.sin_usar.length;
-  const ojo = r.versiones.filter(v => v.estado === 'cambio' || v.estado === 'revisala').length;
+  const ojo = r.versiones.filter(v => v.estado === 'cambio' || v.estado === 'revisala').length + (r.original_antigua ? 1 : 0);
   const abrir = pantalla => abrirRedesGrafica(cid, { pantalla, pieza: p.id });
   return [
     n ? h('span', { clase: 'meta versiones-de-red' }, plural(n, 'versión para otra red', 'versiones para otras redes')
@@ -37678,7 +37695,7 @@ function seccionGraficasDelProyecto(cid) {
     if (GRAF.focoAlVolver === p.id && !document.body.classList.contains('ce-abierto')) {
       // al cerrar las redes, el teclado sigue en la tarjeta de la que se salió
       GRAF.focoAlVolver = '';
-      setTimeout(() => { const b = document.querySelector(`[data-pieza="${p.id}"] .fila-redes button`); if (b && document.activeElement === document.body) b.focus({ preventScroll: true }); }, 0);
+      setTimeout(() => enfocarGrafica(p.id), 0);
     }
     return h('div', { clase: 'tarjeta-pieza', 'data-pieza': p.id },
       h('button', { clase: 'abrir-pieza', title: 'Abrir para cambiarla', onclick: abrir }, img),

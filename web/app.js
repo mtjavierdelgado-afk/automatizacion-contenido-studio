@@ -8878,6 +8878,8 @@ function bloqueFotoExplicada(c) {
   });
   (ficha.descartes || []).slice(0, 6).forEach(x =>
     caja.appendChild(h('p', { clase: 'meta' }, `${x.plano}: descartada (${x.por_que})`)));
+  Object.entries(ficha.razones || {}).slice(0, 8).forEach(([sid, por]) =>
+    caja.appendChild(h('p', { clase: 'meta' }, `${sid}: sin medida. ${por}`)));
   (est.saltados || []).forEach(x =>
     caja.appendChild(h('p', { clase: 'meta' }, `${x.plano}: no aplicada (${x.por_que})`)));
   const elegidos = ids.filter(sid => est.elegidos.has(sid));

@@ -141,6 +141,12 @@ def prueba_leer():
     ok("S005" not in propuesta, "una cota de un dedo, una flecha fuera de la foto y un texto: nada")
     ok("S009" not in propuesta, "un plano que no existe se ignora")
     ok(any("95 cm" in d["por_que"] for d in descartes), "el descarte de «95 cm» se dice")
+    igual(FE.razones({"planos": {}, "por_que": {"S003": " la puerta\n no se ve ", "S099": "x", "S002": ""}},
+                     ["S003", "S002"]), {"S003": "la puerta no se ve"},
+          "el porqué de un plano vacío se lee, solo de los pedidos y sin saltos")
+    igual(FE.razones({"planos": {}, "por_que": "suelto"}, ["S003"]), {}, "un porqué que no es por plano no se usa")
+    ok("PUNTO MEDIO" in FE.INSTRUCCION and "SI puede cruzar" in FE.INSTRUCCION,
+       "la instrucción deja cruzar la franja con la línea y protege solo la cifra (como al_cuadro)")
     muchos = {"planos": {"S002": [dict(datos["planos"]["S002"][0]) for _ in range(5)]}}
     igual(len(FE.leer(muchos, ESCENAS, huellas)[0]["S002"]), FE.MAX_POR_PLANO,
           f"como mucho {FE.MAX_POR_PLANO} por plano")

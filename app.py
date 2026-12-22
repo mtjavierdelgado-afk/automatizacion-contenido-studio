@@ -12677,6 +12677,7 @@ def proponer_explicadas(pid: str, cuerpo: dict = Body(default=None)):
             ficha = {"estado": "listo", "proyecto": ctx.id, "planos": ids,
                      "propuesta": propuesta, "descartes": descartes,
                      "sin_trazos": [s for s in ids if s not in propuesta],
+                     "razones": FE.razones(crudo, [s for s in ids if s not in propuesta]),
                      "trazos": sum(len(v) for v in propuesta.values())}
         except Exception as fallo:                          # noqa: BLE001
             error = str(fallo)[:600]

@@ -385,7 +385,11 @@ tienen que caer justo sobre los bordes de lo que se mide.
 Cada foto lleva una REJILLA rotulada: las lineas van cada 0.1, de 0 (izquierda /
 arriba) a 1 (derecha / abajo) de la foto ENTERA. El RECTANGULO AMARILLO es lo
 que se vera en el video: pon todo DENTRO de el. La FRANJA ROJA (si la hay) es
-donde va el subtitulo: ninguna cota ni rotulo de zona puede caer dentro.
+donde va el subtitulo, y lo que importa es la CIFRA: el PUNTO MEDIO de una cota
+(donde se escribe su numero) y el BORDE DE ARRIBA de una zona con texto no
+pueden caer dentro. La LINEA de una cota SI puede cruzar la franja (una altura
+del suelo a una encimera casi siempre la cruza en un video vertical): no dejes
+una medida por eso.
 
 Trazos que puedes poner (como mucho {maximo} por foto):
   - cota: una linea de medida de (x,y) a (x2,y2) con su cifra. Los extremos,
@@ -410,10 +414,12 @@ REGLAS:
 LOS PLANOS (abre cada imagen con Read):
 {planos}
 
-Contesta SOLO con este JSON:
+Contesta SOLO con este JSON ("por_que": una frase corta SOLO por cada plano que
+dejes vacio, diciendo que te lo impidio):
 {{"planos": {{"<id>": [{{"tipo": "cota|arco|zona|flecha", "texto": "...",
   "x": 0.0, "y": 0.0, "x2": 0.0, "y2": 0.0, "sentido": "horario",
-  "palabra": 0}}]}}}}"""
+  "palabra": 0}}]}},
+ "por_que": {{"<id de un plano vacio>": "..."}}}}"""
 
 
 def instruccion(fichas):
@@ -540,6 +546,17 @@ def _coord(valor):
     if x != x or not -0.001 <= x <= 1.001:
         return None
     return round(min(1.0, max(0.0, x)), 4)
+
+
+def razones(datos, planos):
+    """{sid: frase} de por que Claude dejo vacios esos planos (cortas, sin
+    marcado), solo de los planos pedidos."""
+    crudo = (datos or {}).get("por_que") if isinstance(datos, dict) else None
+    if not isinstance(crudo, dict):
+        return {}
+    pedidos = {str(s) for s in planos or ()}
+    return {str(k): re.sub(r"\s+", " ", str(v)).strip()[:240]
+            for k, v in crudo.items() if str(k) in pedidos and str(v or "").strip()}
 
 
 def leer(datos, escenas, huellas, idioma=None, pedidos=None):

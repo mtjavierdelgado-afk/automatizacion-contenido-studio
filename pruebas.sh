@@ -58,7 +58,7 @@ suites=(
   pasos/prueba_encuadres.py pasos/prueba_presets.py
   pasos/prueba_presets_light.py pasos/prueba_modo_foto.py
   pasos/prueba_publicar.py pasos/prueba_metricas_meta.py pasos/prueba_parrilla.py pasos/prueba_cuentas.py pasos/prueba_cuentas_gustan.py
-  pasos/prueba_espacio_fijo.py pasos/prueba_tipo_relato.py pasos/prueba_dominios.py pasos/prueba_guion_visual.py pasos/prueba_corte_escenas.py pasos/prueba_parrilla_estados.py pasos/prueba_parrilla_marca.py pasos/prueba_relato_sin_cortes.py pasos/prueba_portada_guion.py
+  pasos/prueba_espacio_fijo.py pasos/prueba_tipo_relato.py pasos/prueba_dominios.py pasos/prueba_guion_visual.py pasos/prueba_visual_anclado.py pasos/prueba_corte_escenas.py pasos/prueba_parrilla_estados.py pasos/prueba_parrilla_marca.py pasos/prueba_relato_sin_cortes.py pasos/prueba_portada_guion.py
   pasos/prueba_gv_sitios.py
   pasos/prueba_piloto_al_dia.py
   pasos/prueba_png_seguro.py
@@ -77,6 +77,7 @@ suites=(
   pasos/prueba_piloto_auto.py pasos/prueba_telegram.py
   pasos/prueba_pulido_recibidos_tope.py
   pasos/prueba_tope_y_cotizador.py
+  pasos/prueba_formato_clase.py
   pasos/prueba_graficas.py
   pasos/prueba_graficas_capas.py
   pasos/prueba_graficas_editor.py
@@ -87,6 +88,7 @@ suites=(
   pasos/prueba_choques_reglas.py
   pasos/prueba_ramas_sin_choques.py
   herramientas/prueba_herramientas_prueba.py
+  herramientas/prueba_prueba_diagramas.py
   pasos/prueba_vidiq.py
   prueba_recorrido.py
 )

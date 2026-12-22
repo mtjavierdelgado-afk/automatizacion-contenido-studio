@@ -133,6 +133,9 @@ def prueba_regla_1():
         "normalizar conserva la clave")
     ver("corte_escenas" not in guion_visual.normalizar(sin["guion_visual"]),
         "normalizar no la inventa")
+    anclados = [dict(planos[0], entra_con="Ahora manda la madera")] + planos[1:]
+    ver(p6_assets._corte_por_escenas(con, palabras, anclados) is None,
+        "con «Entra con» (visual-anclado) manda su corte, no el de escenas")
 
 
 def main():

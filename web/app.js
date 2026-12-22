@@ -8164,6 +8164,9 @@ function encargoVideoLight() {
       // COMO contarlo, aparte de los hechos: «no fuerces una historia de
       // personaje», «no incluyas la entrevista»
       indicaciones: '',
+      // LA ESTRUCTURA DEL GUION (rama formato-clase): '' la de siempre,
+      // 'clase' la de una clase. Solo viaja si se elige «clase».
+      estructura: '',
       // LAS LLAMADAS A LA ACCION son de ESTE video: se deciden aqui y no en el
       // estilo, porque un video puede querer mandar a la web y el siguiente
       // solo pedir un comentario.
@@ -8602,6 +8605,10 @@ const BLOQUES_DEL_ENCARGO = [
     campoArea('', c.e.indicaciones, valor => { c.e.indicaciones = valor; },
       'céntrate en el mecanismo, no en las personas; no fuerces una historia '
       + 'de personaje', c.nuevo ? undefined : 'encargo-indicaciones')) },
+  /* LA ESTRUCTURA DEL GUION (rama formato-clase): la de siempre o una clase.
+     Detrás de las indicaciones, que es también «cómo se cuenta». */
+  { id: 'estructura', pinta: c => bloqueLight('La estructura del guion', 'cómo se ordena lo que se cuenta (opcional)',
+    bloqueEstructuraLight(c)) },
   { id: 'palabra-clave', pinta: c => (c.nuevo ? null : pistaPalabraClaveEncargo(c.v)) },
   /* LAS LLAMADAS A LA ACCIÓN son de ESTE vídeo y se deciden aquí. No viajan en
      el estilo a propósito: si viajaran, elegir un estilo pisaría lo que acabas
@@ -8629,6 +8636,131 @@ const BLOQUES_DEL_ENCARGO = [
     : bloqueLight('El reparto y los sitios', 'quién sale y dónde ocurre, deducido del guion',
       bloquePedidoSitiosDelVideo())) },
 ];
+
+/* LA ESTRUCTURA DEL GUION (rama formato-clase, 17-12-2026). «Clase» escribe
+   el guion como una clase (objetivo, mapa, partes con su ejemplo y su error
+   común, una pregunta para comprobar y el resumen) y cada parte sale como
+   capítulo de YouTube. Pintar no escribe nada (regla 1): `e.estructura` solo
+   cambia al elegir. NO es el «clase» de «El tipo de relato», que decide cómo
+   se DIBUJA (un aula), no cómo se cuenta. */
+const ESTRUCTURAS_GUION = [
+  { valor: '', nombre: 'Relato (la de siempre)' },
+  { valor: 'clase', nombre: 'Clase: enseñar paso a paso' },
+];
+
+/* Cuántas partes de contenido lleva una clase de esa duración. La MISMA cuenta
+   que `p3_guion.secciones_de` (una cada 2 min y medio, de 2 a 7): solo para
+   decirlo en la pista, el guion la hace en el servidor. */
+function partesDeClase(segundos) {
+  return Math.max(2, Math.min(7, Math.floor((Number(segundos) || 0) / 150 + 0.5)));
+}
+
+function ayudaEstructura(c) {
+  const clase = c.e.estructura === 'clase';
+  const segundos = Number(c.e.duracion_objetivo_s) || 0;
+  /* DONDE NO HARÍA NADA, la opción sale apagada y aquí se dice por qué */
+  if (c.e.guion_propio) {
+    return 'Con «Esto YA es el guion» marcado se respeta tu texto tal cual, con su '
+      + 'orden, así que «Clase» no cambiaría nada y está apagada. Desmárcalo si '
+      + 'quieres que el redactor lo ordene como una clase.'
+      + (clase ? ' (Ahora está en «Clase»: vuelve a «Relato».)' : '');
+  }
+  if (segundos > 0 && segundos <= 120) {
+    return 'Con 2 minutos o menos manda la estructura de los vídeos cortos (una sola '
+      + 'idea con su caso), así que «Clase» no cambiaría nada y está apagada. Sube la '
+      + 'duración a más de 2 minutos para usarla.'
+      + (clase ? ' (Ahora está en «Clase»: vuelve a «Relato».)' : '');
+  }
+  if (!clase) {
+    return 'La de siempre: un relato con unas pocas paradas. Elige «Clase» si el '
+      + 'vídeo enseña a hacer algo: un tutorial, un taller o una clase de 5 a 25 minutos.';
+  }
+  const partes = partesDeClase(segundos);
+  return `El guion sale como una clase: para qué sirve y qué sabrás hacer al terminar, `
+    + `el mapa de la clase, ${partes} partes (cada una con su idea, un ejemplo y el error `
+    + 'más común), una pregunta para comprobar lo aprendido y el resumen con tu llamada '
+    + 'a la acción. Cada parte sale como capítulo de YouTube. '
+    + (c.nuevo
+      ? 'El vídeo nace además con un montaje más vivo (la imagen se mueve y se '
+        + 'reencuadra, las cifras saltan y hay barra de progreso) sin pagar ninguna imagen más.'
+      : 'Cambiarlo deja el guion obsoleto. El montaje de este vídeo no cambia: '
+        + 'se toca en «Ajustes del montaje».')
+    + ' No es el «Clase» de «El tipo de relato» (ese decide cómo se dibuja).';
+}
+
+/* Si «Clase» haría algo en este encargo: más de 2 minutos y sin «Esto YA es
+   el guion» (la misma condición que `p3_guion.es_clase`). Si no, elegirla solo
+   movería la firma del guion sin cambiar nada (regla 1). */
+function claseAplica(e) {
+  const segundos = Number(e.duracion_objetivo_s) || 0;
+  return !e.guion_propio && !(segundos > 0 && segundos <= 120);
+}
+
+function bloqueEstructuraLight(c) {
+  const actual = c.e.estructura === 'clase' ? 'clase' : '';
+  const aplica = claseAplica(c.e);
+  const campo = campoSelect('Estructura', actual, ESTRUCTURAS_GUION, v => {
+    const nuevo = v === 'clase' ? 'clase' : '';
+    if (nuevo === 'clase' && !claseAplica(c.e)) { pintarLight(); return; }
+    c.e.estructura = nuevo;
+    if (!c.nuevo) programarGuardadoEncargo();
+    pintarLight();
+  }, ayudaEstructura(c));
+  /* «Clase» apagada donde no haría nada, salvo que ya esté elegida: entonces
+     se puede volver a «Relato» */
+  const opcion = campo.querySelector('option[value="clase"]');
+  if (opcion && !aplica && actual !== 'clase') opcion.disabled = true;
+  const caja = h('div', { clase: 'estructura-guion' }, campo);
+  const aviso = avisoCambioDeEstructura(c);
+  if (aviso) caja.appendChild(aviso);
+  return caja;
+}
+
+/* EN UN VÍDEO CON VOZ, lo que cuesta cambiarla: se reescribe el guion entero y
+   después se regraba la voz y se redibujan casi todas las imágenes. Con el
+   precio del cotizador (`/api/estimacion`), que se pide al pintar y no cuesta
+   nada. Solo se lee: no escribe ningún param. */
+function avisoCambioDeEstructura(c) {
+  if (c.nuevo || !c.v || !c.v.audio) return null;
+  /* donde no se puede cambiar (corto o guion propio, sin «Clase» puesta) no
+     hay nada que avisar */
+  if (!claseAplica(c.e) && c.e.estructura !== 'clase') return null;
+  const linea = h('div', { clase: 'pista aviso-estructura' },
+    'Cambiar la estructura reescribe el guion ENTERO. Después hay que volver a grabar '
+    + 'toda la voz y redibujar casi todas las imágenes. Calculando cuánto cuesta…');
+  const params = paso => (((c.v.fichas || {})[paso] || {}).params || {});
+  const estilo = (params('assets').estilo || {});
+  const ficha = fichaLight(c.v.estilo) || {};
+  /* la voz, la velocidad y el idioma DEL VÍDEO (sus params de voz y de brief);
+     si no los tiene, los de su estilo */
+  const delEstilo = ((ficha.datos || {}).voz || {});
+  const delVideo = params('voz');
+  const valor = clave => (delVideo[clave] !== undefined && delVideo[clave] !== '' && delVideo[clave] !== null
+    ? delVideo[clave] : delEstilo[clave]);
+  estimacionDe({
+    duracion_objetivo_s: c.e.duracion_objetivo_s,
+    idioma: params('brief').idioma_salida || ficha.idioma || 'es',
+    velocidad: valor('velocidad') || 'normal',
+    voz: valor('voz_id') || '',
+    hueco_minimo: valor('hueco_minimo'),
+    min_s: params('assets').min_s,
+    max_s: params('assets').max_s,
+    calidad: params('assets').calidad,
+    modo: estilo.modo === 'foto' ? 'foto' : 'ilustracion',
+  }).then(f => {
+    const k = f.coste || {};
+    vaciar(linea).append('Cambiar la estructura reescribe el guion ENTERO. Después hay que '
+      + `volver a grabar toda la voz (≈ ${Number(k.usd_tts || 0).toFixed(2)} $) y redibujar `
+      + `casi todas las imágenes (${k.imagenes || '?'} imágenes, ≈ `
+      + `${Number(k.usd_imagenes || 0).toFixed(2)} $): unos ${Number(k.usd_total || 0).toFixed(2)} $ `
+      + 'en total, según el cotizador. Nada se paga hasta que lo pidas.');
+  }).catch(() => {
+    vaciar(linea).append('Cambiar la estructura reescribe el guion ENTERO. Después hay que '
+      + 'volver a grabar toda la voz y redibujar casi todas las imágenes: mira el precio en '
+      + 'la barra de cada paso antes de pulsar.');
+  });
+  return linea;
+}
 
 /* PUNTO DE ENGANCHE DE CADA PASO del carril. Para añadir un bloque al final
  * de un paso (debajo de lo suyo y encima de la barra de acción), añade aquí
@@ -8677,6 +8809,19 @@ function pintarBloquesExtraDelPaso(donde, paso) {
     const nodo = pinta({ paso, v: APP.light.video });
     if (nodo) donde.appendChild(nodo);
   });
+}
+
+/* Repinta UN bloque del Encargo del vídeo abierto, en su sitio, sin rehacer
+   el formulario (se puede estar escribiendo en otro campo). */
+function repintarBloqueDelEncargo(id) {
+  const viejo = document.querySelector(`.light-encargo [data-bloque="${id}"]`);
+  const ficha = BLOQUES_DEL_ENCARGO.find(b => b.id === id);
+  const v = APP.light.video;
+  if (!viejo || !ficha || !v.pedido) return;
+  const nodo = ficha.pinta({ nuevo: false, v, e: v.pedido.copia, ficha: fichaLight(v.estilo) });
+  if (!nodo) return;
+  if (nodo.dataset) nodo.dataset.bloque = id;
+  viejo.replaceWith(nodo);
 }
 
 function pintarBloquesDelEncargo(caja, c) {
@@ -10120,6 +10265,8 @@ async function crearYGenerarLight(estilo) {
         material: e.material,
         guion_propio: !!e.guion_propio,
         indicaciones: e.indicaciones,
+        // la estructura del guion, solo si se eligió «clase» (rama formato-clase)
+        estructura: (e.estructura === 'clase' && claseAplica(e)) ? 'clase' : undefined,
         cta: e.cta,
         lleva: e.lleva || undefined,
         // la música, los subtítulos y el logo elegidos en el borrador
@@ -10195,6 +10342,8 @@ const CAMPOS_ENCARGO = [
   { clave: 'guion_propio', paso: 'guion', param: 'guion_propio' },
   { clave: 'indicaciones', paso: 'guion', param: 'prompt_general' },
   { clave: 'cta', paso: 'guion', param: 'cta' },
+  // la estructura del guion (rama formato-clase): solo se escribe si se toca
+  { clave: 'estructura', paso: 'guion', param: 'estructura' },
 ];
 
 /* Las tres ranuras completas a partir de lo guardado, que puede faltar entero
@@ -10228,6 +10377,7 @@ function pedidoDelVideoLight() {
     guion_propio: !!params('guion').guion_propio,
     indicaciones: String(params('guion').prompt_general || ''),
     cta: ctaLeida(params('guion').cta),
+    estructura: params('guion').estructura === 'clase' ? 'clase' : '',
   };
   v.pedido = {
     pid: v.pid,
@@ -10367,6 +10517,16 @@ async function volcarEncargoLight(pedido) {
   const porPaso = {};
   for (const campo of CAMPOS_ENCARGO) {
     if (igual(copia[campo.clave], guardado[campo.clave])) continue;
+    /* «Clase» donde ya no haría nada (se eligió con 5 min y se bajó a 90 s
+       antes de guardar) no viaja: el servidor contestaría 409 una y otra vez
+       y se llevaría por delante las demás claves del guion (formato-clase) */
+    if (campo.clave === 'estructura' && copia.estructura === 'clase' && !claseAplica(copia)) {
+      /* y el selector vuelve a «Relato», que es lo que de verdad hay: la copia
+         queda igual que la foto, así que esto no escribe nada */
+      copia.estructura = '';
+      if (APP.light.video.pid === pid) repintarBloqueDelEncargo('estructura');
+      continue;
+    }
     porPaso[campo.paso] = porPaso[campo.paso] || {};
     porPaso[campo.paso][campo.param] = JSON.parse(JSON.stringify(copia[campo.clave]));
   }
@@ -17057,7 +17217,12 @@ const GUIA_DE_BLOQUE = {
   '🧭 Tipo de relato': 'tipo_relato',
   'Diagramas': 'diagramas',
   '📊 Diagramas': 'diagramas',
+  'La estructura del guion': 'estructura',
 };
+
+/* Las guías de bloques sin texto que revisar (un selector, o tres campos):
+   salen con su botón de guía y sin «Revisar». */
+const GUIAS_SIN_REVISAR = new Set(['cta', 'estructura']);
 
 /* «REVISAR»: lo escrito en el campo, contra su guía (pasos/revisar_campo.py).
    Dice si sirve para lo que el sistema hace con ello, qué falla y por qué, y
@@ -17305,14 +17470,14 @@ function bloqueLight(titulo, porque, ...contenido) {
   const mandos = h('div', { clase: 'mandos' }, ...contenido);
   const guia = GUIA_DE_BLOQUE[titulo];
   // la revisión de este campo, si la hay: sobrevive a que el bloque se rehaga
-  if (guia && guia !== 'cta') mandos.appendChild(panelDeRevision(guia, mandos));
+  if (guia && !GUIAS_SIN_REVISAR.has(guia)) mandos.appendChild(panelDeRevision(guia, mandos));
   return h('div', { clase: 'bloque-light' },
     h('div', { clase: 'titulo' },
       h('div', { clase: 'titulo-fila' },
         h('h3', {}, titulo),
         // la de las llamadas a la accion solo copia: el bloque tiene tres campos
-        guia ? botonGuia(guia, guia === 'cta' ? null : () => campoDeLaGuia(mandos)) : null,
-        guia && guia !== 'cta' ? botonRevisar(guia, () => campoDeLaGuia(mandos)) : null),
+        guia ? botonGuia(guia, GUIAS_SIN_REVISAR.has(guia) ? null : () => campoDeLaGuia(mandos)) : null,
+        guia && !GUIAS_SIN_REVISAR.has(guia) ? botonRevisar(guia, () => campoDeLaGuia(mandos)) : null),
       porque ? h('span', { clase: 'meta' }, porque) : null),
     mandos);
 }
@@ -18444,6 +18609,16 @@ function editorGuionVisual() {
       + casados.slice(0, 8).map(x => `${x.plano} «${x.estado}» → «${x.casa_con}»`).join(', ')
       + (casados.length > 8 ? '…' : '') + '. Si alguno no es el que querías, cambia el estado de esa línea.'));
   }
+  /* visual-anclado: lo que el SERVIDOR ve en la voz grabada (cifras, «Cómo se
+     pronuncia»…): puede no casar aunque el texto del guion sí */
+  const entraSinCasar = f.entra_con_sin_casar || [];
+  if (entraSinCasar.length && !est.tocado) {
+    caja.appendChild(h('div', { clase: 'caja-aviso' },
+      `${entraSinCasar.length === 1 ? 'Un «Entra con» no está' : `${entraSinCasar.length} «Entra con» no están`} `
+      + 'en lo que dice la voz: ' + entraSinCasar.slice(0, 6).map(x => `${x.id || x.bloque} («${x.entra_con}»)`).join(', ')
+      + (entraSinCasar.length > 6 ? '…' : '') + '. Esas imágenes entran repartidas como siempre: '
+      + 'copia las palabras tal cual las dice la voz.'));
+  }
   const avisoDe = {};
   (f.comprobacion || []).forEach(a => { avisoDe[a.plano] = a.que; });
   sinCasar.forEach(x => { avisoDe[x.plano] = `pide el estado «${x.estado}», que no es ninguno de los del espacio`; });
@@ -18451,14 +18626,31 @@ function editorGuionVisual() {
     const fila = h('div', { clase: 'plano-gv' },
       h('div', { clase: 'plano-gv-cabeza' },
         h('strong', {}, p.id || `nuevo ${i + 1}`),
-        h('span', { clase: 'meta' }, `voz: «${recortar(textoDe[p.bloque] || '', 90)}»`)),
+        /* la voz ENTERA (visual-anclado): para copiar de ahí el «entra con» */
+        h('span', { clase: 'meta' }, `voz: «${textoDe[p.bloque] || ''}»`)),
       campoSelect('Bloque de la voz', p.bloque || '', bloques, val => { p.bloque = val; tocarGv(est); pintarLight(); }),
       h('label', {}, 'Qué se ve'),
       h('textarea', { rows: 2, value: p.visual || '', datos: { foco: `gv-visual-${i}` },
         oninput: ev => { p.visual = ev.target.value; tocarGv(est); } }),
       h('label', {}, 'Cámara (opcional)'),
       h('input', { type: 'text', value: p.camara || '', placeholder: 'plano general desde la puerta',
-        datos: { foco: `gv-camara-${i}` }, oninput: ev => { p.camara = ev.target.value; tocarGv(est); } }));
+        datos: { foco: `gv-camara-${i}` }, oninput: ev => { p.camara = ev.target.value; tocarGv(est); } }),
+      /* visual-anclado: desde qué palabras de la voz se ve esta imagen */
+      h('label', {}, 'Entra con (opcional)'),
+      h('input', { type: 'text', value: p.entra_con || '', placeholder: 'palabras de la voz: «abre el menú»',
+        datos: { foco: `gv-entra-${i}` }, oninput: ev => {
+          p.entra_con = ev.target.value;
+          avisoEntra(); /* se dice al escribir: tocarGv solo repinta la primera vez */
+          tocarGv(est);
+        } }));
+    const cajaEntra = h('div', { clase: 'caja-aviso' });
+    const avisoEntra = () => {
+      const mal = problemaEntraCon(p.entra_con, textoDe[p.bloque]);
+      cajaEntra.textContent = mal;
+      cajaEntra.hidden = !mal;
+    };
+    avisoEntra();
+    fila.appendChild(cajaEntra);
     if ((f.estados || []).length) {
       fila.appendChild(campoSelect('Estado del objeto', p.estado || '', estados,
         val => { p.estado = val; tocarGv(est); }));
@@ -18499,6 +18691,39 @@ function editorGuionVisual() {
       : 'Sin aprobar: los planos no se dibujan hasta que lo apruebes.'));
   if (est.error) caja.appendChild(h('div', { clase: 'caja-aviso' }, est.error));
   return caja;
+}
+
+/* LO QUE FALLA DE UN «ENTRA CON» (rama visual-anclado), o '' si vale. Lo
+   mismo que comprueba el servidor (`guion_visual.normalizar_entra_con` y
+   `buscar_ancla`): de 2 a 8 palabras y que estén SEGUIDAS en la voz del bloque
+   (sin tildes ni mayúsculas; una cifra vale en número o en letra). */
+const CIFRAS_ENTRA_CON = ['cero', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve',
+  'diez', 'once', 'doce', 'trece', 'catorce', 'quince', 'dieciseis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte'];
+
+function palabrasEntraCon(texto) {
+  return String(texto || '').replace(/<[^>]*>/g, ' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().match(/[\p{L}\p{N}_]+/gu) || [];
+}
+
+function cifraEntraCon(w) {
+  if (w === 'un' || w === 'una') return '1';
+  const i = CIFRAS_ENTRA_CON.indexOf(w);
+  return i >= 0 ? String(i) : w;
+}
+
+function problemaEntraCon(entra, voz) {
+  const buscadas = palabrasEntraCon(String(entra || '').replace(/[\u00ab\u00bb\u0022\u201c\u201d\u0027\u2018\u2019]/g, ' '));
+  if (!buscadas.length) return '';
+  if (buscadas.length < 2 || buscadas.length > 8) {
+    return `«Entra con» tiene que ser de 2 a 8 palabras de la voz (ahora ${buscadas.length}).`;
+  }
+  const dichas = palabrasEntraCon(voz).map(w => cifraEntraCon(w));
+  const b = buscadas.map(w => cifraEntraCon(w));
+  for (let k = 0; k + b.length <= dichas.length; k += 1) {
+    if (b.every((w, j) => dichas[k + j] === w)) return '';
+  }
+  return `«${String(entra).trim()}» no está en la voz de este bloque: esta imagen entraría repartida como siempre. `
+    + 'Copia las palabras tal cual las dice la voz.';
 }
 
 /* Algo cambió en la copia: la primera vez se repinta (para que «Guardar» y
@@ -32701,6 +32926,8 @@ async function pasarAlEncargoParrilla(g, indice, estiloId) {
   e.material = r.material || '';
   e.guion_propio = !!r.guion_propio;
   e.indicaciones = r.indicaciones || '';
+  /* la estructura del guion (rama formato-clase), si el guion la trae */
+  e.estructura = r.estructura === 'clase' ? 'clase' : '';
   e.cta = r.cta || ctaPorDefecto();
   if (r.duracion_objetivo_s) e.duracion_objetivo_s = r.duracion_objetivo_s;
   if (r.formato === 'vertical' || r.formato === 'horizontal') e.formato = r.formato;

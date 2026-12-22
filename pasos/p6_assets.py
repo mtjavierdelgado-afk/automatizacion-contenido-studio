@@ -528,6 +528,10 @@ def _corte_por_escenas(p, palabras, lineas_gv):
         return None
     if not gv.get("corte_escenas") or not gv.get("visuales"):
         return None
+    # «Entra con» (rama visual-anclado) dice en qué palabras empieza cada imagen:
+    # ese corte es más fino que repartir la escena a partes iguales, así que manda
+    if any(pl.get("entra_con") or pl.get("entra_voz") for pl in (lineas_gv or [])):
+        return None
     escena_de = corte_escenas.escena_de_palabras(palabras, gv["visuales"])
     if not escena_de:
         return None

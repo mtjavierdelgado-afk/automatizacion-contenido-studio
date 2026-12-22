@@ -176,6 +176,10 @@ def graficas_6_redes(navegador, datos):
         pg.p.fill("#gr-campo-0", "")
         ok(pg.esperar("#graficas-redes .gr-falta", "Escribe el titular", 5) and pg.p.locator("#graficas-redes .gr-crear-todo").is_disabled(), "sin titular no se crea")
         pg.p.fill("#gr-campo-0", "Cocinas con 20 % menos")
+        pg.aceptar = False
+        pg.p.keyboard.press("Escape")
+        ok(any("perder lo que has escrito" in d for d in pg.dialogos) and pg.visible("#gr-campo-0"), "Esc con algo escrito pregunta antes de perderlo")
+        pg.aceptar = True
         ok(_esperar_js(pg, "() => document.querySelectorAll('#graficas-redes .gr-previas .gr-marco:not(.vieja) img[src]').length >= 4", 60), "la vista se pone al día al escribir")
         _sin_restos(pg, "plantillas")
         pg.captura("redes-8-plantillas", False)
@@ -202,6 +206,27 @@ def graficas_6_redes(navegador, datos):
         pg.pulsar("#crear-grafica .gc-mia")
         ok(pg.esperar("#graficas-redes h2", "Tus plantillas", 20), "elegirla va a su pantalla")
         pg.pulsar("#graficas-redes .gr-cerrar")
+
+        # ---------------------------------------------------- el teclado no se va a la página de detrás
+        pg.pulsar(".tarjeta-pieza .ver-versiones")
+        ok(pg.esperar("#graficas-redes .gr-version", segundos=20), "se abren las versiones")
+        for _ in range(40):
+            pg.p.keyboard.press("Tab")
+            if not pg.p.evaluate("() => document.getElementById('graficas-redes').contains(document.activeElement)"):
+                ok(False, "Tab se sale de la pantalla")
+                break
+        else:
+            ok(True, "Tab da la vuelta dentro de la pantalla")
+
+        # ---------------------------------------------------- cancelar, y cerrar a medias
+        pg.pulsar("#graficas-redes .gr-cambiar")
+        pg.pulsar("#graficas-redes .gr-todas")
+        pg.pulsar("#graficas-redes .gr-adaptar")
+        ok(pg.esperar("#graficas-redes .gr-progreso .gr-cancelar", segundos=5), "«Cancelar» va con la barra")
+        pg.p.keyboard.press("Escape")
+        ok(_esperar_js(pg, "() => !document.getElementById('graficas-redes')", 5), "se puede cerrar a medias")
+        ok(_esperar_js(pg, "() => [...document.querySelectorAll('.versiones-de-red')].some(n => /5 versiones/.test(n.textContent))", 60),
+           "y al acabar la lista se pone al día sola")
 
         # ---------------------------------------------------- borrar la original
         antes = len(api.get(f"{base}/piezas")[1]["piezas"])

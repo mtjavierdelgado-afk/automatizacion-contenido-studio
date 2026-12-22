@@ -36,7 +36,7 @@ def _ruta(raiz, cid, tid, extension="json"):
 
 
 def _nombre(valor):
-    nombre = " ".join(str(valor or "")[:400].split())[:MAX_NOMBRE]
+    nombre = " ".join(valor[:400].split())[:MAX_NOMBRE] if isinstance(valor, str) else ""
     if not nombre:
         raise ErrorGraficas("ponle un nombre a la plantilla")
     return nombre
@@ -132,7 +132,7 @@ def _limpiar(crudo):
             limpia["doc"]["origen"] = {"plantilla": limpia["doc"]["origen"]["plantilla"], "sello": "", "guardado": "", "nacida": False}
         versiones[d] = limpia
     return {"id": str(crudo.get("id") or ""), "nombre": _nombre(crudo.get("nombre")), "creada": str(crudo.get("creada") or "")[:25],
-            "doc": doc, "cambian": [k for k in crudo.get("cambian") or [] if k in claves],
+            "doc": doc, "cambian": [k for k in (crudo["cambian"] if isinstance(crudo.get("cambian"), list) else []) if k in claves],
             "foto": crudo.get("foto") is True and _foto_principal(doc) is not None, "versiones": versiones}
 
 
@@ -181,7 +181,9 @@ def guardar(raiz, cid, pieza_id, datos, x):
         raise ErrorGraficas(f"caben {MAX_PLANTILLAS} plantillas: borra alguna que ya no uses")
     ficha, doc = _doc_de(raiz, cid, pieza_id, x)
     claves = {k for k, _c, _i in _textos(doc)}
-    cambian = [str(k) for k in datos.get("cambian") or [] if isinstance(k, str)]
+    if not isinstance(datos.get("cambian") or [], list):
+        raise ErrorGraficas("no se entiende qué textos cambian")
+    cambian = [k for k in datos.get("cambian") or [] if isinstance(k, str)]
     if any(k not in claves for k in cambian):
         raise ErrorGraficas("esta gráfica ha cambiado: cierra y vuelve a pulsar «Guardar como plantilla»")
     foto = datos.get("foto") is True and _foto_principal(doc) is not None
@@ -191,7 +193,7 @@ def guardar(raiz, cid, pieza_id, datos, x):
     estado = R.estado_de(raiz, cid, pieza_id)
     if estado["id"] == pieza_id:                            # de una original: sus versiones con algo propio
         for v in estado["redes"]["versiones"] + estado["redes"]["sin_usar"]:
-            if not (v["retocada"] or v["colocacion"] or v["estilo"]):
+            if v["igual_que_original"] or not (v["retocada"] or v["colocacion"] or v["estilo"]):
                 continue
             versiones[v["diseno"]] = {k: v[k] for k in ("colocacion", "movida", "a_mano", "estilo")}
             if v["retocada"]:

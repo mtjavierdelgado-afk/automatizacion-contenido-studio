@@ -46,7 +46,8 @@
 .gr-casilla span { overflow-wrap: anywhere; }
 .gr-casilla small, .gr-version small { display: block; color: var(--tenue); font-size: 13px; font-weight: 400; }
 .gr-si-video { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--linea); color: var(--tenue); font-size: 13px; }
-.gr-progreso { display: grid; gap: 6px; }
+.gr-progreso { display: grid; gap: 6px; justify-items: start; }
+.gr-progreso .gr-barra { width: 100%; }
 .gr-barra { height: 10px; border-radius: 9px; background: var(--hueco); border: 1px solid var(--linea); overflow: hidden; }
 .gr-barra div { height: 100%; background: var(--relleno); transition: width .25s; }
 

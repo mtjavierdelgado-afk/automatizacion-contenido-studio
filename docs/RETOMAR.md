@@ -755,8 +755,12 @@ Salió al probar el carrusel en el servidor. Lo que hay que saber antes de
 - **Los estados se calculan al leer**, comparando huellas (la original y el Kit de
   hoy contra los de cuando se hizo): nunca se guardan. «Retocada» es que la huella de
   la versión ya no es la suya; una retocada no se rehace si no se pide (`rehacer`).
-- **`redes.json`** (en la carpeta de la original) guarda qué sitios se marcaron; sin
-  él, una gráfica se lista como siempre y no se mira nada más.
+- **`redes.json`** (en la carpeta de la original) guarda qué sitios se marcaron. Lo
+  que une una versión es su `origen.red`: si `redes.json` falta o no se lee, se agrupan
+  igual. Una gráfica sin versiones ni `redes.json` se lista como siempre.
+- **Nada se pisa por una carrera:** el sello de la versión se lee antes de componer,
+  así que si se retoca mientras se actualiza, se salta y se dice; y «Mantener la mía»
+  manda la huella de la original que se estaba viendo (409 si ya es otra).
 - **Cerrar la pantalla no para el trabajo**: sigue en el servidor y, al volver a
   abrirla, `GET …/redes` trae `trabajo` y la barra se retoma. Reiniciar el servicio
   sí lo corta; lo que ya estaba hecho se queda.

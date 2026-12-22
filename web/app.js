@@ -37475,6 +37475,7 @@ function opcionesEditorCapas(cid, cat, pieza) {
     alCerrar: cambio => { if (cambio) { GRAF.piezas[cid] = undefined; pintarLight(); } },
     // graficas-6-redes: del editor a las versiones de cada red, y de vuelta
     redes: que => { GRAF.piezas[cid] = undefined; pintarLight(); abrirRedesGrafica(cid, que); },
+    vigilar: tid => vigilarRedes(cid, tid),
     editar: (id, volver, duplicar) => editarDesdeRedes(cid, id, volver, duplicar),
   };
 }
@@ -37486,11 +37487,31 @@ let ABRIENDO_REDES = false;
 async function abrirRedesGrafica(cid, que) {
   if (ABRIENDO_REDES) return;
   ABRIENDO_REDES = true;
+  GRAF.focoAlVolver = que.pieza || '';
   try {
     const [cat] = await Promise.all([catalogoGraficas(), cargarEditorCapas()]);
     if (GRAF.kits[cid] === undefined) GRAF.kits[cid] = (await pedir(apiGraficas(cid, '/kit'))).kit || null;
     await window.GraficasRedes.abrir(opcionesEditorCapas(cid, cat), que);
   } catch (e) { toast(e.message, true); } finally { ABRIENDO_REDES = false; }
+}
+
+/** Se cerró la pantalla con versiones haciéndose: al acabar, la lista se pone al día. */
+async function vigilarRedes(cid, tid) {
+  for (let fallos = 0; fallos < 8;) {
+    await new Promise(ok => setTimeout(ok, 2000));
+    let t;
+    try { t = await pedir(apiGraficas(cid, `/capas/trabajo/${tid}`)); fallos = 0; } catch (e) {
+      if (e.status === 404) break;
+      fallos += 1;
+      continue;
+    }
+    if (t.estado === 'pintando') continue;
+    const mal = t.estado === 'error' ? t.error : ((t.resultado || {}).fallos || []).map(f => `${f.nombre}: ${f.error}`).join('; ');
+    if (t.codigo !== 499) toast(mal ? `No han salido todas las versiones: ${mal}` : 'Listas: ya están en tus gráficas.', !!mal);
+    break;
+  }
+  GRAF.piezas[cid] = undefined;
+  pintarLight();
 }
 
 /** Abre una gráfica (o una versión) en el editor y, al cerrarlo, vuelve a las redes. */
@@ -37514,8 +37535,8 @@ function filaDeRedesGrafica(cid, p) {
   const ojo = r.versiones.filter(v => v.estado === 'cambio' || v.estado === 'revisala').length;
   const abrir = pantalla => abrirRedesGrafica(cid, { pantalla, pieza: p.id });
   return [
-    n || r.sitios.length ? h('span', { clase: 'meta versiones-de-red' }, plural(n, 'versión para otra red', 'versiones para otras redes')
-      + (ojo ? ` · ${plural(ojo, 'por revisar', 'por revisar')}` : '')) : null,
+    n ? h('span', { clase: 'meta versiones-de-red' }, plural(n, 'versión para otra red', 'versiones para otras redes')
+      + (ojo ? ` · ${ojo} por revisar` : '')) : null,
     h('div', { clase: 'fila fila-redes' },
       r.sitios.length || n
         ? h('button', { clase: 'mini primario ver-versiones', onclick: () => abrir('versiones') }, 'Ver versiones')
@@ -37654,7 +37675,12 @@ function seccionGraficasDelProyecto(cid) {
     // siempre no puede guardarlo sin perder la versión en capas)
     const enCapas = !!(p.en_capas || p.nacida_en_capas);
     const abrir = () => (enCapas ? abrirEditorCapas(cid, p) : abrirEditorGrafica(cid, p));
-    return h('div', { clase: 'tarjeta-pieza' },
+    if (GRAF.focoAlVolver === p.id && !document.body.classList.contains('ce-abierto')) {
+      // al cerrar las redes, el teclado sigue en la tarjeta de la que se salió
+      GRAF.focoAlVolver = '';
+      setTimeout(() => { const b = document.querySelector(`[data-pieza="${p.id}"] .fila-redes button`); if (b && document.activeElement === document.body) b.focus({ preventScroll: true }); }, 0);
+    }
+    return h('div', { clase: 'tarjeta-pieza', 'data-pieza': p.id },
       h('button', { clase: 'abrir-pieza', title: 'Abrir para cambiarla', onclick: abrir }, img),
       h('b', {}, p.nombre),
       h('span', { clase: 'meta' }, enCapas ? `${p.medida} · en capas` + (p.laminas > 1 ? ` · ${p.laminas} láminas` : '') : p.medida),

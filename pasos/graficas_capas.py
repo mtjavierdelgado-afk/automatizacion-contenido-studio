@@ -380,7 +380,17 @@ def limpiar_red(red):
     return {"de": red["de"], "diseno": red["diseno"], "huella_original": hexa("huella_original"), "huella": hexa("huella"),
             "colocacion": _bool(red.get("colocacion")), "movida": _bool(red.get("movida")), "a_mano": _bool(red.get("a_mano")),
             "estilo": estilo if type(estilo) is int and estilo in G._PL.PLANTILLAS else None,
-            "avisos": [" ".join(str(a)[:400].split())[:240] for a in avisos[:12] if str(a).strip()]}
+            "avisos": [" ".join(str(a)[:400].split())[:240] for a in avisos[:12] if str(a).strip()],
+            **({"aceptado": True} if _bool(red.get("aceptado")) else {})}
+
+
+def _numeros(v):
+    """Los números, siempre igual escritos: 50 y 50.0 son lo mismo."""
+    if isinstance(v, dict):
+        return {k: _numeros(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_numeros(x) for x in v]
+    return round(float(v), 4) + 0.0 if isinstance(v, (int, float)) and not isinstance(v, bool) else v
 
 
 def huella_doc(doc):
@@ -397,7 +407,7 @@ def huella_doc(doc):
             capas.append(c)
         laminas.append({"capas": capas, "alt": lam.get("alt") or ""})
     cuenta = [doc["formato"], doc["colores"], doc["fuente_titulos"], doc["fuente_texto"], laminas]
-    return hashlib.sha256(json.dumps(cuenta, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
+    return hashlib.sha256(json.dumps(_numeros(cuenta), sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
 
 
 # ====================================================================== pintar
@@ -1577,9 +1587,10 @@ def _red_guardada(raiz, cid, pieza_id):
         return None
 
 
-def cambiar_red(raiz, cid, pieza_id, cambio):
+def cambiar_red(raiz, cid, pieza_id, cambio, nombre=None):
     """Cambia SOLO lo que une una versión a su original, sin volver a pintar.
-    `cambio(red) -> red nueva o None` (None: queda suelta). Con el cerrojo."""
+    `cambio(red) -> red nueva o None` (None: queda suelta). Con el cerrojo.
+    `nombre(actual) -> nombre nuevo`, si además se renombra."""
     with G.cerrojo_pieza(cid, pieza_id):
         rutas = _rutas(raiz, cid, pieza_id)
         crudo = G._leer_json(rutas["json"])
@@ -1591,10 +1602,14 @@ def cambiar_red(raiz, cid, pieza_id, cambio):
         origen.pop("red", None)
         if nueva:
             origen["red"] = limpiar_red(nueva)
+        if nombre:
+            crudo["nombre"] = nombre(str(crudo.get("nombre") or ""))
         G._escribir_json(rutas["json"], crudo)
         meta = G.meta_capas(raiz, cid, pieza_id)
         if meta:
             meta.pop("red", None)
+            if nombre:
+                meta["nombre"] = crudo["nombre"]
             if origen.get("red"):
                 meta["red"] = origen["red"]
             G._escribir_json(rutas["meta"], meta)

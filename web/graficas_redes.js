@@ -133,7 +133,12 @@
     const S = P = { opc, cid: opc.cid, raiz, pantalla: que.pantalla || 'elegir', pieza: que.pieza || '', cat: null, datos: null, marcadas: null,
       trabajo: null, version: '', sitio: '', lamina: 0, ver: { app: true, zona: false, corte: false }, imagenes: new Map(), cambio: false,
       plantillas: null, plantilla: que.plantilla || '', usar: {}, guardando: null, cerrada: false, previa: 0 };
-    S.teclas = ev => { if (ev.key === 'Escape' && P === S) { ev.preventDefault(); ev.stopPropagation(); cerrar(); } };
+    S.antes = document.activeElement;
+    S.teclas = ev => {
+      if (P !== S) return;
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); salir(); }
+      encerrar(ev, raiz);
+    };
     document.addEventListener('keydown', S.teclas, true);
     for (const tipo of ['keydown', 'keyup', 'keypress']) raiz.addEventListener(tipo, ev => ev.stopPropagation());
     document.body.appendChild(raiz);
@@ -145,7 +150,7 @@
       if (P !== S) return;
       if (que.version) {
         const v = todas().find(q => q.id === que.version);
-        if (v) { S.pantalla = 'detalle'; S.version = v.diseno; }
+        if (v) { S.pantalla = v.igual_que_original ? 'versiones' : 'detalle'; S.version = v.diseno; }
       }
       if (S.pantalla === 'plantillas') await leerPlantillas();
       if (S.pantalla === 'guardar') await prepararPlantilla();
@@ -158,6 +163,24 @@
     if (S.datos && S.datos.trabajo) seguir(S.datos.trabajo, null);
   }
 
+  /** Tab da la vuelta dentro de la pantalla: no se va a la de detrás. */
+  function encerrar(ev, caja) {
+    if (ev.key !== 'Tab') return;
+    const todos = [...caja.querySelectorAll('button, input, select, textarea, summary, [tabindex="0"]')].filter(n => !n.disabled && n.getClientRects().length);
+    if (!todos.length) return;
+    const i = todos.indexOf(document.activeElement), fin = todos.length - 1;
+    if (!caja.contains(document.activeElement) || (ev.shiftKey ? i <= 0 : i === fin)) {
+      ev.preventDefault();
+      todos[ev.shiftKey ? fin : 0].focus();
+    }
+  }
+
+  /** ¿Hay algo escrito que se perdería? */
+  const hayEscrito = () => !!P && !P.trabajo && ((P.pantalla === 'plantillas' && Object.values(P.usar).some(u => u.tocado))
+    || (P.pantalla === 'guardar' && !!P.guardando && P.guardando.tocado));
+  const sePuedePerder = () => !hayEscrito() || window.confirm('¿Salir y perder lo que has escrito?');
+  const salir = () => { if (sePuedePerder()) cerrar(); };
+
   function cerrar() {
     if (!P) return;
     const S = P;
@@ -168,8 +191,10 @@
     S.raiz.remove();
     document.body.classList.remove('ce-abierto');
     P = null;
-    if (S.trabajo) S.opc.toast('Se sigue haciendo aunque cierres: la verás en la lista al terminar.');
-    if (S.opc.alCerrar) S.opc.alCerrar(S.cambio || !!S.trabajo);
+    if (S.antes && S.antes.isConnected) S.antes.focus({ preventScroll: true });
+    if (S.trabajo) S.opc.toast('Se sigue haciendo aunque cierres: lo verás en la lista al terminar.');
+    if (S.trabajo && S.trabajo.tid) S.opc.vigilar(S.trabajo.tid);
+    if (S.opc.alCerrar) S.opc.alCerrar(S.cambio);
   }
 
   async function leer() {
@@ -216,7 +241,7 @@
     return el('header', { clase: 'gr-cab' },
       atras ? boton('←', 'gr-atras', atras[1], { 'aria-label': atras[0], title: atras[0] }) : null,
       el('div', { clase: 'ce-crece' }, el('h2', { tabindex: '-1' }, titulo), pista ? el('p', { clase: 'gr-pista' }, pista) : null),
-      boton('✕', 'gr-cerrar', cerrar, { 'aria-label': 'Cerrar', title: 'Cerrar (Esc)' }));
+      boton('✕', 'gr-cerrar', salir, { 'aria-label': 'Cerrar', title: 'Cerrar (Esc)' }));
   }
 
   /* ---------------------------------------------------------------- elegir redes */
@@ -246,8 +271,7 @@
           barra(),
           el('div', { clase: 'gr-botones' },
             boton(ocupado ? 'Adaptando…' : (ya ? 'Guardar y poner al día' : 'Adaptar a las redes'), 'ce-primario gr-adaptar', () => adaptar([...S.marcadas]), { disabled: !n || ocupado }),
-            ocupado ? boton('Cancelar', 'gr-cancelar', cancelar, { disabled: S.trabajo.cancelando })
-              : boton('Marcar todas', 'gr-todas', () => { S.cat.sitios.forEach(s => S.marcadas.add(s.id)); pintar(); })))),
+            ocupado ? null : boton('Marcar todas', 'gr-todas', () => { S.cat.sitios.forEach(s => S.marcadas.add(s.id)); pintar(); })))),
     ];
   }
 
@@ -258,7 +282,8 @@
     relleno.style.width = `${T.total ? Math.round((T.hechas + 0.4) / T.total * 100) : 5}%`;
     return el('div', { clase: 'gr-progreso' }, el('div', { clase: 'gr-barra' }, relleno),
       el('p', { clase: 'gr-pista', role: 'status' }, T.cancelando ? 'Parando al acabar esta…'
-        : (T.total ? `${Math.min(T.hechas + 1, T.total)} de ${T.total}${T.nombre ? `: ${T.nombre}` : ''}…` : 'Empezando…')));
+        : (T.total ? `${Math.min(T.hechas + 1, T.total)} de ${T.total}${T.nombre ? `: ${T.nombre}` : ''}…` : 'Empezando…')),
+      boton('Cancelar', 'gr-cancelar', cancelar, { disabled: !T.tid || T.cancelando }));
   }
 
   /** Lanza el trabajo de adaptar. `mas`: {rehacer, opciones}; `despues`: qué pantalla enseñar. */
@@ -269,7 +294,8 @@
     pintar();
     try {
       const r = await S.opc.pedir(S.opc.api(S.cid, `/piezas/${S.pieza}/redes`), { method: 'POST', cuerpo: Object.assign({ sitios }, mas) });
-      if (P === S) S.trabajo = null;
+      if (P !== S) { S.opc.vigilar(r.trabajo); return; }       // se cerró justo al pulsar
+      S.trabajo = null;
       await seguir(r.trabajo, despues, S);
     } catch (e) {
       S.trabajo = null;
@@ -306,7 +332,8 @@
     const r = fin.resultado || {};
     if (fin.estado === 'error' && fin.codigo !== 499) decir(`No se ha podido terminar: ${fin.error}`, true);
     else if (fin.codigo === 499 || r.cancelado) decir('Cancelado. Lo que ya estaba hecho se queda.');
-    else if ((r.fallos || []).length) decir(`No ha salido ${r.fallos.map(f => `${f.nombre}: ${f.error}`).join('; ')}`, true);
+    else if ((r.fallos || []).length) decir(`No ha salido todo. ${r.fallos.map(f => `${f.nombre}: ${f.error}`).join('; ')}`, true);
+    else if ((r.tocadas || []).length) decir(`No he cambiado ${r.tocadas.join(' ni ')}: se acaba de retocar en otra ventana.`, true);
     if (r.id) S.pieza = r.id;
     try {
       if (S.pieza) { S.marcadas = null; await leer(); }
@@ -316,15 +343,23 @@
     }
     if (P !== S) return null;
     const listo = fin.estado === 'listo';
-    if (listo && !(r.fallos || []).length && !despues) decir('Listas. La original sigue igual.');
-    if (despues) despues(listo); else if (S.datos.redes.sitios.length && listo) ir('versiones'); else pintar();
+    const bien = listo && !r.cancelado && !(r.fallos || []).length && !(r.tocadas || []).length;
+    if (bien && !despues) decir('Listas. La original sigue igual.');
+    // solo se cambia de pantalla si se sigue donde se pulsó: lo demás puede tener algo a medio escribir
+    if (despues) despues(bien, listo);
+    else if (S.pantalla === 'elegir' && S.datos.redes.sitios.length && listo) ir('versiones');
+    else if (S.pantalla !== 'guardar') pintar();
     return fin;
   }
 
   function pintarBarra() {
     const vieja = P.raiz.querySelector('.gr-progreso');
     const nueva = barra();
-    if (vieja && nueva) vieja.replaceWith(nueva); else pintar();
+    if (vieja && nueva) {
+      const conFoco = vieja.contains(document.activeElement);
+      vieja.replaceWith(nueva);
+      if (conFoco) nueva.querySelector('button').focus();
+    }
   }
 
   async function cancelar() {
@@ -338,12 +373,15 @@
   /* ---------------------------------------------------------------- las versiones */
 
   function chapa(v) {
-    const [clase, texto] = v ? ESTADO[v.estado] : ['', 'Es la original'];
+    const [clase, texto] = !v ? ['', 'Es la original'] : (v.estado === 'al_dia' && v.aceptado ? ['bien', 'La diste por buena'] : ESTADO[v.estado]);
     return el('span', { clase: `gr-chapa ${clase}` }, texto);
   }
 
   const hayQueActualizar = () => P.datos.redes.versiones.filter(v => v.estado === 'cambio' && !v.retocada).length;
-  const actualizar = () => adaptar(P.datos.redes.sitios, null, () => { decir('Actualizadas. Las que retocaste siguen como las dejaste.'); pintar(); });
+  const actualizar = () => adaptar(P.datos.redes.sitios, null, bien => {
+    if (bien) decir('Actualizadas. Las que retocaste siguen como las dejaste.');
+    if (P.pantalla !== 'guardar') pintar();
+  });
 
   function avisoDeCambio() {
     const viejas = P.datos.redes.versiones.filter(v => v.estado === 'cambio');
@@ -378,7 +416,7 @@
       el('div', { clase: 'gr-botones gr-pie' },
         boton('Descargar por redes', 'ce-primario gr-ir-descargar', () => ir('descargar'), { disabled: !d.redes.sitios.length || !!S.trabajo }),
         boton('Cambiar las redes', 'gr-cambiar', () => { S.marcadas = null; ponerDatos(d); ir('elegir'); }),
-        boton('Editar la original', 'gr-editar-original', () => editar(d.id)),
+        boton('Editar la original', 'gr-editar-original', () => editar(d.id), { disabled: !!S.trabajo }),
         boton('Guardar como plantilla', 'gr-ir-plantilla', irAGuardar)),
     ];
   }
@@ -387,11 +425,11 @@
     const lista = P.datos.redes.sin_usar;
     if (!lista.length) return null;
     return el('section', { clase: 'gr-grupo gr-sin-usar' }, el('h3', {}, 'Sin usar'),
-      el('p', { clase: 'gr-pista' }, 'Desmarcaste su red. No salen en la descarga, pero no se han borrado.'),
+      el('p', { clase: 'gr-pista' }, 'No salen en la descarga, pero no se han borrado.'),
       el('div', { clase: 'gr-tira' }, ...lista.map(v => el('div', { clase: 'gr-version' }, marco(v.diseno, urlDe(v.id, v.sello), v.nombre),
-        el('span', {}, v.nombre),
+        el('span', {}, v.nombre, el('small', {}, v.igual_que_original ? 'Tu original ya tiene este tamaño' : 'Desmarcaste su red')),
         el('div', { clase: 'gr-botones' },
-          boton('Volver a usar', 'gr-volver-a-usar', () => adaptar(P.datos.redes.sitios.concat(P.cat.sitios.filter(s => s.diseno === v.diseno).map(s => s.id))), { disabled: !!P.trabajo }),
+          v.igual_que_original ? boton('Usar como gráfica aparte', 'gr-aparte', () => editar(v.id, true), { disabled: !!P.trabajo }) : boton('Volver a usar', 'gr-volver-a-usar', () => adaptar(P.datos.redes.sitios.concat(P.cat.sitios.filter(s => s.diseno === v.diseno).map(s => s.id))), { disabled: !!P.trabajo }),
           boton('Borrar', 'ce-peligro gr-borrar-version', () => borrarVersion(v), { disabled: !!P.trabajo }))))));
   }
 
@@ -420,7 +458,7 @@
 
   function detalle() {
     const S = P, d = S.datos, diseno = S.version, f = formatoDe(diseno);
-    const v = versionDe(diseno) || d.redes.sin_usar.find(q => q.diseno === diseno) || null;
+    const v = esOriginal(diseno) ? null : versionDe(diseno) || d.redes.sin_usar.find(q => q.diseno === diseno) || null;
     if (!v && !esOriginal(diseno)) { S.pantalla = 'versiones'; return versiones(); }
     const s = sitio(S.sitio) || S.cat.sitios.find(q => q.diseno === diseno && d.redes.sitios.includes(q.id)) || S.cat.sitios.find(q => q.diseno === diseno);
     const pieza = v || { id: d.id, sello: `${d.sello}-${d.cambiada}`, laminas: d.laminas };
@@ -448,7 +486,7 @@
             el('span', {}, `${S.lamina + 1} de ${total}`),
             boton('→', '', () => { S.lamina += 1; pintar(); }, { id: 'gr-sigue', 'aria-label': 'Imagen siguiente', disabled: S.lamina === total - 1 })) : null),
         el('section', { clase: 'gr-panel' }, v ? panelVersion(v) : [chapa(null), el('p', {}, 'Este sitio usa tu gráfica tal cual: no hace falta otra versión.'),
-          boton('Editar la original', 'gr-editar-original', () => editar(d.id))], barra())),
+          boton('Editar la original', 'gr-editar-original', () => editar(d.id), { disabled: !!S.trabajo })], barra())),
     ];
   }
 
@@ -462,13 +500,18 @@
   async function aceptar(v, dicho) {
     const S = P;
     try {
-      const r = await S.opc.pedir(api(`/piezas/${v.id}/redes/aceptar`), { method: 'POST' });
+      const r = await S.opc.pedir(api(`/piezas/${v.id}/redes/aceptar`), { method: 'POST', cuerpo: { huella: S.datos.redes.huella } });
       if (P !== S) return;
       S.cambio = true;
       ponerDatos(r);
       decir(dicho);
       pintar();
-    } catch (e) { if (P === S) decir(e.message, true); }
+    } catch (e) {
+      if (P !== S) return;
+      decir(e.message, true);
+      if (e.status !== 409) return;
+      try { await leer(); if (P === S) pintar(); } catch (_) { /* ya se ha dicho */ }
+    }
   }
 
   function panelVersion(v) {
@@ -485,6 +528,8 @@
     if (v.avisos.length) {
       uno.push(el('div', { clase: 'gr-nota ojo gr-avisos' }, el('ul', {}, ...v.avisos.map(a => el('li', {}, a))),
         v.estado === 'revisala' ? boton('Está bien así', 'gr-esta-bien', () => aceptar(v, 'Vale, se queda así.'), { disabled: ocupado }) : null));
+    } else if (v.estado === 'al_dia' && v.aceptado) {
+      uno.push(el('p', { clase: 'gr-nota' }, 'Tenía avisos y la diste por buena. Si cambias la original, se vuelve a mirar.'));
     } else if (v.estado === 'al_dia') {
       uno.push(el('p', { clase: 'gr-nota bien' }, 'Los textos caben, no se pisan y nada queda debajo de la app.'));
     }
@@ -506,6 +551,7 @@
       v.laminas > 1 ? null : boton('Descargar JPG', 'gr-jpg', () => S.opc.descargar({ id: v.id, laminas: 1 }, 'jpg')),
       boton('Duplicarla aparte', 'gr-duplicar', () => editar(v.id, true), { disabled: ocupado, title: 'Una gráfica nueva y suelta a partir de esta versión' })));
     uno.push(el('p', { clase: 'gr-pista' }, 'Los retoques son solo de esta versión. Para cambiarlas todas, edita la original.'));
+    if (v.diseno === 'red_tiktok') uno.push(el('p', { clase: 'gr-pista' }, 'TikTok no publica qué tapa: estas son las medidas más prudentes. En anuncios tapa más.'));
     return uno;
   }
   const nombreEstilo = n => (P.opc.catalogo.plantillas.find(p => p.n === n) || {}).nombre || `Estilo ${n}`;
@@ -597,14 +643,14 @@
       el('input', { type: 'checkbox', id, checked: puesta, onchange: ev => { alCambiar(ev.target.checked); mira(); } }), el('span', {}, texto));
     mira();
     return [
-      cabecera('Guardar como plantilla', 'Marca lo que cambiarás cada vez. Lo demás se queda fijo.', d.redes.sitios.length ? ['Volver a las versiones', () => ir('versiones')] : null),
+      cabecera('Guardar como plantilla', 'Marca lo que cambiarás cada vez. Lo demás se queda fijo.', d.redes.sitios.length ? ['Volver a las versiones', () => { if (sePuedePerder()) ir('versiones'); }] : null),
       el('div', { clase: 'gr-dos' },
         el('section', { clase: 'gr-panel gr-la-original' }, marco(d.redes.diseno_original, urlDe(d.id, `${d.sello}-${d.cambiada}`), d.nombre)),
         el('section', { clase: 'gr-panel' },
-          el('label', { clase: 'gr-campo' }, el('span', {}, 'Nombre'), el('input', { type: 'text', id: 'gr-nombre', maxlength: '60', value: g.nombre, oninput: ev => { g.nombre = ev.target.value; mira(); } })),
+          el('label', { clase: 'gr-campo' }, el('span', {}, 'Nombre'), el('input', { type: 'text', id: 'gr-nombre', maxlength: '60', value: g.nombre, oninput: ev => { g.tocado = true; g.nombre = ev.target.value; mira(); } })),
           el('div', { clase: 'gr-lista-casillas' }, ...g.textos.map(t => casilla(`gr-t-${t.clave.replace(':', '-')}`,
-            (g.laminas > 1 ? `Imagen ${t.lamina + 1}: ` : '') + `«${corto(t.txt)}»`, g.cambian.has(t.clave), si => g.cambian[si ? 'add' : 'delete'](t.clave))),
-          g.conFoto ? casilla('gr-la-foto', 'La foto', g.foto, si => { g.foto = si; }) : null),
+            (g.laminas > 1 ? `Imagen ${t.lamina + 1}: ` : '') + `«${corto(t.txt)}»`, g.cambian.has(t.clave), si => { g.tocado = true; g.cambian[si ? 'add' : 'delete'](t.clave); })),
+          g.conFoto ? casilla('gr-la-foto', 'La foto', g.foto, si => { g.tocado = true; g.foto = si; }) : null),
           el('p', { clase: 'gr-pista' }, 'Hace falta un nombre y algo que cambie. Guarda también lo que retocaste en cada red.'),
           el('div', { clase: 'gr-botones' }, bien, boton('Cancelar', '', () => (d.redes.sitios.length ? ir('versiones') : cerrar()))))),
     ];
@@ -662,7 +708,7 @@
       el('div', { clase: 'gr-dos gr-dos-ancho' },
         el('section', { clase: 'gr-panel' }, ...campos, p.foto ? fotoDePlantilla(p, u, tocar) : null,
           p.fijos.length || !p.foto ? el('p', { clase: 'gr-pista' }, `Se queda fijo: ${p.fijos.map(t => `«${corto(t)}»`).concat(p.foto ? [] : ['la imagen']).join(', ')}.`) : null,
-          falta, barra(), el('div', { clase: 'gr-botones' }, crearTodo, crear, ocupado ? boton('Cancelar', 'gr-cancelar', cancelar) : null),
+          falta, barra(), el('div', { clase: 'gr-botones' }, crearTodo, crear),
           el('div', { clase: 'gr-botones gr-gestion' }, boton('Cambiar el nombre', 'gr-renombrar', () => renombrar(p), { disabled: ocupado }), boton('Borrar esta plantilla', 'ce-peligro gr-borrar-plantilla', () => borrarPlantilla(p), { disabled: ocupado }))),
         el('section', { clase: 'gr-panel' }, el('h3', {}, 'Así sale en cada red'), el('div', { clase: 'gr-tira gr-previas', id: 'gr-previas' }, ...disenosDePrevia(p).map(d => cajaPrevia(p, u, d))),
           el('p', { clase: 'gr-pista' }, 'Lo que retocaste en cada red al guardarla se respeta. Si aquí cambias la foto o su encuadre, vale para todas.'))),
@@ -778,10 +824,15 @@
     S.pieza = '';
     try {
       const r = await S.opc.pedir(api(`/plantillas/${p.id}/crear`), { method: 'POST', cuerpo: { textos: u.textos, foto: u.foto, encuadre: u.encuadre, sitios } });
-      await seguir(r.trabajo, listo => {
+      if (P !== S) { S.opc.vigilar(r.trabajo); return; }
+      await seguir(r.trabajo, (bien, listo) => {
         if (!S.pieza) { pintar(); return; }
         delete S.usar[p.id];
-        if (sitios.length) { decir('Creada, con sus versiones.'); ir('versiones'); return; }
+        if (sitios.length) {
+          if (bien) decir('Creada, con sus versiones.'); else decir('Tu gráfica está creada, pero faltan versiones: pulsa «Hacerlas».', true);
+          ir('versiones');
+          return;
+        }
         if (listo) { decir('Creada: está en tus gráficas.'); editar(S.pieza); }
       }, S);
     } catch (e) {
@@ -808,8 +859,9 @@
   /** -> 'soltar', 'borrar' o '' (cancelar). */
   function preguntarBorrar(nombre, cuantas) {
     return new Promise(ok => {
-      const fin = que => { document.removeEventListener('keydown', teclas, true); capa.remove(); ok(que); };
-      const teclas = ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); fin(''); } };
+      const fin = que => { document.removeEventListener('keydown', teclas, true); capa.remove(); if (antes && antes.isConnected) antes.focus({ preventScroll: true }); ok(que); };
+      const antes = document.activeElement;
+      const teclas = ev => { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); fin(''); } encerrar(ev, capa); };
       const capa = el('div', { clase: 'ce-modal gr-borrar', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Borrar ${nombre}` },
         el('div', { clase: 'ce-modal-cuerpo' }, el('h2', {}, `¿Borrar «${nombre}»?`),
           el('p', {}, `Tiene ${plural(cuantas, 'versión para otra red', 'versiones para otras redes')}. No se puede deshacer.`),

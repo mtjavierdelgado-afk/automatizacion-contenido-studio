@@ -180,7 +180,9 @@ def guardado(carpeta):
     ok(_foto_de_carpeta(G._carpeta_pieza(raiz, CID, v["h916"]["id"])) == retocada, "y la retocada queda byte a byte")
     ok(_versiones(raiz, pid)["red_tiktok"]["id"] == v["red_tiktok"]["id"], "la misma pieza, puesta al día (no una copia)")
     ok("abrace" in json.dumps(C.leer(raiz, CID, v["red_tiktok"]["id"])[1], ensure_ascii=False), "con el texto nuevo")
-    R.aceptar(raiz, CID, v["h916"]["id"], x)
+    falla("«Mantener la mía» sin haber visto la original de ahora no vale", lambda: R.aceptar(raiz, CID, v["h916"]["id"], x, "0" * 32),
+          dice="vuelto a cambiar")
+    R.aceptar(raiz, CID, v["h916"]["id"], x, R.estado_de(raiz, CID, pid)["redes"]["huella"])
     ok(_versiones(raiz, pid)["h916"]["estado"] == R.RETOCADA, "«Mantener la mía» quita el aviso")
     doc = C.leer(raiz, CID, v["h916"]["id"])[1]
     ok(_capa(doc, "titulo")["color"].upper() == "#FF0000", "sin tocar el dibujo")
@@ -363,6 +365,102 @@ def descarga(carpeta):
         os.unlink(ruta)
 
 
+# ================================================================ a la vez, y fallos a medias
+
+def a_la_vez(carpeta):
+    """Lo que encontró el árbitro el 22-12-2026: nada de esto puede volver."""
+    print("a la vez: retocar, borrar o fallar mientras se pone al día")
+    raiz = os.path.join(carpeta, "a_la_vez")
+    os.makedirs(raiz)
+    x = contexto(raiz)
+    foto = _foto(raiz, (40, 60, 80))
+    pid = publicacion(raiz, foto)
+    sitios = ["ig_publicacion", "ig_historia", "tt_fotos"]
+    R.adaptar(raiz, CID, pid, sitios, x)
+    v = _versiones(raiz, pid)
+    titular = lambda d: _capa(C.leer(raiz, CID, v[d]["id"])[1], "titulo")["txt"]     # noqa: E731
+    otro = lambda t: _cambiar(raiz, pid, lambda d: _capa(d, "titulo").update(txt=t))  # noqa: E731
+
+    otro("Nuevo titular")
+    retoca = lambda h, _t, _n: h == 0 and _cambiar(raiz, v["red_tiktok"]["id"], lambda d: _capa(d, "titulo").update(txt="MI RETOQUE"))  # noqa: E731
+    r = R.adaptar(raiz, CID, pid, sitios, x, avisar=retoca)
+    ok(titular("red_tiktok") == "MI RETOQUE" and r["tocadas"] == ["TikTok"] and r["hechas"] == ["h916"],
+       f"retocada mientras se actualiza: no se pisa y se dice ({r})")
+
+    guardar, veces = C.guardar, []
+
+    def entre_medias(*a, **k):
+        # justo antes de escribir la versión, otra ventana la guarda
+        if len(a) > 3 and a[3] == v["h916"]["id"] and k.get("red") and not veces:
+            veces.append(1)
+            _cambiar(raiz, v["h916"]["id"], lambda d: _capa(d, "titulo").update(txt="OTRA VENTANA"))
+        return guardar(*a, **k)
+    otro("Titular tres")
+    C.guardar = entre_medias
+    try:
+        r = R.adaptar(raiz, CID, pid, sitios, x, rehacer=["h916"])
+    finally:
+        C.guardar = guardar
+    ok(titular("h916") == "OTRA VENTANA" and r["tocadas"] == ["Historias"], f"ni guardada en el último momento ({r})")
+    R.adaptar(raiz, CID, pid, sitios, x, rehacer=["h916", "red_tiktok"])
+    ok(titular("h916") == "Titular tres", "pedir «Rehacerla» sí la rehace")
+
+    otro("Titular cuatro")
+    falla("«Está bien así» no da por buena una versión vieja", lambda: R.aceptar(raiz, CID, v["h916"]["id"], x), dice="actualiza")
+    ok(_versiones(raiz, pid)["h916"]["estado"] == R.CAMBIO, "y sigue pidiendo ponerse al día")
+
+    adaptar_doc = R.adaptar_doc
+
+    def se_rompe(p, original, d, *a, **k):
+        if d == "h916":
+            raise RuntimeError("el navegador se ha cerrado")
+        return adaptar_doc(p, original, d, *a, **k)
+    R.adaptar_doc = se_rompe
+    try:
+        r = R.adaptar(raiz, CID, pid, sitios, x)
+    finally:
+        R.adaptar_doc = adaptar_doc
+    ok(r["hechas"] == ["red_tiktok"] and [f["nombre"] for f in r["fallos"]] == ["Historias"] and "navegador" not in r["fallos"][0]["error"],
+       f"si el navegador falla en una, las demás salen ({r})")
+
+    borradas = []
+
+    def se_borra(*a, **k):
+        if len(a) > 3 and a[3] == v["h916"]["id"] and not borradas:
+            borradas.append(R.borrar(raiz, CID, v["h916"]["id"]))
+        return guardar(*a, **k)
+    otro("Titular cinco")
+    C.guardar = se_borra
+    try:
+        r = R.adaptar(raiz, CID, pid, sitios, x)
+    finally:
+        C.guardar = guardar
+    ok(r["hechas"] == ["red_tiktok"] and not r["fallos"] and "h916" not in _versiones(raiz, pid), f"borrar una mientras se rehace no para las demás ({r})")
+
+    print("  la original cambia de tamaño")
+    p2 = publicacion(raiz, foto, "Formato")
+    _cambiar(raiz, p2, lambda d: d.update(formato="c11"))
+    R.adaptar(raiz, CID, p2, sitios, x)
+    suya = _versiones(raiz, p2)["v45"]
+    _cambiar(raiz, suya["id"], lambda d: _capa(d, "titulo").update(txt="RETOCADA"))
+    _cambiar(raiz, p2, lambda d: d.update(formato="v45", nombre="Nombre nuevo"))
+    redes = R.estado_de(raiz, CID, p2)["redes"]
+    ok([(q["id"], q["igual_que_original"]) for q in redes["sin_usar"]] == [(suya["id"], True)], "su versión de ese tamaño queda en «Sin usar», no desaparece")
+    R.borrar(raiz, CID, p2)
+    suelta = next(p for p in G.listar_piezas(raiz, CID) if p["id"] == suya["id"])
+    ok(not suelta.get("red") and suelta["nombre"] == "Nombre nuevo · Publicación", f"y al borrar solo la original, lleva su nombre de hoy ({suelta['nombre']})")
+
+    c = carrusel(raiz, foto)
+    R.adaptar(raiz, CID, c, ["ig_reel", "tt_fotos"], x)
+    ruta, _n = R.zip_redes(raiz, CID, c)
+    try:
+        with zipfile.ZipFile(ruta) as z:
+            alt, leeme = (z.read(next(n for n in z.namelist() if q in n)).decode("utf-8-sig") for q in ("alternativos", "LEEME"))
+    finally:
+        os.unlink(ruta)
+    ok(alt.count("Imagen ") == 3 and "3 imágenes" in leeme, f"los textos alternativos de las 3 imágenes, aunque la primera carpeta sea una portada ({alt})")
+
+
 # ================================================================ por la API
 
 def por_la_api(carpeta):
@@ -402,6 +500,9 @@ def por_la_api(carpeta):
         ok(r2.status_code == 409, f"dos a la vez sobre la misma, no ({r2.status_code})")
         e = esperar(r.json()["trabajo"])
         ok(e.get("estado") == "listo" and len(e["resultado"]["hechas"]) == 5, f"y acaba ({e})")
+        recien = requests.get(f"{url}/piezas/{pid}/redes", timeout=30).json()
+        ok(all(q["estado"] in ("al_dia", "revisala") for q in recien["redes"]["versiones"]) and recien["trabajo"] == "",
+           f"recién hechas están al día, también si el documento llegó con huecos ({[q['estado'] for q in recien['redes']['versiones']]})")
         piezas = requests.get(url + "/piezas", timeout=30).json()["piezas"]
         ok(len(piezas) == 6 and sum(1 for p in piezas if p.get("red")) == 5, "la lista trae las versiones con su original")
         z = requests.get(f"{url}/piezas/{pid}/redes.zip", timeout=60)
@@ -417,7 +518,7 @@ def por_la_api(carpeta):
         e = esperar(r.json()["trabajo"])
         ok(e["resultado"]["hechas"] == ["red_miniatura"], f"«Ponerle un estilo» rehace solo esa ({e})")
         r = requests.post(f"{url}/piezas/{v['id']}/redes/aceptar", timeout=30)
-        ok(r.status_code == 200 and all(q["estado"] != "revisala" for q in r.json()["redes"]["versiones"] if q["id"] == v["id"]), "«Está bien así»")
+        ok(r.status_code == 200 and all(q["estado"] != "revisala" and q["aceptado"] for q in r.json()["redes"]["versiones"] if q["id"] == v["id"]), "«Está bien así»")
         r = requests.post(f"{url}/piezas/{pid}/redes", json={"sitios": TODOS, "rehacer": list(G.DISENOS_RED)}, timeout=30)
         c = requests.delete(f"{url}/redes/trabajo/{r.json()['trabajo']}", timeout=30)
         e = esperar(r.json()["trabajo"])
@@ -425,6 +526,9 @@ def por_la_api(carpeta):
 
         t = requests.get(f"{url}/piezas/{pid}/textos", timeout=30).json()
         clave = next(q["clave"] for q in t["textos"] if q["titular"])
+        for malo in ({"cambian": 5, "nombre": "x"}, {"cambian": [clave], "nombre": ["x"]}):
+            r = requests.post(url + "/plantillas", json=dict(malo, pieza=pid), timeout=30)
+            ok(r.status_code == 400, f"una plantilla mal pedida es un 400 ({malo}: {r.status_code})")
         r = requests.post(url + "/plantillas", json={"pieza": pid, "nombre": "Consejo", "cambian": [clave]}, timeout=30)
         ok(r.status_code == 201, f"guardar como plantilla ({r.text[:200]})")
         tid = r.json()["id"]
@@ -450,7 +554,7 @@ def por_la_api(carpeta):
 
 
 PARTES = {"siempre": de_siempre, "guardado": guardado, "borrados": borrados, "sin_capas": sin_capas, "plantillas": plantillas,
-          "descarga": descarga, "api": por_la_api}
+          "descarga": descarga, "a_la_vez": a_la_vez, "api": por_la_api}
 
 
 def main():

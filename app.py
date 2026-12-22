@@ -27214,7 +27214,11 @@ def _guardar_capas(cid, pieza_id, peticion, cuerpo):
     with _CERROJO_TRABAJOS_CAPAS:
         for tid in [t for t, v in _TRABAJOS_CAPAS.items() if v["fin"] and ahora - v["fin"] > _VIDA_TRABAJO_CAPAS]:
             del _TRABAJOS_CAPAS[tid]
-        if pieza_id and any(v["cid"] == cid and v["pieza"] == pieza_id and not v["fin"] for v in _TRABAJOS_CAPAS.values()):
+        en_marcha = [v for v in _TRABAJOS_CAPAS.values() if pieza_id and v["cid"] == cid and v["pieza"] == pieza_id and not v["fin"]]
+        if any(v.get("redes") for v in en_marcha):
+            # no es un conflicto (409): basta con esperar, y así lo dice el editor
+            raise ErrorApi(423, "se está adaptando a las redes: espera unos segundos y vuelve a pulsar «Guardar». Tus cambios siguen aquí")
+        if en_marcha:
             raise ErrorApi(409, "esta pieza ya se está guardando: espera a que termine")
         tid = secrets.token_hex(8)
         trabajo = {"id": tid, "cid": cid, "pieza": pieza_id or "", "estado": "pintando", "hechas": 0,
@@ -27946,11 +27950,12 @@ def graficas_redes_cancelar(cid: str, tid: str, peticion: Request):
 
 
 @app.post("/api/graficas/{cid}/piezas/{pieza_id}/redes/aceptar")
-def graficas_redes_aceptar(cid: str, pieza_id: str, peticion: Request):
+def graficas_redes_aceptar(cid: str, pieza_id: str, peticion: Request, cuerpo: dict = Body(default=None)):
     """«Mantener la mía» y «Está bien así», sobre una versión: quita su aviso
-    hasta el próximo cambio de la original. No toca el dibujo."""
+    hasta el próximo cambio de la original. No toca el dibujo. {huella}: la de la
+    original que se estaba viendo (`redes.huella`); si ya es otra, 409."""
     R, _M, raiz, x = _contexto_redes(cid, peticion)
-    return _por_capas(R.aceptar, raiz, cid, pieza_id, x)
+    return _por_capas(R.aceptar, raiz, cid, pieza_id, x, str((cuerpo or {}).get("huella") or ""))
 
 
 @app.get("/api/graficas/{cid}/piezas/{pieza_id}/redes.zip")
@@ -28046,6 +28051,9 @@ def graficas_crear_con_plantilla(cid: str, tid: str, peticion: Request, cuerpo: 
                 hecho = R.adaptar(raiz, cid, pid, sitios, x, lambda h, t, n: avisar(1 + h, 1 + t, n), sigue)
             except R.Cancelado:
                 hecho["cancelado"] = True                   # la gráfica ya está guardada: no se pierde
+            except Exception as fallo:                      # noqa: BLE001
+                hecho["fallos"] = [{"diseno": "", "nombre": "las versiones", "error": str(fallo) if isinstance(fallo, G.ErrorGraficas)
+                                    else "han fallado al pintarlas; vuelve a intentarlo"}]
         return dict(hecho, id=pid, avisos=avisos)
     return _trabajo_de_redes(cid, None, total, hacer)
 

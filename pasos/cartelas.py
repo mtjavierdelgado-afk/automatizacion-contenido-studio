@@ -1838,10 +1838,12 @@ def _cuerpo(plantilla, datos, colores, diseno, duracion, animado=True, semilla=0
         salto = int(tam * 1.2)
         arriba = cy - (salto * len(lineas)) // 2 + tam
         if datos.get("antetitulo"):
-            piezas.append(_text(cx, arriba - tam - 56,
-                                _mayus(datos["antetitulo"], diseno), 34,
-                                colores["tenue"], diseno, negrita=False,
-                                espaciado=10, anclaje="middle"))
+            # «Parte 2 de 5» se lee en un movil (22-12, arbitro: a 34 px, fino
+            # y tenue se perdia; mas grande, con peso y en el color de la linea).
+            piezas.append(_text(cx, arriba - tam - 64,
+                                _mayus(datos["antetitulo"], diseno), 50,
+                                colores["linea"], diseno, negrita=True,
+                                espaciado=6, anclaje="middle"))
         svg, t = _escrito(cx, arriba, lineas, tam, colores["texto"], diseno,
                           t + 0.2, paso, espaciado=-1, anclaje="middle",
                           animado=animado, interlineado=1.2, registro=registro)

@@ -23,3 +23,5 @@
 - En «La portada de capítulo», el número gigante del fondo va abajo a la
   derecha y algo más pequeño, en vez de quedar justo detrás del título, donde
   el «3» y el «5» se mezclaban con las letras. En vertical sigue centrado.
+
+**«Parte 2 de 5» se lee en el móvil.** En el rótulo de capítulo, la línea de arriba es más grande, con más peso y en el color de la raya, para que se lea también en una pantalla pequeña.

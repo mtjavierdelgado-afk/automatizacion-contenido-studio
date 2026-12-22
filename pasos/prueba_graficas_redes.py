@@ -477,6 +477,24 @@ def a_la_vez(carpeta):
     ok(alt.count("Imagen ") == 3 and "3 imágenes" in leeme, f"los textos alternativos de las 3 imágenes, aunque la primera carpeta sea una portada ({alt})")
 
 
+# ================================================================ titulares larguísimos
+
+def largos(carpeta):
+    print("un titular larguísimo: lo que queda mal se dice")
+    raiz = os.path.join(carpeta, "largos")
+    os.makedirs(raiz)
+    x, foto = contexto(raiz), _foto(raiz, (40, 60, 80))
+    titular = "Los cinco errores más caros al reformar tu sala y cómo evitarlos todos"
+    largo, corto = (C.leer(raiz, CID, publicacion(raiz, foto, t, 6))[1] for t in (titular, "Sala nueva"))
+    avisos = [G._con_turno(lambda p, d=d: R.adaptar_doc(p, d, "red_portada", x))["avisos"] for d in (largo, corto)]
+    ok(any("La foto casi no se ve" in a for a in avisos[0]) and not avisos[1], f"si el texto se come la foto, se avisa; con uno corto, no ({avisos})")
+    doc = C.leer(raiz, CID, publicacion(raiz, foto, titular, 7))[1]
+    _a, cruces = G._con_turno(lambda p: R.revisar(p, doc, x))
+    pisa = lambda antes: any("pisa el borde" in a for a in G._con_turno(lambda p: R.revisar(p, doc, x, antes))[0])   # noqa: E731
+    ok(cruces and not pisa(cruces), f"lo que ya pisaba igual en la original no se repite ({cruces})")
+    ok(pisa({k: v - 0.2 for k, v in cruces.items()}), "si aquí pisa bastante más, sí")
+
+
 # ================================================================ el Kit cambia
 
 def _colores_en(jpg):
@@ -560,6 +578,33 @@ def el_kit(carpeta):
     for quien, cual in (("en capas", pid), ("de siempre", oculta)):
         redes = R.estado_de(raiz, CID, cual, dos)["redes"]
         ok(not redes["original_antigua"] and all(v["estado"] in (R.AL_DIA, R.REVISA) for v in redes["versiones"]), f"{quien}: sigue todo al día")
+
+    print("  la original no lleva logo, pero su versión sí")
+    Image.new("RGB", (400, 200), (255, 0, 0)).save(logo)
+    capas = [{"tipo": "forma", "id": "f1", "x": 0, "y": 0, "w": 100, "h": 100, "relleno": {"color": "kit:oscuro"}},
+             {"tipo": "texto", "id": "t1", "rol": "", "x": 10, "y": 20, "w": 80, "h": 20, "tam": 8, "txt": "Luz", "color": "kit:claro"}]
+    p4 = C.guardar(raiz, CID, C.limpiar_doc({"version": 2, "formato": "v45", "nombre": "A mano", "laminas": [{"capas": capas}]}), None, logo, logo)["id"]
+    R.adaptar(raiz, CID, p4, sitios, con_logo())
+    R.adaptar(raiz, CID, p4, sitios, con_logo(), rehacer=["red_tiktok"], opciones={"red_tiktok": {"estilo": 2}})
+    de = lambda d: next(v for v in R.estado_de(raiz, CID, p4, dos)["redes"]["versiones"] if v["diseno"] == d)   # noqa: E731
+    ok(C.lleva_logo(C.leer(raiz, CID, de("red_tiktok")["id"])[1]) and de("red_tiktok")["estado"] in (R.AL_DIA, R.REVISA), "el estilo le pone el logo")
+    Image.new("RGB", (400, 200), (0, 255, 0)).save(logo)
+    ok(de("red_tiktok")["estado"] == R.CAMBIO and de("h916")["estado"] in (R.AL_DIA, R.REVISA), "con otro logo, solo ella pide ponerse al día")
+    falla("y no se da por buena sin actualizar", lambda: R.aceptar(raiz, CID, de("red_tiktok")["id"], con_logo()), dice="actualiza")
+    r = R.adaptar(raiz, CID, p4, sitios, con_logo())
+    ok(r["hechas"] == ["red_tiktok"] and de("red_tiktok")["estado"] in (R.AL_DIA, R.REVISA) and _del_zip(raiz, p4)["TikTok/fotos"]["verde"],
+       f"«Actualizar» la rehace con el logo nuevo ({r})")
+    _cambiar_con = lambda vid, fn: (lambda d: (fn(d), C.guardar(raiz, CID, d, vid, logo, logo)))(C.leer(raiz, CID, vid)[1])   # noqa: E731
+    _cambiar_con(de("red_tiktok")["id"], lambda d: _capa(d, "titulo").update(txt="Retocada"))
+    vio = R.estado_de(raiz, CID, p4, dos)["redes"]["huella"]
+    Image.new("RGB", (400, 200), (255, 0, 0)).save(logo)
+    ok(de("red_tiktok")["estado"] == R.CAMBIO and de("red_tiktok")["retocada"], "retocada: también avisa")
+    ok(R.adaptar(raiz, CID, p4, sitios, con_logo())["hechas"] == [], "y no se rehace sola")
+    falla("«Mantener la mía» sin haber visto el logo nuevo no vale", lambda: R.aceptar(raiz, CID, de("red_tiktok")["id"], con_logo(), vio), dice="vuelto a cambiar")
+    R.aceptar(raiz, CID, de("red_tiktok")["id"], con_logo(), R.estado_de(raiz, CID, p4, dos)["redes"]["huella"])
+    ok(de("red_tiktok")["estado"] == R.RETOCADA, "habiéndolo visto, el aviso se va")
+    Image.new("RGB", (400, 200), (0, 0, 255)).save(logo)
+    ok(de("red_tiktok")["estado"] == R.CAMBIO, "hasta el próximo cambio")
 
     print("  las de siempre sin sitio para el logo, y guardadas a la vez que se repintan")
     sin_sitio = [n for n in PL.PLANTILLAS if not G.pone_logo({"plantilla": n})]
@@ -690,7 +735,7 @@ def por_la_api(carpeta):
 
 
 PARTES = {"siempre": de_siempre, "guardado": guardado, "borrados": borrados, "sin_capas": sin_capas, "plantillas": plantillas,
-          "descarga": descarga, "a_la_vez": a_la_vez, "el_kit": el_kit, "api": por_la_api}
+          "descarga": descarga, "a_la_vez": a_la_vez, "el_kit": el_kit, "largos": largos, "api": por_la_api}
 
 
 def main():

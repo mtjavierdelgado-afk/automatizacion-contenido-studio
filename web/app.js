@@ -6187,7 +6187,10 @@ function pintarLight() {
     pintarLightAhora();
   } finally {
     const nuevo = bajado && document.querySelector('.cajon-proyecto');
-    if (nuevo && nuevo !== cajon && nuevo.getAttribute('aria-label') === bajado.de) nuevo.scrollTop = bajado.y;
+    if (nuevo && nuevo !== cajon && nuevo.getAttribute('aria-label') === bajado.de) {
+      nuevo.querySelectorAll('textarea').forEach(autoajustarArea);   // con su alto de verdad, o no llega a bajar tanto
+      nuevo.scrollTop = bajado.y;
+    }
     devolverFoco(foco);
     devolverScroll('panel', claveScrollCrear);
   }
@@ -37299,7 +37302,6 @@ function panelKitDeMarca(cliente) {
           const r = await pedir(apiGraficas(cid, '/kit'), { method: 'PUT', cuerpo: b });
           GRAF.kits[cid] = r.kit;
           GRAF.borradorKit = null;
-          pinta();
           GRAF.piezas[cid] = undefined;                     // «por revisar» de las tarjetas depende del Kit
           pintarLight();
           toast('Kit de marca guardado');

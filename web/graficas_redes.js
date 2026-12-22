@@ -533,7 +533,7 @@
     const S = P, ocupado = !!S.trabajo;
     const uno = [chapa(v)];
     if (v.estado === 'cambio' && v.retocada) {
-      uno.push(el('div', { clase: 'gr-nota ojo' }, el('p', {}, 'Cambiaste la original y esta la habías retocado. No se pisa sola. Si la rehaces, pierdes tus retoques.'),
+      uno.push(el('div', { clase: 'gr-nota ojo' }, el('p', {}, 'Cambiaste la original (o el Kit) y esta la habías retocado. No se pisa sola. Si la rehaces, pierdes tus retoques.'),
         el('div', { clase: 'gr-botones' }, boton('Mantener la mía', 'gr-mantener', () => aceptar(v, 'Se queda como la dejaste.'), { disabled: ocupado }),
           boton('Rehacerla', 'gr-rehacer', () => rehacer(v), { disabled: ocupado }))));
     } else if (v.estado === 'cambio') {
@@ -546,7 +546,7 @@
     } else if (v.estado === 'al_dia' && v.aceptado) {
       uno.push(el('p', { clase: 'gr-nota' }, 'Tenía avisos y la diste por buena. Si cambias la original, se vuelve a mirar.'));
     } else if (v.estado === 'al_dia') {
-      uno.push(el('p', { clase: 'gr-nota bien' }, 'Los textos caben, no se pisan y nada queda debajo de la app.'));
+      uno.push(el('p', { clase: 'gr-nota bien' }, 'Los textos caben y nada queda debajo de la app. Si algo se pisa, ya era así en tu original.'));
     }
     if (v.movida) {
       uno.push(el('div', { clase: 'gr-nota' }, el('p', {}, v.colocacion ? 'Lleva tu colocación: todo junto y a la misma escala.' : 'En la original moviste textos a mano. Aquí uso la colocación del estilo.'),

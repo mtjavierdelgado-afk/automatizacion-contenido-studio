@@ -157,8 +157,8 @@ def _color_de(c):
 
 
 def _cruces(capas, cajas, f, colores):
-    """Lo que tapa o cruza un texto: {(texto, con qué): frase}. Una línea que
-    pasa por debajo solo cuenta si la letra no se lee sobre ella."""
+    """Lo que tapa o cruza un texto: {(texto, con qué): (frase, qué parte de 0 a 1)}.
+    Una línea que pasa por debajo solo cuenta si la letra no se lee sobre ella."""
     orden = {c["id"]: n for n, c in enumerate(capas)}
     por_id = {c["id"]: c for c in capas}
     salida = {}
@@ -177,7 +177,7 @@ def _cruces(capas, cajas, f, colores):
             encima = orden[o["id"]] > orden[c["id"]]
             clave = (q["t"], o["tipo"], o["rol"], o["nombre"])
             if encima and dentro > 1 and (o["tipo"] == "imagen" or _color_de(o)):
-                salida[clave] = f"{_corto(q['t'])} queda tapado por {'una foto' if o['tipo'] == 'imagen' else 'una forma'}"
+                salida[clave] = f"{_corto(q['t'])} queda tapado por {'una foto' if o['tipo'] == 'imagen' else 'una forma'}", dentro / len(puntos)
             elif not encima and 1 < dentro < len(puntos) - 1 and not c.get("fondo"):
                 color = _color_de(o)
                 if o["tipo"] == "forma" and color and G.contraste(C.resolver_color(c["color"], colores),
@@ -185,7 +185,7 @@ def _cruces(capas, cajas, f, colores):
                     continue
                 if o["tipo"] == "forma" and not color:
                     continue
-                salida[clave] = f"{_corto(q['t'])} pisa el borde de {'una foto' if o['tipo'] == 'imagen' else 'una forma'}"
+                salida[clave] = f"{_corto(q['t'])} pisa el borde de {'una foto' if o['tipo'] == 'imagen' else 'una forma'}", dentro / len(puntos)
     return salida
 
 
@@ -194,9 +194,10 @@ ROLES_TITULAR = ("titulo", "cita", "pregunta", "cifra", "precio", "mito")
 
 def revisar(pincel, doc, x, antes=None):
     """-> (avisos en palabras, lo que ya se cruza). `antes`: los cruces y choques
-    de la original; los que ya estaban ahí no son culpa de la adaptación."""
+    de la original; los que ya estaban ahí no son culpa de la adaptación,
+    salvo que aquí tapen bastante más texto que en ella."""
     colores = G.colores_finales(x["kit"], doc)
-    avisos, cruces = [], set()
+    avisos, cruces = [], {}
     varias = len(doc["laminas"]) > 1
     for i in range(len(doc["laminas"])):
         cajas, f = medir(pincel, doc, i, x)
@@ -227,7 +228,7 @@ def revisar(pincel, doc, x, antes=None):
             for b, B, tb in cosas[n + 1:]:
                 if _se_tocan(A, B, 4, 0.009 * min(f["W"], f["H"])):
                     clave = (i, "choca", *sorted((str(ta), str(tb))))
-                    cruces.add(clave)
+                    cruces[clave] = 1
                     if not antes or clave not in antes:
                         pisa.append(f"{a} con {b}")
         donde = f"Imagen {i + 1}: " if varias else ""
@@ -235,9 +236,9 @@ def revisar(pincel, doc, x, antes=None):
             avisos.append(f"{donde}cae donde tapa la app o corta el perfil: {', '.join(fuera)}.")
         if pisa:
             avisos.append(f"{donde}se pisan {'; '.join(pisa)}.")
-        for clave, frase in _cruces(capas, cajas, f, colores).items():
-            cruces.add((i, *clave))
-            if not antes or (i, *clave) not in antes:
+        for clave, (frase, parte) in _cruces(capas, cajas, f, colores).items():
+            cruces[(i, *clave)] = parte
+            if not antes or parte > antes.get((i, *clave), 0) + 0.12:
                 avisos.append(f"{donde}{frase}.")
         if largos:
             avisos.append(f"{donde}no cabe ni con la letra más pequeña: {', '.join(largos)}. Acórtalo.")
@@ -689,6 +690,9 @@ def _adaptar_doc(pincel, original, d, x, colocacion, estilo, limpio):
         for c in original["laminas"][0]["capas"]:
             if c["tipo"] == "texto" and not c["oculto"] and re.search(r"\w", c["txt"]) and _junto(c["txt"]) not in quedan:
                 avisos.append(f"Con este estilo no sale «{_corto(c['txt'])}».")
+    # un titular largo se come la foto de algunos estilos: que no salga una rendija sin decirlo
+    if any(c["tipo"] == "imagen" and c["rol"] == "foto" and not c["oculto"] and min(c["w"], c["h"]) < 8 for lam in doc["laminas"] for c in lam["capas"]):
+        avisos.append("La foto casi no se ve: el texto ocupa su sitio. Acórtalo en esta versión.")
     mas, _ya = revisar(pincel, doc, x, ya)
     return {"doc": doc, "avisos": avisos + mas, "movida": movida, "a_mano": a_mano, "estilo": estilo}
 
@@ -734,6 +738,12 @@ def _con_kit(huella, con):
     return hashlib.sha256(f"{huella}|{con}".encode()).hexdigest()[:32]
 
 
+def _a_la_vista(hoy, kit, logos):
+    """Lo que tiene delante quien mira las versiones: la original de hoy y el Kit
+    entero (una versión puede llevar un logo que la original no lleva)."""
+    return _con_kit(hoy, G.huella_kit(kit, None, logos))
+
+
 def _ahora(raiz, cid, pieza_id, ficha, de_siempre=None):
     """La huella de hoy de una pieza (sin Kit), sin escribir. La trae la ficha
     pequeña; si falta (guardada antes de esta rama), se cuenta de `capas.json`;
@@ -767,10 +777,18 @@ def _version_de(piezas, pieza_id, redes):
 AL_DIA, REVISA, CAMBIO, RETOCADA = "al_dia", "revisala", "cambio", "retocada"
 
 
-def _resumen_version(raiz, cid, v, huella_original):
+def _kit_antiguo(raiz, cid, v, red, kit, logos):
+    """-> (lo que esta versión usa hoy del Kit, si se pintó con otro). Puede llevar
+    un logo que su original no lleva: hay que mirarla a ella."""
+    con, antigua = _lo_del_kit(raiz, cid, v, {"de_siempre": {}}, kit, logos)
+    return con, antigua and red.get("con_visto") != con
+
+
+def _resumen_version(raiz, cid, v, huella_original, kit, logos):
     red = v["red"]
     retocada = _ahora(raiz, cid, v["id"], v) != red["huella"]
-    if red["huella_original"] != huella_original:
+    _con, antigua = _kit_antiguo(raiz, cid, v, red, kit, logos)
+    if antigua or red["huella_original"] != huella_original:
         estado = CAMBIO
     elif retocada:
         estado = RETOCADA
@@ -783,7 +801,7 @@ def _resumen_version(raiz, cid, v, huella_original):
     return {"id": v["id"], "diseno": red["diseno"], "nombre": NOMBRE_DISENO[red["diseno"]], "medida": v.get("medida") or "",
             "sello": v.get("sello") or "", "laminas": v.get("laminas") or 1, "estado": estado, "retocada": retocada,
             "avisos": avisos, "movida": red["movida"], "colocacion": red["colocacion"], "a_mano": red["a_mano"],
-            "estilo": red["estilo"], "aceptado": bool(red.get("aceptado"))}
+            "estilo": red["estilo"], "aceptado": bool(red.get("aceptado")), "kit_antiguo": antigua}
 
 
 def agrupar(raiz, cid, piezas, logos=(None, None)):
@@ -850,10 +868,10 @@ def _resumen(raiz, cid, p, redes, suyas, kit, logos):
             pass
     # si la original ha pasado al tamaño de una versión, esa versión ya no hace
     # falta, pero sigue ahí con sus retoques: va a «Sin usar», no desaparece
-    versiones = [dict(_resumen_version(raiz, cid, v, hoy), igual_que_original=d == propio) for d, v in suyas.items()]
+    versiones = [dict(_resumen_version(raiz, cid, v, hoy, kit, logos), igual_que_original=d == propio) for d, v in suyas.items()]
     versiones.sort(key=lambda v: G.DISENOS_RED.index(v["diseno"]))
     en_uso = lambda v: v["diseno"] in usados and not v["igual_que_original"]   # noqa: E731
-    return {"sitios": redes["sitios"], "diseno_original": propio, "huella": hoy,
+    return {"sitios": redes["sitios"], "diseno_original": propio, "huella": _a_la_vista(hoy, kit, logos),
             # su PNG es de antes de cambiar el Kit: en el ZIP saldría distinto de sus versiones
             "original_antigua": antigua and propio in usados,
             "versiones": [v for v in versiones if en_uso(v)],
@@ -957,7 +975,7 @@ def adaptar(raiz, cid, pieza_id, sitios, x, avisar=None, sigue=None, rehacer=(),
             # con otra huella (o el Kit de hoy) ya no está al día; la retocada no se pisa sola
             fresca = G.leer_pieza(raiz, cid, v["id"]) if G._ficha(raiz, cid, v["id"]) else None
             red = C._red_guardada(raiz, cid, v["id"]) if fresca else None
-            if red and (v["retocada"] or red["huella_original"] == huella):
+            if red and (v["retocada"] or (red["huella_original"] == huella and not v["kit_antiguo"])):
                 saltadas.append(d)
                 continue
         pendientes.append(d)
@@ -1078,12 +1096,14 @@ def aceptar(raiz, cid, version_id, x, huella=""):
     v = next((q for q in piezas.values() if q["id"] == version_id), None)
     if v is None:
         raise G.ErrorNoEsta("esa versión no está")
+    logos = (x["logo"], x["oscuro"])
+    suyo, antigua = _kit_antiguo(raiz, cid, v, red, x["kit"], logos)
     if _ahora(raiz, cid, version_id, v) != red["huella"]:
-        if huella != hoy:
+        if huella != _a_la_vista(hoy, x["kit"], logos):
             raise C.ErrorConflicto("la original ha vuelto a cambiar: mírala antes de decidir")
-        C.cambiar_red(raiz, cid, version_id, lambda r: dict(r, huella_original=hoy, avisos=[]))
+        C.cambiar_red(raiz, cid, version_id, lambda r: dict(r, huella_original=hoy, con_visto=suyo, avisos=[]))
     else:
-        if red["huella_original"] != hoy:
+        if antigua or red["huella_original"] != hoy:
             raise C.ErrorConflicto("la original ha cambiado: actualiza esta versión")
         C.cambiar_red(raiz, cid, version_id, lambda r: dict(r, avisos=[], aceptado=True))
     return estado_de(raiz, cid, red["de"], (x["logo"], x["oscuro"]))

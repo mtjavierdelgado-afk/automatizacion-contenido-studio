@@ -381,6 +381,8 @@ def limpiar_red(red):
             "colocacion": _bool(red.get("colocacion")), "movida": _bool(red.get("movida")), "a_mano": _bool(red.get("a_mano")),
             "estilo": estilo if type(estilo) is int and estilo in G._PL.PLANTILLAS else None,
             "avisos": [" ".join(str(a)[:400].split())[:240] for a in avisos[:12] if str(a).strip()],
+            # con qué Kit de hoy se dio por buena una retocada (graficas_redes.aceptar)
+            **({"con_visto": hexa("con_visto")} if red.get("con_visto") else {}),
             **({"aceptado": True} if _bool(red.get("aceptado")) else {})}
 
 

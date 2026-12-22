@@ -259,11 +259,15 @@ def graficas_6_redes(navegador, datos):
         ok(pg.esperar(".cajon-proyecto .guardar-kit", segundos=15), "se abren los ajustes del proyecto")
         pg.p.wait_for_timeout(800)
         pg.p.locator(".ajustes-kit-marca input[type=color]").nth(3).fill("#003311")
+        # con textos largos: los cuadros crecen y el panel no debe moverse
+        pg.p.locator(".ajustes-kit-marca textarea").last.fill("\n".join(f"Regla {n}" for n in range(14)))
+        pg.p.wait_for_timeout(200)
         pg.p.locator(".cajon-proyecto .guardar-kit").scroll_into_view_if_needed()
         bajado = pg.p.evaluate("() => document.querySelector('.cajon-proyecto').scrollTop")
         pg.p.locator(".cajon-proyecto .guardar-kit").click()
         ok(_esperar_js(pg, "() => [...document.querySelectorAll('.versiones-de-red')].some(n => /por revisar/.test(n.textContent))", 15),
            "guardar el Kit marca las gráficas que se quedan con los colores de antes")
+        pg.p.wait_for_timeout(300)
         luego = pg.p.evaluate("() => document.querySelector('.cajon-proyecto').scrollTop")
         ok(bajado > 0 and abs(luego - bajado) < 40, f"y el panel no salta arriba ({bajado} -> {luego})")
         pg.p.keyboard.press("Escape")

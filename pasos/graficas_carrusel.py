@@ -743,16 +743,20 @@ def _restilar_en_todas(L, capa):
 
 
 def montar_lamina(pincel, doc, indice, n, tipo, kit=None, logo=None, logo_oscuro=None, textos=None, marca="", avisos=None,
-                  imagen_de=None, _limpio=None):
+                  imagen_de=None, _limpio=None, foto_en_su_sitio=False):
     """«Volver a montar» una lámina de un carrusel con la familia `n` y el tipo
     `tipo` (la portada, con su plantilla). La foto de fondo (graficas-desde-video)
     vuelve justo encima del Fondo nuevo con su opacidad recalculada; en la
     portada, la foto va al hueco grande o de fondo. -> el documento entero,
-    limpio; lo que haya que decir, en `avisos` (una lista)."""
+    limpio; lo que haya que decir, en `avisos` (una lista). `foto_en_su_sitio`: el
+    estilo es el mismo y la foto está en su hueco, aunque sea pequeño (el retrato
+    de la Testimonio): ahí se queda, no pasa a fondo (graficas-6-redes)."""
     avisos = avisos if avisos is not None else []
     doc = _montar_lamina(pincel, doc, indice, n, tipo, kit, logo, logo_oscuro, textos, marca, _limpio)
     colores = G.colores_finales(kit, doc)
-    if tipo == "portada":
+    if tipo == "portada" and foto_en_su_sitio and _foto_en_hueco(doc["laminas"][indice]):
+        pass
+    elif tipo == "portada":
         _foto_de_portada(doc, indice, n, colores, avisos, imagen_de)
     else:
         _colocar_foto_fondo(doc, indice, colores, avisos, imagen_de)
@@ -1481,6 +1485,12 @@ def quitar_foto_fondo(doc, i):
         raise ErrorGraficas("esa lámina no está")
     doc["laminas"][i]["capas"] = [c for c in doc["laminas"][i]["capas"] if c.get("rol") != FOTO_FONDO]
     return doc
+
+
+def _foto_en_hueco(lam):
+    """¿La foto se ve en el hueco del estilo (y no de fondo)?"""
+    return (any(c["tipo"] == "imagen" and c.get("rol") == "foto" and c.get("src") and not c.get("oculto") for c in lam["capas"])
+            and not any(c.get("rol") == FOTO_FONDO for c in lam["capas"]))
 
 
 def _foto_de_portada(doc, i, n, colores, avisos, imagen_de=None):

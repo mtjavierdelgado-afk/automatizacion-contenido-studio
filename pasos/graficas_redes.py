@@ -294,12 +294,14 @@ def _pasar_retoques(original, fresca, nueva):
     montado en el mismo tamaño, y se pasa a la versión."""
     O, F, V = _claves(original), _claves(fresca), _claves(nueva)
     fuera = set()
+    # tenía logo y ya no lo hay en el proyecto: el estilo escribe la marca en su sitio
+    con_logo = any(o["tipo"] == "logo" and not o["oculto"] for o in O.values())
     for clave, v in V.items():
         o, r = O.get(clave), F.get(clave)
         if r is None:
             continue
         if o is None:
-            if v["tipo"] != "texto" or clave[0] == "t":
+            if (v["tipo"] != "texto" or clave[0] == "t") and not (con_logo and v["rol"] == "marca"):
                 fuera.add(v["id"])              # lo quitó de su gráfica
             continue
         for k in (_DE_TEXTO if o["tipo"] == "texto" else _DE_LO_DEMAS):
@@ -477,7 +479,12 @@ def _apartar(pincel, doc, i, b, x):
                 if q["b"][0] - lado >= 0.04 * b["W"]:
                     c["x"] -= lado / b["W"] * 100 + 1
                 else:
-                    c["y"] -= (q["b"][3] - z[1]) / b["H"] * 100 + 1
+                    sube, arriba = (q["b"][3] - z[1]) / b["H"] * 100 + 1, c["y"]
+                    c["y"] -= sube
+                    for foto in por_id.values():            # la foto de encima cede ese sitio: que no la pise
+                        if (foto["tipo"] == "imagen" and foto["rol"] == "foto" and not foto["oculto"]
+                                and c["y"] < foto["y"] + foto["h"] <= arriba + 0.1 and foto["h"] - sube >= 8):
+                            foto["h"] -= sube
 
 
 def _encoger(pincel, doc, i, x):
@@ -560,8 +567,15 @@ def _montar(pincel, doc, i, n, tipo, x, avisos, limpio):
     if tipo != "portada":
         hay = {c["rol"] for c in doc["laminas"][i]["capas"] if c["tipo"] == "texto" and c["txt"].strip()}
         vacios = {rol: "" for rol in K.MUESTRA.get(tipo, {}) if rol not in hay}
-    return K.montar_lamina(pincel, doc, i, n, tipo, x["kit"], x["logo"], x["oscuro"], vacios, x["marca"], avisos,
-                           x["imagen_de"], _limpio=limpio)
+    lam = doc["laminas"][i]
+    logos = x["logo"], x["oscuro"]
+    if tipo == "portada" and not any(logos) and any(c["tipo"] == "logo" and c["rol"] == "logo" and not c["oculto"] for c in lam["capas"]):
+        vacios = {"marca": x["marca"]}                      # se borró el logo del proyecto: el nombre, en su sitio
+    if (any(c["tipo"] == "texto" and c["rol"] == "marca" for c in lam["capas"])
+            and not any(c["tipo"] == "logo" and c["rol"] == "logo" for c in lam["capas"])):
+        logos = None, None                                  # lleva la marca escrita (se hizo sin logo): su versión, igual
+    return K.montar_lamina(pincel, doc, i, n, tipo, x["kit"], *logos, vacios, x["marca"], avisos,
+                           x["imagen_de"], _limpio=limpio, foto_en_su_sitio=n not in K.CON_FOTO_GRANDE and K._foto_en_hueco(lam))
 
 
 def montar_igual(pincel, antes, doc, i, x, avisos):

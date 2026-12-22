@@ -25,6 +25,7 @@ os.environ["ESTUDIO_SIN_DESCARGAS"] = "1"
 
 import graficas as G  # noqa: E402
 import graficas_capas as C  # noqa: E402
+import graficas_carrusel as K  # noqa: E402
 import graficas_crear as CREAR  # noqa: E402
 import graficas_mis_plantillas as M  # noqa: E402
 import graficas_plantillas as PL  # noqa: E402
@@ -477,6 +478,52 @@ def a_la_vez(carpeta):
     ok(alt.count("Imagen ") == 3 and "3 imágenes" in leeme, f"los textos alternativos de las 3 imágenes, aunque la primera carpeta sea una portada ({alt})")
 
 
+# ================================================================ la foto y la marca, donde estaban
+
+def en_su_sitio(carpeta):
+    print("la foto pequeña de un estilo se queda en su hueco, y la marca no se pierde")
+    from PIL import Image                                   # noqa: PLC0415
+    raiz = os.path.join(carpeta, "sitio")
+    os.makedirs(raiz)
+    x, foto = contexto(raiz), _foto(raiz, (40, 60, 80))
+    logo = os.path.join(raiz, "logo.png")
+    Image.new("RGB", (400, 200), (255, 0, 0)).save(logo)
+    con = dict(x, logo=logo, oscuro=logo)
+
+    def hacer(n, con_foto, xx):
+        doc = G._con_turno(lambda p: CREAR.crear(p, "publicacion", n, "v45", [("portada", {"titulo": "Mi sala parece otra", "autor": "Ana, Lima"})], "",
+                                                 xx["kit"], xx["logo"], xx["oscuro"], x["marca"], "Sitio", x["imagen_de"])[0])
+        for c in doc["laminas"][0]["capas"]:
+            if con_foto and c["tipo"] == "imagen" and c["rol"] == "foto":
+                c.update(src=foto, oculto=False)
+        return C.limpiar_doc(doc)
+
+    def marca(doc):
+        return sorted("logo" if c["tipo"] == "logo" else c["txt"] for c in doc["laminas"][0]["capas"]
+                      if not c["oculto"] and (c["tipo"] == "logo" or c["rol"] == "marca"))
+    for n in (8, 9, 14, 15):
+        original = hacer(n, True, x)
+        for d in ("h916", "red_tiktok"):
+            r = G._con_turno(lambda p, d=d: R.adaptar_doc(p, original, d, x))
+            ok(K._foto_en_hueco(r["doc"]["laminas"][0]) and not r["avisos"], f"estilo {n}, {d}: la foto sigue en su hueco ({r['avisos']})")
+    largo = hacer(14, True, x)
+    for c in largo["laminas"][0]["capas"]:
+        if c["rol"] == "titulo":
+            c["txt"] = "Los cinco errores más caros al reformar tu sala y cómo evitarlos todos"
+    r = G._con_turno(lambda p: R.adaptar_doc(p, largo, "red_miniatura", x))
+    por_rol = {c["rol"]: c for c in r["doc"]["laminas"][0]["capas"] if not c["oculto"]}
+    ok(por_rol["foto"]["y"] + por_rol["foto"]["h"] <= por_rol["titulo"]["y"] and not r["avisos"],
+       f"estilo 14, miniatura: el titular que sube por la duración del vídeo no pisa la foto ({r['avisos']})")
+    for n in (2, 8, 14, 15):
+        escrita, dibujada = hacer(n, False, x), hacer(n, False, con)
+        luego = G._con_turno(lambda p: R.adaptar_doc(p, escrita, "h916", con))["doc"]
+        ok(marca(escrita) and marca(luego) == marca(escrita), f"estilo {n}: subir un logo después no borra la marca escrita ({marca(luego)})")
+        sin = G._con_turno(lambda p: R.adaptar_doc(p, dibujada, "h916", x))["doc"]
+        ok("logo" in marca(dibujada) and x["marca"] in marca(sin), f"estilo {n}: sin logo en el proyecto, la marca va escrita ({marca(sin)})")
+        igual = G._con_turno(lambda p: R.adaptar_doc(p, dibujada, "h916", con))["doc"]
+        ok(marca(igual) == marca(dibujada), f"estilo {n}: con logo, el logo")
+
+
 # ================================================================ titulares larguísimos
 
 def largos(carpeta):
@@ -743,7 +790,7 @@ def por_la_api(carpeta):
 
 
 PARTES = {"siempre": de_siempre, "guardado": guardado, "borrados": borrados, "sin_capas": sin_capas, "plantillas": plantillas,
-          "descarga": descarga, "a_la_vez": a_la_vez, "el_kit": el_kit, "largos": largos, "api": por_la_api}
+          "descarga": descarga, "a_la_vez": a_la_vez, "el_kit": el_kit, "largos": largos, "en_su_sitio": en_su_sitio, "api": por_la_api}
 
 
 def main():

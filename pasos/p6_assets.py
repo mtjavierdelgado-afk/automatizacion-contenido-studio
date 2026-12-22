@@ -1480,7 +1480,7 @@ def planificar(proyecto, params, inventario=None, replantear=False,
     lineas_gv, origen_gv = guion_visual.efectivo(
         p, [{"id": b.get("id"), "texto": b.get("texto")}
             for b in ((meta or {}).get("bloques") or []) if isinstance(b, dict)])
-    avisos_gv = []
+    avisos_gv, descuadre_gv = [], False
     if lineas_gv:
         tramos_b = tramos_de_bloque(meta)
         bloque_de = [(tramos_b[i][2] if i >= 0 else "")
@@ -1506,6 +1506,7 @@ def planificar(proyecto, params, inventario=None, replantear=False,
                                                                           lineas_gv)
                 if con_escena:
                     # sin decirlo, la voz y las imagenes se descuadraban en silencio
+                    descuadre_gv = True
                     avisos_gv = list(avisos_gv) + [
                         "la voz no dice lo mismo que las escenas de la Parrilla: cada imagen va "
                         "con su bloque del guion y puede no coincidir con lo que se oye; míralas"]
@@ -1588,6 +1589,8 @@ def planificar(proyecto, params, inventario=None, replantear=False,
     if lineas_gv or avisos_gv:
         informe["guion_visual"] = {"planos": len(lineas_gv or []), "avisos": avisos_gv,
                                    "origen": origen_gv if lineas_gv else ""}
+        if descuadre_gv:
+            informe["guion_visual"]["descuadre"] = True      # el piloto no lo publica solo
     # Las marcas de palabra viajan con el plano: son lo que permite que un
     # rotulo entre cuando se dice lo que rotula y no al empezar el plano. Van
     # ANTES de repartir las cartelas porque ahora las cartelas tambien las usan:

@@ -69,7 +69,7 @@ def lineas_por_escena(visuales):
     return [len(e.get("visual") or []) for e in (visuales or []) if isinstance(e, dict)]
 
 
-def escena_de_palabras(palabras, visuales):
+def escena_de_palabras(palabras, visuales, con_huecos=False):
     """A que escena de la Parrilla pertenece cada palabra de la voz.
 
     `palabras` son las marcas de la voz ({"w", "s", "e"}) en orden y `visuales`
@@ -79,7 +79,12 @@ def escena_de_palabras(palabras, visuales):
 
     Se alinea letra a letra sobre el texto pegado (sin espacios ni signos), asi
     que «WhatsApp» casa con «Whats App» y «tres» con «tres» aunque la voz parta
-    o junte palabras de otra manera."""
+    o junte palabras de otra manera.
+
+    `con_huecos` (los videos nuevos): una escena que no se reconoce --cifras que la
+    voz dice con letras, «90, 120 y 45 cm»-- se queda con lo que hay ENTRE sus dos
+    vecinas, si las vecinas si se reconocen. Sin esto, una sola frase con numeros
+    devolvia el video entero al corte por bloques."""
     escenas = [e for e in (visuales or []) if isinstance(e, dict)]
     if not palabras or not escenas:
         return None
@@ -111,7 +116,8 @@ def escena_de_palabras(palabras, visuales):
     totales = [0] * len(escenas)
     for k in escena:
         totales[k] += 1
-    if any(r < MINIMO_RECONOCIDO * t for r, t in zip(reconocidas, totales)):
+    flojas = [k for k, (r, t) in enumerate(zip(reconocidas, totales)) if r < MINIMO_RECONOCIDO * t]
+    if flojas and not (con_huecos and _llenar_huecos(asignada, flojas, len(escenas))):
         return None
     # las palabras sin letra reconocida van con la escena de antes (o la primera)
     actual = next((x for x in asignada if x is not None), None)
@@ -125,6 +131,24 @@ def escena_de_palabras(palabras, visuales):
     if sorted(set(salida)) != list(range(len(escenas))):
         return None                          # alguna escena se queda sin voz
     return salida
+
+
+def _llenar_huecos(asignada, flojas, cuantas):
+    """Da a cada escena no reconocida las palabras entre sus vecinas. -> bool
+
+    Solo si son pocas (una de cada tres, y siempre una) y ninguna toca a otra: con
+    dos seguidas no se sabe donde acaba la primera, y con muchas la voz es otra."""
+    if len(flojas) > max(1, cuantas // 3) or cuantas < 2 or \
+            any(b - a == 1 for a, b in zip(flojas, flojas[1:])):
+        return False
+    for k in flojas:
+        antes = [i for i, x in enumerate(asignada) if x is not None and x < k]
+        despues = [i for i, x in enumerate(asignada) if x is not None and x > k]
+        ini, fin = (antes[-1] + 1 if antes else 0), (despues[0] if despues else len(asignada))
+        if fin <= ini:
+            return False
+        asignada[ini:fin] = [k] * (fin - ini)
+    return True
 
 
 def segmentos(palabras, escena_de, planos, visuales):
@@ -200,7 +224,7 @@ def segmentos_por_linea(palabras, planos, visuales, anclar, caben):
     if not planos or any(not isinstance(pl.get("escena"), int) or pl["escena"] not in sitio
                          for pl in planos):
         return None
-    escena_de = escena_de_palabras(palabras, con_voz)
+    escena_de = escena_de_palabras(palabras, con_voz, con_huecos=True)
     if not escena_de:
         return None
     suyas_de = {}

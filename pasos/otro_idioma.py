@@ -674,9 +674,18 @@ def comprobar_planos(copia, estado, p6, datos, esperadas=None):
     # y cada dibujo acabaría ilustrando la frase de al lado
     if esperadas:
         normal = medios.normalizar_texto
-        cambiados = [e["id"] for e in escenas
-                     if esperadas.get(e["id"]) and not _dice_lo_suyo(
-                         normal(e.get("narracion") or ""), normal(esperadas[e["id"]]))]
+        mismo = getattr(p6, "_mismo_dicho", None) or (lambda a, b: a == b)
+        cambiados = []
+        for i, e in enumerate(escenas):
+            suya, dicho = esperadas.get(e["id"]), normal(e.get("narracion") or "")
+            if not suya:
+                continue
+            vecinas = [esperadas.get(o["id"]) or "" for o in escenas[max(0, i - 1):i + 2] if o is not e]
+            # en modo «guion» el corte ya se ensayó: ni una palabra de más de la de
+            # al lado. En modo «voz» el corte se hereda, con la vara de siempre
+            if not mismo(dicho, normal(suya)) or (
+                    datos.get("modo_guion") and _dice_lo_de_al_lado(dicho, suya, vecinas)):
+                cambiados.append(e["id"])
         if cambiados:
             raise ErrorOtroIdioma(
                 f"con la voz nueva, {len(cambiados)} plano(s) no dicen lo que se tradujo "
@@ -800,6 +809,25 @@ def _dice_lo_suyo(uno, otro):
     iguales = sum(n for _i, _j, n in difflib.SequenceMatcher(
         None, a, b, autojunk=False).get_matching_blocks())
     return len(a) + len(b) - 2 * iguales <= max(2, 0.3 * max(len(a), len(b)))
+
+
+def _dice_lo_de_al_lado(dicho, suyo, vecinas):
+    """Si a un plano le sobran palabras seguidas (tres o más) que son de su vecino.
+
+    Una cifra que la voz devuelve de otra forma («150» por «one hundred and
+    fifty») no es de ningún vecino: por eso no se mira cuánto se parece."""
+    a, b = [_limpia(w) for w in _palabras_de(dicho)], [_limpia(w) for w in _palabras_de(suyo)]
+    sobran, desde = [], 0
+    for i, _j, n in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
+        sobran.append([w for w in a[desde:i] if w])
+        desde = i + n
+    for vecina in vecinas:
+        c = [w for w in map(_limpia, _palabras_de(vecina)) if w]
+        for trozo in sobran:
+            if len(trozo) >= 3 and difflib.SequenceMatcher(
+                    None, trozo, c, autojunk=False).find_longest_match(0, len(trozo), 0, len(c)).size >= 3:
+                return True
+    return False
 
 
 def preparar_copia(copia, estado, datos, traduccion, idioma, voz_id="", origen=None,

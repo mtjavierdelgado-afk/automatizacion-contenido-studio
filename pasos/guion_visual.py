@@ -204,11 +204,12 @@ def _poner_escenas(limpios, crudos, cuantas):
 def corta_por_escena(gv):
     """Si las lineas de este guion visual llevan (o pueden llevar) su escena.
 
-    Los videos de la primera version (`true`) con «Entra con» cortan hoy por
-    bloques, y puede que ya esten dibujados asi: se quedan como estan."""
+    Los videos de la primera version (`true`) con «Entra con», o con el guion
+    visual ya guardado, cortan hoy por bloques, y puede que ya esten dibujados
+    asi: se quedan como estan."""
     if (gv or {}).get("corte_escenas") == 2:
         return True
-    return (gv or {}).get("corte_escenas") is True and not any(
+    return (gv or {}).get("corte_escenas") is True and not gv.get("planos") and not any(
         any(e.get("entra_con") or []) for e in gv.get("visuales") or [])
 
 

@@ -1243,9 +1243,12 @@ def _lo_que_guarda_un_cliente(cid):
         return "" if not n else f"1 {uno}" if n == 1 else f"{n} {varios}"
 
     if PARRILLA is not None:
-        mirar("los guiones de la Parrilla", lambda: cuantos(
-            sum(len(m["guiones"]) for m in PARRILLA.listar(raiz, cid)["matrices"]),
-            "guion de la Parrilla", "guiones de la Parrilla"))
+        def guiones():
+            matrices = PARRILLA.listar(raiz, cid)["matrices"]
+            return (cuantos(sum(len(m["guiones"]) for m in matrices), "guion de la Parrilla",
+                            "guiones de la Parrilla")
+                    or cuantos(len(matrices), "matriz de la Parrilla", "matrices de la Parrilla"))
+        mirar("los guiones de la Parrilla", guiones)
         mirar("la marca", lambda: "la ficha de la marca" if any(
             v for k, v in PARRILLA.marca_de(raiz, cid).items() if k != "al") else "")
     if GRAFICAS is not None:
@@ -1311,9 +1314,11 @@ def cambiar_cliente(cid: str, cuerpo: dict = Body(default=None)):
 
 
 @app.delete("/api/clientes/{cid}")
-def borrar_cliente(cid: str):
+def borrar_cliente(cid: str, peticion: Request = None):
     """Borra el proyecto. Sus estilos y videos NO se borran: quedan sin proyecto.
     Se puede devolver desde la Papelera (`POST /api/clientes/{cid}/recuperar`)."""
+    if peticion is not None and cid in _cerrados(peticion):
+        raise ErrorApi(403, "este proyecto tiene clave: ábrelo primero")
     sueltos = _cliente_o_400(lambda: CLIENTES.borrar(raiz_proyectos(), cid))
     # el piloto automatico se apaga YA: esperar al vigia dejaba empezar otro video
     if AUTO is not None:
@@ -6776,7 +6781,11 @@ def _fijo_del_video(ctx):
 
 
 def _avisos_del_corte(ctx):
+    """Los avisos del último corte. Con el paso por rehacer ya no dicen nada: son
+    de antes de lo que se acaba de cambiar."""
     try:
+        if ctx.estado.estado_de("assets") != "listo":
+            return []
         plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
         return list((((plan.get("informe") or {}).get("guion_visual")) or {}).get("avisos") or [])
     except Exception:                                       # noqa: BLE001
@@ -6957,31 +6966,45 @@ def _planos_en_su_escena(ctx, antes, planos):
 
     Con el corte por escenas la pantalla elige ESCENA; el bloque sigue haciendo
     falta (el sitio y el estado de cada plano van por bloques) y sale de ella: el
-    de esa escena o, si el plano trae «Entra con», el que tiene esas palabras."""
+    de esa escena o, si el plano trae «Entra con», el que tiene esas palabras.
+
+    Un plano que llega SIN escena (una pestaña abierta desde antes de actualizar,
+    una llamada a la API) manda por su bloque, que no se le cambia: su escena es
+    la de esa misma linea o, si no, la de ese bloque."""
     gv = _guion_visual()
     bloques = _bloques_del_guion(ctx)
+    hay = [str(b.get("id")).upper() for b in bloques]
     cuantas = len(antes.get("visuales") or [])
-    de_escena = {}
-    for pl in gv.casar(antes.get("visuales") or [], bloques, con_escena=True)[0]:
+    casados = gv.casar(antes.get("visuales") or [], bloques, con_escena=True)[0]
+    de_escena, de_linea, de_bloque = {}, {}, {}
+    for pl in list(antes.get("planos") or []) + casados:
+        if pl.get("escena") is None:
+            continue
+        de_linea.setdefault((pl["bloque"], pl["visual"]), pl["escena"])
+    for pl in casados:
         de_escena.setdefault(pl["escena"], []).append(pl["bloque"])
+        de_bloque.setdefault(pl["bloque"], pl["escena"])
     previas = {(pl.get("escena"), pl.get("bloque")) for pl in antes.get("planos") or []}
     salida, actual = [], 0
     for pl in planos:
         if not isinstance(pl, dict):
             salida.append(pl)                     # `normalizar` dice que esta mal
             continue
-        suya = pl.get("escena")
-        if isinstance(suya, int) and not isinstance(suya, bool) and 0 <= suya < cuantas:
-            actual = suya
-        pl = dict(pl, escena=actual)
-        suyos = de_escena.get(actual) or []
         bloque = str(pl.get("bloque") or "").strip().upper()
-        if suyos and bloque not in suyos and (actual, bloque) not in previas:
+        suya = pl.get("escena")
+        if not (isinstance(suya, int) and not isinstance(suya, bool) and 0 <= suya < cuantas):
+            linea = (bloque, " ".join(str(pl.get("visual") or "").split()))
+            actual = de_linea.get(linea, de_bloque.get(bloque, actual))
+            salida.append(dict(pl, escena=actual))
+            continue
+        actual = suya
+        pl = dict(pl, escena=actual)
+        suyos = de_escena.get(actual) or hay[:1]
+        # el de antes se respeta mientras siga en el guion
+        if suyos and bloque not in suyos and not (bloque in hay and (actual, bloque) in previas):
             pl["bloque"] = bloque = suyos[0]
-        entra = pl.get("entra_con")
-        if entra and gv.anclas_sin_casar([dict(pl, bloque=bloque)], bloques):
-            con_ella = [b for b in (str(x.get("id")).upper() for x in bloques)
-                        if not gv.anclas_sin_casar([dict(pl, bloque=b)], bloques)]
+        if pl.get("entra_con") and gv.anclas_sin_casar([dict(pl, bloque=bloque)], bloques):
+            con_ella = [b for b in hay if not gv.anclas_sin_casar([dict(pl, bloque=b)], bloques)]
             if len(con_ella) == 1:
                 pl["bloque"] = con_ella[0]
         salida.append(pl)
@@ -24721,6 +24744,11 @@ def _piloto_decidir(ctx, raiz, vid, aj, forzar):
     if resumen.get("sin_revisar"):
         P.apuntar_revision(raiz, vid, f"{resumen['sin_revisar']} imágenes no se pudieron revisar "
                                       "(Claude no contestó): míralas tú", "Imágenes", tipo="imagen_sin_revisar")
+    if ((plan.get("informe") or {}).get("guion_visual") or {}).get("descuadre"):
+        # la voz ya no es la de las escenas: no se publica solo sin que alguien mire
+        P.apuntar_revision(raiz, vid, "La voz no dice lo mismo que las escenas de la Parrilla: mira que "
+                                      "cada imagen vaya con lo que se oye", "Imágenes → Guion visual",
+                           tipo="voz_e_imagen")
     if forzar and decision == "parar":
         return "seguir", "pulsaste «Seguir igualmente»: se monta igual y las marcadas quedan para revisar"
     return decision, porque

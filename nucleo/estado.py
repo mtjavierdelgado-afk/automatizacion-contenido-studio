@@ -912,17 +912,18 @@ class Estado:
         opciones = [preferidas] + [f for f in itertools.product(("ausente", "vacio"),
                                                                 repeat=len(vacias))
                                    if f != preferidas]
-        try:
-            for formas in opciones:
-                datos["params"], self._cache = con(formas), {}
-                cuadran = sum(1 for otro, suyo in self._doc["pasos"].items()
-                              if otro != paso_id and suyo.get("firma")
-                              and suyo.get("activa") is not None
-                              and suyo["firma"] == self._firma(otro))
-                if cuadran > mejores:
-                    mejor, mejores = formas, cuadran
-        finally:
-            datos["params"], self._cache = viejos, {}
+        # sobre una copia: las lecturas van sin cerrojo y no pueden ver una prueba
+        prueba = copy.copy(self)
+        for formas in opciones:
+            prueba._cache = {}
+            prueba._doc = dict(self._doc, pasos=dict(
+                self._doc["pasos"], **{paso_id: dict(datos, params=con(formas))}))
+            cuadran = sum(1 for otro, suyo in self._doc["pasos"].items()
+                          if otro != paso_id and suyo.get("firma")
+                          and suyo.get("activa") is not None
+                          and suyo["firma"] == prueba._firma(otro))
+            if cuadran > mejores:
+                mejor, mejores = formas, cuadran
         return con(mejor), memoria
 
     def set_params(self, paso_id, params, del_propio_paso=False):

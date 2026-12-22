@@ -696,7 +696,8 @@ button.pastilla { cursor: pointer; }
 .caja-error { border-left-color: var(--malo); background: var(--error-fondo); color: var(--error-texto); }
 .caja-aviso { border-left-color: var(--aviso); background: var(--aviso-fondo); color: var(--aviso-texto); }
 .caja-info  { border-left-color: var(--acento); background: var(--info-fondo); color: var(--texto); }
-.caja-error b, .caja-aviso b { color: var(--blanco); }
+.caja-error b { color: var(--blanco); }
+.caja-aviso b { color: inherit; }
 .caja-error .titular { white-space: pre-wrap; }
 .detalle-tecnico { margin-top: 8px; }
 .detalle-tecnico summary { color: var(--tenue); font-size: 12px; cursor: pointer; }

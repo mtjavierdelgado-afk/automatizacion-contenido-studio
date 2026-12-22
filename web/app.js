@@ -4557,7 +4557,8 @@ function tablaClientesPapelera(lista, alTerminar) {
         onclick: async () => {
           try {
             const salida = await pedir(`${BASE}/api/clientes/${encodeURIComponent(ficha.id)}/recuperar`, { method: 'POST' });
-            toast(`Proyecto «${salida.cliente.nombre}» devuelto con lo suyo. Su piloto automático vuelve apagado`);
+            toast(`Proyecto «${salida.cliente.nombre}» devuelto con lo suyo. Su piloto automático vuelve apagado`
+              + (salida.cliente.oculto ? '. Sigue oculto: sale con «Ver ocultos»' : ''));
             await cargarClientes();
             await alTerminar();
             await cargarGaleriaLight(true);
@@ -28708,7 +28709,7 @@ function avisoProgramadosCambiados(f) {
     const que = [...new Set(suyos.flatMap(e => e.que))];
     caja.appendChild(h('div', { clase: 'caja-aviso fila' },
       h('span', { clase: 'crece' }, h('b', {}, `Lo programado en ${enumerarPublicar(suyos.map(e => NOMBRES_RED[e.red]))} `
-        + `(${cuandoLegible(cuando)}) sale como estaba antes. `),
+        + `(${cuandoLegible(cuando)}) ${suyos.some(e => e.dudoso) ? 'puede salir' : 'sale'} como estaba antes. `),
       `Después de programarlo ha cambiado ${enumerarPublicar(que)}, y eso no llega solo. Para que salga lo de ahora, `
         + 'cancélalo y vuelve a programarlo.'),
       h('button', { type: 'button', clase: 'mini', disabled: PUB.preguntando ? true : null,
@@ -28725,10 +28726,14 @@ function enumerarPublicar(partes) {
    vuelve a mandar solo: programar otra vez es la barra de abajo, con su OK. */
 async function volverAProgramarPublicar(cuando) {
   if (!(await guardarPendientePublicar())) return;
-  const f = PUB.ficha;
-  const pid = f.pid;
+  const pid = PUB.pid;
+  /* la ficha de AHORA: con la página abierta hace horas, puede haber salido ya */
+  let f;
+  try { f = await pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}`)); } catch (e) { toast(e.message, true); return; }
+  if (PUB.pid !== pid) return;
+  PUB.ficha = f;
   const suyos = (f.programados_cambiados || []).filter(e => e.cuando === cuando);
-  if (!suyos.length) { pintarModulo(); return; }
+  if (!suyos.length) { pintarModulo(); toast('Eso ya no está pendiente: puede que ya haya salido'); return; }
   const lotes = [...new Set(suyos.map(e => e.lote))];
   /* cancelar quita la subida ENTERA: también las redes que iban en ella */
   const redes = [...new Set((f.envios || []).filter(e => e.estado === 'programado' && lotes.includes(e.lote)).map(e => e.red))];

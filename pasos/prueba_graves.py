@@ -148,10 +148,10 @@ def prueba_programado_cambiado():
     def envio(red, lote):
         campos = PUB.campos_del_lote([red], datos, ajustes, info)
         return {"id": f"e_{red}", "red": red, "lote": lote, "estado": "programado",
-                "cuando": "2026-12-24T19:00:00", "mp4_huella": "h1",
+                "cuando": "2099-12-24T19:00:00", "mp4_huella": "h1",
                 "enviado": {k: v for k, v in PUB.textos_enviados(campos).items()
                             if PUB._campo_de_red(k, red)},
-                "ajustes_mandados": PUB.ajustes_que_salen(red, datos, campos)}
+                "ajustes_mandados": PUB.ajustes_que_salen(red, datos, ajustes, info)}
 
     datos["envios"] = [envio("instagram", "l1"), envio("youtube", "l2")]
 
@@ -171,6 +171,35 @@ def prueba_programado_cambiado():
     otro["envios"][0]["estado"] = "publicado"
     otro["textos"]["instagram"]["descripcion"] = "Un baño enorme"
     igual(que(otro), {}, "lo ya publicado no avisa: no hay nada que volver a programar")
+    # la portada: solo a quien le llega
+    otro = copy.deepcopy(datos)
+    otro["portada"] = {"ms": 1500, "youtube": True}
+    igual(que(otro), {"instagram": ["la portada"], "youtube": ["la portada"]}, "elegir un fotograma avisa")
+    otro["portada"] = {"ms": None, "youtube": True, "tiktok_imagen": True}
+    igual(que(otro), {}, "marcar casillas de otra red, sin portada elegida, no avisa")
+    base = copy.deepcopy(datos)
+    base["portada"] = {"ms": 1500}
+    for e in base["envios"]:
+        e["ajustes_mandados"] = PUB.ajustes_que_salen(e["red"], base, ajustes, info)
+    base["portada"]["youtube"] = True
+    igual(que(base), {"youtube": ["la portada"]}, "la casilla de la miniatura de YouTube avisa solo de YouTube")
+    # lo que se reintentó: puede haber salido lo del primer intento
+    otro = copy.deepcopy(datos)
+    otro["envios"][0]["primer_intento"] = {"enviado": {"instagram_title": "PRECIO 50"}, "ajustes_mandados": None}
+    r = PUB.programados_cambiados(otro, ajustes, info)
+    ok(len(r) == 1 and r[0]["dudoso"] and r[0]["que"] == ["el texto"],
+       "un reintento con otro texto avisa de que puede salir el primero")
+    # la hora ya pasó: ni se avisa ni se cancela
+    otro = copy.deepcopy(datos)
+    for e in otro["envios"]:
+        e.update(cuando="2026-12-01T10:00:00", job_id="j1")
+    igual(que(otro, dict(info, mp4_huella="h2")), {}, "si su hora ya pasó no invita a cancelarlo")
+    PUB._escribir(PUB._ruta_video(CARPETA, "v1"), otro)
+    try:
+        PUB.cancelar(CARPETA, "v1", "e_instagram")
+        ok(False, "cancelar algo cuya hora pasó tiene que parar")
+    except PUB.ErrorPublicar as fallo:
+        ok("ya pasó" in str(fallo), "y cancelarlo tampoco se puede (se publicaría dos veces)")
     viejo = copy.deepcopy(datos)
     for e in viejo["envios"]:
         e.pop("enviado"), e.pop("ajustes_mandados")
@@ -249,9 +278,24 @@ def prueba_corte_aguanta():
     igual([v for _l, v in dicho][0], LO_QUE_DICEN[0], "una escena sin voz no tumba el corte de las demás")
     igual([v for _l, v in dicho][-3:], LO_QUE_DICEN[2:], "(ni las de después)")
 
+    cifras_v = [{"voz": "Mide bien tu sala antes de comprar nada para ella.", "visual": ["La sala"]},
+                {"voz": "Medidas: 90, 120 y 45 cm.", "visual": ["Las medidas"]},
+                {"voz": "El pasillo tiene que quedar siempre libre de muebles.", "visual": ["El pasillo"]}]
+    cifras_b = [("B001", "Mide bien tu sala antes de comprar nada para ella. Medidas: noventa,"),
+                ("B002", "ciento veinte y cuarenta y cinco centímetros. El pasillo tiene que quedar siempre "
+                         "libre de muebles.")]
+    casadas = GV.casar(GV.normalizar_visuales(cifras_v), [{"id": b, "texto": t} for b, t in cifras_b],
+                       con_escena=True)[0]
+    pr, es, p7 = _video(_gv(visuales=cifras_v, aprobado=True, planos=casadas), cifras_b)
+    igual([v for _l, v in _dicho(pr, p7)[0]],
+          [cifras_v[0]["voz"], "Medidas: noventa, ciento veinte y cuarenta y cinco centímetros.", cifras_v[2]["voz"]],
+          "una escena con cifras, que la voz dice con letras, no descuadra las demás")
+
     voz_nueva = [(b, "Un texto que no tiene nada que ver con aquello.") for b, _t in BLOQUES_D6]
     pr, es, p6 = _video(dict(aprobado), voz_nueva)
-    avisos = _dicho(pr, p6)[1]["informe"]["guion_visual"]["avisos"]
+    informe = _dicho(pr, p6)[1]["informe"]["guion_visual"]
+    avisos = informe["avisos"]
+    ok(informe.get("descuadre") is True, "(y queda marcado, para que el piloto no lo publique solo)")
     ok(any("no dice lo mismo que las escenas" in a for a in avisos),
        "si la voz ya no es la de la Parrilla, lo avisa en vez de callarse")
 
@@ -333,6 +377,10 @@ def prueba_otro_idioma(pr, es):
         ok("No se ha grabado la voz" in str(fallo), "un corte distinto para antes de grabar la voz")
     finally:
         P6._corte_por_escenas = real
+    ok(OI._dice_lo_de_al_lado("cold. Now matte wood rules", "one: white and cold.", ["Now matte wood rules"])
+       and not OI._dice_lo_de_al_lado("it costs 150 soles", "it costs one hundred and fifty soles",
+                                      ["paint it all white"]),
+       "con la voz hecha: la frase de al lado para, una cifra escrita de otra forma no")
     ok(not OI._dice_lo_suyo("Now matte wood rules", frases[0] + " Now matte wood rules"),
        "un plano con la frase de al lado pegada no pasa por bueno")
     ok(OI._dice_lo_suyo("Now matte wood rules with walls", "now matte woods rules, with walls"),
@@ -363,6 +411,30 @@ def prueba_editor(servidor, web):
               "con su escena, también la línea nueva")
         ok(all(p["bloque"] for p in gv["planos"]), "y el bloque lo pone el Studio")
         igual(r.json()["entra_con_sin_casar"], [], "la marca que está en la voz de su escena no avisa")
+        # una pestaña de antes de actualizar no manda la escena: sale de su línea
+        sin = [{k: v for k, v in p.items() if k != "escena"} for p in gv["planos"]]
+        web.put(f"/api/proyectos/{pid}/guion_visual", json={"planos": sin})
+        despues = ctx.estado.params("assets")["guion_visual"]["planos"]
+        igual([(p["escena"], p["bloque"]) for p in despues], [(p["escena"], p["bloque"]) for p in gv["planos"]],
+              "guardar sin decir la escena no las junta todas en la primera")
+        # el guion se rehízo con menos bloques: se puede guardar
+        cortos = [dict(bloques[0], texto=" ".join(b["texto"] for b in bloques[:3])), *bloques[1:2]]
+        servidor._bloques_del_guion = lambda _ctx: cortos
+        r = web.put(f"/api/proyectos/{pid}/guion_visual", json={"planos": despues})
+        ok(r.status_code == 200, f"con el guion rehecho también se guarda ({r.status_code} {r.text[:120]})")
+        servidor._bloques_del_guion = lambda _ctx: bloques
+        # la primera versión del corte, YA guardado a mano (o copiado a otro idioma):
+        # abrirlo y guardarlo sin tocar nada no cambia por dónde corta
+        pid = Proyecto.crear(servidor.raiz_proyectos(), "primera version").id
+        ctx = servidor.contexto(pid)
+        viejos = [{"bloque": b["id"], "visual": f"plano {b['id']}"} for b in bloques]
+        ctx.estado.actualizar_params("assets", {"imagenes": "guion", "guion_visual": _gv(
+            corte=True, aprobado=True, planos=viejos)})
+        ok(servidor._ficha_guion_visual(ctx)["escenas"] == [], "un vídeo ya guardado de la primera versión elige bloque")
+        web.put(f"/api/proyectos/{pid}/guion_visual", json={"planos": viejos})
+        gv = ctx.estado.params("assets")["guion_visual"]
+        igual(([p["bloque"] for p in gv["planos"]], gv["corte_escenas"], "escena" in gv["planos"][0]),
+              ([b["id"] for b in bloques], True, False), "y guardarlo lo deja como estaba")
         # un vídeo de antes, sin escenas: igual que siempre
         pid = Proyecto.crear(servidor.raiz_proyectos(), "editor de antes").id
         ctx = servidor.contexto(pid)

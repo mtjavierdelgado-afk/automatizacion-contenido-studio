@@ -8835,6 +8835,8 @@ function bloqueFotoExplicada(c) {
     `${(d.candidatos || []).length} imagen(es) dicen una medida: ${dichas.join(' · ')}`
     + ((d.candidatos || []).length > 6 ? '…' : '') + '. Claude mira cada foto y marca dónde va; '
     + 'el plano queda quieto para que la medida no se mueva. Gratis: no se rehace ninguna imagen.'));
+  conTrazos.filter(([, f]) => f.sin_dibujar).forEach(([sid, f]) =>
+    caja.appendChild(h('div', { clase: 'caja-aviso' }, `${sid}: sus medidas no saldrán en el vídeo (${f.sin_dibujar}).`)));
   if (conTrazos.length) {
     caja.appendChild(h('div', { clase: 'herramientas' },
       h('span', { clase: 'meta' }, `Ya puestas: ${conTrazos.map(([sid, f]) => `${sid} (${f.trazos.length})`).join(', ')}`),
@@ -8869,6 +8871,7 @@ function bloqueFotoExplicada(c) {
         h('span', { clase: 'meta' }, propuesta[sid].map(t => `${NOMBRES_ELEMENTO[t.tipo] || t.tipo}${t.texto ? ` «${t.texto}»` : ''}`).join(' · '))));
     if (est.vistas[sid]) fila.appendChild(h('img', { clase: 'vista-elementos', src: est.vistas[sid], alt: `Cómo queda ${sid}` }));
     else verFotoExplicada(c.v.pid, sid, propuesta[sid]);
+    if ((est.avisosVista || {})[sid]) fila.appendChild(h('p', { clase: 'meta' }, `No saldría: ${est.avisosVista[sid]}`));
     caja.appendChild(fila);
   });
   (ficha.descartes || []).slice(0, 6).forEach(x =>
@@ -8882,7 +8885,7 @@ function bloqueFotoExplicada(c) {
     est.aplicando ? 'Aplicando…' : `Aplicar en ${elegidos.length} imagen(es)`) : null,
     h('button', { clase: 'mini fantasma', disabled: ocupado, onclick: () => {
       Object.values(est.vistas).forEach(u => URL.revokeObjectURL(u));
-      est.ficha = null; est.vistas = {}; est.elegidos = new Set(); est.saltados = []; pintarLight();
+      est.ficha = null; est.vistas = {}; est.avisosVista = {}; est.elegidos = new Set(); est.saltados = []; pintarLight();
     } }, ids.length ? 'Descartar' : 'Cerrar')));
   return bloqueLight('📐 Medidas sobre las fotos', 'cotas, puertas y zonas dibujadas encima, con la cifra que dice la voz', caja);
 }
@@ -8927,6 +8930,9 @@ async function verFotoExplicada(pid, sid, trazos) {
     const ahora = explicadasDelVideo();
     if (ahora.pid !== pid || !ahora.ficha) return;
     ahora.vistas[sid] = URL.createObjectURL(blob);
+    // lo que el montaje no dibujaría (fuera de lo que se ve, en el subtítulo…)
+    const avisos = decodeURIComponent(r.headers.get('X-Avisos') || '');
+    ahora.avisosVista = Object.assign({}, ahora.avisosVista || {}, { [sid]: avisos });
     pintarLight();
   } catch (err) {
     const ahora = explicadasDelVideo();
@@ -8952,6 +8958,9 @@ async function aplicarFotoExplicada(pid, planos, que) {
     toast(`${(r.cambiados || []).length} imagen(es) con las medidas ${que}: se aplica al montar el vídeo (gratis)`
       + ((r.saltados || []).length ? ` · ${(r.saltados || []).length} sin aplicar, mira por qué` : ''));
     if ((r.cambiados || []).length) {
+      // un borrador viejo de «✨ Elementos» de esos planos no trae la medida:
+      // guardarlo la borraría. Se descarta.
+      (r.cambiados || []).forEach(sid => { delete ELEMENTOS_PLANOS.borrador[sid]; delete ELEMENTOS_PLANOS.vista[sid]; });
       ELEMENTOS_PLANOS.datos = null;
       await recargarVideoAbierto();
     }

@@ -12103,6 +12103,10 @@ def cambiar_montaje_de_plano(pid: str, sid: str, cuerpo: dict = Body(default=Non
         existia = isinstance(unidades.get(uid), dict) and "montaje" not in unidades[uid]
         antes = camara.montaje_propio(bloque.get("montaje"))
         cambiado = antes != pedido or (bool(pedido) and bloque.get("montaje") != pedido)
+        if not cambiado and pedido and bloque.get("quieto_por") == "explica":
+            # elegir a mano el mismo «quieto» que puso la medida lo hace SUYO:
+            # quitar luego la medida ya no se lo quitara
+            cambiado = True
         if cambiado:
             if pedido:
                 bloque["montaje"] = pedido
@@ -12468,14 +12472,26 @@ def _geometria_de(plan):
 
 
 def _sets_de(ruta_png):
-    """La carpeta de anclas de la version de assets de esa foto (como p7)."""
-    return os.path.join(os.path.dirname(os.path.dirname(ruta_png)), "sets")
+    """La carpeta de anclas de la version de assets de esa foto: la MISMA que
+    lee p7 (`<v>/assets/sets`, junto a `<v>/escenas`)."""
+    return os.path.join(os.path.dirname(os.path.dirname(ruta_png)), "assets", "sets")
+
+
+def _banda_del_video(ctx, plan):
+    """(y0, y1) del cuadro que ocupa el subtitulo en ESTE video."""
+    FE = _foto_explicada()
+    _lienzo, salida, _aspecto = _geometria_de(plan)
+    banda = PASOS_MODULOS.p7_callouts.banda_subtitulo(salida, ctx.estado.params("callouts") or {})
+    return FE.banda_de(banda, salida)
 
 
 def _estado_explicadas(ctx, plan, escenas):
-    """{sid: {medidas, trazos, quieto_por_explica, montaje_ajeno}} de los
-    planos que dicen una medida o ya llevan trazos."""
+    """{sid: {medidas, trazos, quieto_por_explica, montaje_ajeno, sin_dibujar}}
+    de los planos que dicen una medida o ya llevan trazos. `sin_dibujar` dice
+    por que unas medidas guardadas NO saldran al montar (foto cambiada, plano
+    que se mueve), para que la pantalla lo diga."""
     FE, EV, camara = _foto_explicada(), _elementos_video(), PASOS_MODULOS.camara
+    imagenes = _imagenes_de_planos(ctx, plan)
     callouts = ctx.estado.params("callouts") or {}
     unidades = callouts.get("unidades") or {}
     idioma = (ctx.estado.params("guion") or {}).get("idioma")
@@ -12489,12 +12505,20 @@ def _estado_explicadas(ctx, plan, escenas):
         if not medidas and not trazos:
             continue
         propio = camara.montaje_propio(bloque.get("montaje"))
+        sin_dibujar = ""
+        if trazos:
+            actual = FE.huella(imagenes.get(sid) or "")
+            if any(t.get("huella") and t.get("huella") != actual for t in trazos):
+                sin_dibujar = "la foto cambió: vuelve a proponer sus medidas"
+            elif propio.get("movimiento") != "quieto" or propio.get("profundidad"):
+                sin_dibujar = "el plano se mueve: ponlo «quieto» para que se dibujen"
         salida[sid] = {
             "medidas": [f"{FE._rotulo_valor(v)} {FE.ROTULO_UNIDAD.get(u, u)}" for v, u in medidas],  # noqa: SLF001
             "trazos": trazos,
             "quieto_por_explica": bloque.get("quieto_por") == "explica",
             "montaje_ajeno": bool(propio) and bloque.get("quieto_por") != "explica"
-                             and propio != {"movimiento": "quieto"}}
+                             and propio != {"movimiento": "quieto"},
+            "sin_dibujar": sin_dibujar}
     return salida
 
 
@@ -12529,12 +12553,16 @@ def proponer_explicadas(pid: str, cuerpo: dict = Body(default=None)):
     plan, escenas = _escenas_del_video(ctx)
     pedidos = [str(x) for x in datos.get("planos")] if isinstance(datos.get("planos"), list) else None
     idioma = (ctx.estado.params("guion") or {}).get("idioma")
-    ids = FE.candidatos(escenas, _planos_sin_montaje_propio(plan), idioma, FE.MAX_PLANOS, pedidos)
     imagenes = _imagenes_de_planos(ctx, plan)
-    ids = [s for s in ids if imagenes.get(s) and os.path.isfile(imagenes[s])]
+    con_foto = {s for s, r in imagenes.items() if r and os.path.isfile(r)}
+    ya = [s for s, f in _estado_explicadas(ctx, plan, escenas).items() if f["trazos"]]
+    ids = FE.candidatos(escenas, _planos_sin_montaje_propio(plan), idioma, FE.MAX_PLANOS, pedidos,
+                        excluir=ya, validos=con_foto)
     if not ids:
-        raise ErrorApi(400, "ningún plano con foto dice una medida (un número con cm, m o m²)")
+        raise ErrorApi(400, "no queda ningún plano con foto que diga una medida (un número con cm, m o m²) "
+                            "y no lleve ya las suyas")
     lienzo, _salida, aspecto = _geometria_de(plan)
+    banda = _banda_del_video(ctx, plan)
     por_id = {str(e["id"]): e for e in escenas}
     # LA HUELLA SE TOMA AHORA, al proponer: es la foto que mira Claude
     huellas = {s: FE.huella(imagenes[s]) for s in ids}
@@ -12543,7 +12571,7 @@ def proponer_explicadas(pid: str, cuerpo: dict = Body(default=None)):
         caja = FE.ventana(por_id[s], _sets_de(imagenes[s]), lienzo, aspecto)
         fichas.append({"id": s, "narracion": por_id[s].get("narracion") or "",
                        "medidas": FE.medidas_de(por_id[s].get("narracion"), idioma),
-                       "imagen": FE.copia_con_rejilla(ctx.proyecto.raiz, s, imagenes[s], caja, lienzo)})
+                       "imagen": FE.copia_con_rejilla(ctx.proyecto.raiz, s, imagenes[s], caja, lienzo, banda)})
     rid = uuid.uuid4().hex[:12]
     with _LOCK_EXPLICADAS:
         for viejo in list(_PROPUESTAS_EXPLICADAS)[:-19]:
@@ -12599,6 +12627,9 @@ def aplicar_explicadas(pid: str, cuerpo: dict = Body(default=None)):
     imagenes = _imagenes_de_planos(ctx, plan)
     por_id = {str(e["id"]): e for e in escenas}
     vertical = _es_vertical(ctx, plan)
+    idioma = (ctx.estado.params("guion") or {}).get("idioma")
+    lienzo, salida, aspecto = _geometria_de(plan)
+    banda = _banda_del_video(ctx, plan)
     if _trabajo_que_toca(ctx, ("callouts", "render")):
         raise ErrorApi(409, "el vídeo se está montando ahora: aplícalo cuando termine")
     cambiados, saltados = [], []
@@ -12610,7 +12641,28 @@ def aplicar_explicadas(pid: str, cuerpo: dict = Body(default=None)):
             if sid in no or not isinstance(lista, list):
                 saltados.append({"plano": sid, "por_que": "es una cartela o una cabecera"})
                 continue
-            trazos = [t for t in EV.limpiar(lista) if FE.es_trazo(t) and FE.es_de_foto(t)]
+            # LO QUE MANDA LA PANTALLA SE VUELVE A MIRAR: cifras dichas por la voz
+            # y que se vaya a dibujar de verdad al montar (dentro de lo que se ve,
+            # fuera del subtitulo); si no, un plano quedaria quieto sin medida
+            trazos, malos = FE.validar_guardados(EV.limpiar(lista), escenas, sid, idioma)
+            saltados.extend(malos)
+            if lista and not trazos:
+                # nada valido que poner: el plano se queda como estaba (una
+                # lista vacia es «quitar»; una lista de trazos malos, no)
+                continue
+            if trazos and imagenes.get(sid):
+                mov = FE.mov_quieto(por_id.get(sid) or {}, _sets_de(imagenes[sid]))
+                buenos = []
+                for t in trazos:
+                    dibujable, avisos = FE.al_cuadro([dict(t, huella="")], mov, lienzo, aspecto, "", True,
+                                                     banda, salida)
+                    if dibujable:
+                        buenos.append(t)
+                    else:
+                        saltados.append({"plano": sid, "por_que": "; ".join(avisos) or "no se dibujaría"})
+                if not buenos:
+                    continue
+                trazos = buenos
             uid = f"escena:{sid}"
             bloque = dict(unidades.get(uid)) if isinstance(unidades.get(uid), dict) else {}
             propio = camara.montaje_propio(bloque.get("montaje"))

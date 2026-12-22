@@ -168,16 +168,23 @@ def _unidad_tras(tokens, i):
     return UNIDADES.get(una, "")
 
 
-def candidatos(escenas, no_aplica=(), idioma=None, maximo=MAX_PLANOS, pedidos=None):
+def candidatos(escenas, no_aplica=(), idioma=None, maximo=MAX_PLANOS, pedidos=None,
+               excluir=(), validos=None):
     """Los planos a los que se les puede poner medidas: los que se dibujan
     (sin cartela, ni segunda mitad, ni componente, ni cabecera) y cuya voz dice
-    una medida. Con `pedidos`, solo esos (y siguen teniendo que decirla)."""
+    una medida. Con `pedidos`, solo esos (y siguen teniendo que decirla).
+    `excluir` (los que ya llevan medidas) se salta salvo que se pidan; con
+    `validos`, solo esos (los que tienen foto), y ANTES del tope: si no, un
+    plano sin foto se comeria un hueco y los siguientes no llegarian nunca."""
     no = {str(x) for x in (no_aplica or ())}
     pedidos = {str(x) for x in pedidos} if pedidos else None
+    excluir = {str(x) for x in (excluir or ())}
     salida = []
     for escena in escenas or []:
         sid = str(escena.get("id") or "")
         if not sid or sid in no or (pedidos is not None and sid not in pedidos):
+            continue
+        if (pedidos is None and sid in excluir) or (validos is not None and sid not in validos):
             continue
         if escena.get("cartela") or escena.get("sigue_a") or escena.get("componente") \
                 or escena.get("capitulo_svg"):
@@ -308,8 +315,13 @@ def al_cuadro(elementos, mov, lienzo, aspecto, png, quieto, banda=None, salida=N
             avisos.append("medida sin dibujar: queda demasiado corta para leerse")
             continue
         if banda and nuevo.get("tipo") in ("cota", "zona"):
-            medio = (nuevo["y"] + nuevo.get("y2", nuevo["y"])) / 2
-            if banda[0] <= medio <= banda[1]:
+            # la cifra de una cota va en su centro; el rotulo de una zona, en
+            # su borde de arriba (una zona sin rotulo puede pasar por debajo)
+            if nuevo["tipo"] == "cota":
+                sitio = (nuevo["y"] + nuevo.get("y2", nuevo["y"])) / 2
+            else:
+                sitio = min(nuevo["y"], nuevo.get("y2", nuevo["y"])) + 0.03 if nuevo.get("texto") else -1
+            if banda[0] <= sitio <= banda[1]:
                 avisos.append("medida sin dibujar: caería encima del subtítulo")
                 continue
         listos.append(nuevo)
@@ -327,9 +339,10 @@ def banda_de(banda_subtitulo, salida):
 
 
 # ---------------------------------------------------------------- lo que ve Claude
-def copia_con_rejilla(proyecto_raiz, sid, ruta_png, caja, lienzo):
-    """Una copia JPEG con una rejilla 10x10 rotulada y el rectangulo de lo que
-    se vera en el video. -> ruta relativa al proyecto."""
+def copia_con_rejilla(proyecto_raiz, sid, ruta_png, caja, lienzo, banda=None):
+    """Una copia JPEG con una rejilla 10x10 rotulada, el rectangulo de lo que
+    se vera en el video y, con `banda` ((y0, y1) del cuadro), la franja del
+    subtitulo tachada en rojo. -> ruta relativa al proyecto."""
     from PIL import Image, ImageDraw                        # noqa: PLC0415
     carpeta = os.path.join(proyecto_raiz, CARPETA)
     os.makedirs(carpeta, exist_ok=True)
@@ -350,6 +363,12 @@ def copia_con_rejilla(proyecto_raiz, sid, ruta_png, caja, lienzo):
             sx, sy = w / float(lienzo[0]), h / float(lienzo[1])
             dibujo.rectangle([x0 * sx, y0 * sy, x1 * sx - 1, y1 * sy - 1],
                              outline=(255, 200, 0, 255), width=3)
+            if banda:
+                # la franja del subtitulo, en px de la copia (y del cuadro -> foto)
+                ya = (y0 + banda[0] * (y1 - y0)) * sy
+                yb = (y0 + banda[1] * (y1 - y0)) * sy
+                dibujo.rectangle([x0 * sx, ya, x1 * sx - 1, yb], fill=(255, 40, 40, 70),
+                                 outline=(255, 40, 40, 220), width=2)
         imagen.save(destino, "JPEG", quality=88)
     return os.path.relpath(destino, proyecto_raiz).replace(os.sep, "/")
 
@@ -365,8 +384,8 @@ tienen que caer justo sobre los bordes de lo que se mide.
 
 Cada foto lleva una REJILLA rotulada: las lineas van cada 0.1, de 0 (izquierda /
 arriba) a 1 (derecha / abajo) de la foto ENTERA. El RECTANGULO AMARILLO es lo
-que se vera en el video: pon todo DENTRO de el, y lejos de su borde de abajo
-(ahi va el subtitulo).
+que se vera en el video: pon todo DENTRO de el. La FRANJA ROJA (si la hay) es
+donde va el subtitulo: ninguna cota ni rotulo de zona puede caer dentro.
 
 Trazos que puedes poner (como mucho {maximo} por foto):
   - cota: una linea de medida de (x,y) a (x2,y2) con su cifra. Los extremos,
@@ -437,6 +456,57 @@ def _cota_valida(texto, medidas):
     return ""
 
 
+def _cifras_de(texto, idioma=None):
+    """Cuantos numeros lleva un texto, en cifra o en letra."""
+    tokens = str(texto or "").split()
+    try:
+        import medios                                       # noqa: PLC0415
+        en_letra = len(medios.cifras_en(tokens, idioma or "es"))
+    except Exception:                                       # noqa: BLE001
+        en_letra = 0
+    return max(en_letra, len(re.findall(r"\d+(?:[.,]\d+)*", str(texto or ""))))
+
+
+def rotulo_de_zona_valido(texto, medidas, idioma=None):
+    """Un rotulo de zona sin numeros vale; con numeros, cada uno tiene que ser
+    una medida que dice la voz («noventa cm» con la voz diciendo ochenta, no)."""
+    n = _cifras_de(texto, idioma)
+    if not n:
+        return True
+    dichas = medidas_de(texto, idioma)
+    return len(dichas) >= n and all(
+        any(u == uu and math.isclose(v, vv, abs_tol=1e-6) for vv, uu in medidas) for v, u in dichas)
+
+
+def validar_guardados(trazos, escenas, sid, idioma=None):
+    """Vuelve a mirar unos trazos que llegan para guardarse (de la pantalla):
+    tipo, coordenadas en la foto y cifras dichas por la voz, como `leer`.
+    -> (validos, descartes)"""
+    orden = [e for e in escenas or [] if e.get("id")]
+    indice = {str(e["id"]): i for i, e in enumerate(orden)}
+    if str(sid) not in indice:
+        return [], [{"plano": sid, "por_que": "ese plano no existe"}]
+    medidas = _medidas_cerca(orden, indice[str(sid)], idioma)
+    validos, descartes = [], []
+    for t in trazos or []:
+        if not (es_trazo(t) and es_de_foto(t)) or t.get("tipo") not in TIPOS_TRAZO:
+            continue
+        if any(_coord(t.get(k)) is None for k in ("x", "y", "x2", "y2")):
+            descartes.append({"plano": sid, "por_que": f"{t.get('tipo')}: coordenadas fuera de la foto"})
+            continue
+        if t["tipo"] == "cota" and not _cota_valida(t.get("texto") or "", medidas):
+            descartes.append({"plano": sid, "por_que": f"cota «{str(t.get('texto') or '')[:30]}»: esa medida no la dice la voz"})
+            continue
+        if t["tipo"] == "zona" and t.get("texto") and (len(str(t["texto"])) > 24
+                                                       or not rotulo_de_zona_valido(t["texto"], medidas, idioma)):
+            descartes.append({"plano": sid, "por_que": f"zona «{str(t['texto'])[:30]}»: rótulo no válido"})
+            continue
+        if t["tipo"] in ("arco", "flecha") and t.get("texto"):
+            t = {k: v for k, v in t.items() if k != "texto"}
+        validos.append(t)
+    return validos[:MAX_POR_PLANO], descartes
+
+
 def _medidas_cerca(escenas, i, idioma):
     """Las medidas del plano i y de sus vecinos inmediatos."""
     salida = []
@@ -497,7 +567,7 @@ def leer(datos, escenas, huellas, idioma=None, pedidos=None):
                 el["texto"] = rotulo
             elif tipo == "zona" and texto:
                 texto = texto[:24]
-                if re.search(r"\d", texto) and not _cota_valida(texto, medidas):
+                if not rotulo_de_zona_valido(texto, medidas, idioma):
                     descartes.append({"plano": sid, "por_que": f"zona «{texto}»: lleva una cifra que no dice la voz"})
                     continue
                 el["texto"] = texto

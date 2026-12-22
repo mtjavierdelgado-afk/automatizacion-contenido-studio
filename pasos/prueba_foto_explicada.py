@@ -104,6 +104,11 @@ def prueba_candidatos():
     igual(FE.candidatos(ESCENAS, pedidos=["S005", "S001"]), ["S005"],
           "con planos pedidos, solo esos y si dicen una medida")
     igual(FE.candidatos(ESCENAS, no_aplica=["S002"]), ["S005"], "no en los que no aplican")
+    igual(FE.candidatos(ESCENAS, excluir=["S002"]), ["S005"],
+          "los que ya llevan medidas se saltan: volver a proponer llega a los siguientes")
+    igual(FE.candidatos(ESCENAS, excluir=["S002"], pedidos=["S002"]), ["S002"], "salvo que se pidan")
+    igual(FE.candidatos(ESCENAS, maximo=1, validos={"S005"}), ["S005"],
+          "un plano sin foto no se come el hueco del tope")
 
 
 def prueba_leer():
@@ -140,6 +145,16 @@ def prueba_leer():
     igual(len(FE.leer(muchos, ESCENAS, huellas)[0]["S002"]), FE.MAX_POR_PLANO,
           f"como mucho {FE.MAX_POR_PLANO} por plano")
     igual(FE.leer(datos, ESCENAS, {})[0], {}, "sin la huella de su foto, nada")
+    letra = {"planos": {"S002": [{"tipo": "zona", "texto": "noventa cm", "x": 0.3, "y": 0.4, "x2": 0.6, "y2": 0.8},
+                                 {"tipo": "zona", "texto": "zona 2", "x": 0.3, "y": 0.4, "x2": 0.6, "y2": 0.8},
+                                 {"tipo": "zona", "texto": "ochenta cm", "x": 0.3, "y": 0.4, "x2": 0.6, "y2": 0.8}]}}
+    igual([t.get("texto") for t in FE.leer(letra, ESCENAS, huellas)[0].get("S002", [])], ["ochenta cm"],
+          "una zona con una cifra en letra que no dice la voz, fuera; la que sí, dentro")
+    buenos, malos = FE.validar_guardados(
+        [dict(s2[0]), dict(s2[0], texto="95 cm"), dict(s2[0], x=7.0), {"tipo": "texto", "texto": "x"}],
+        ESCENAS, "S002")
+    ok(len(buenos) == 1 and len(malos) == 2,
+       "lo que llega de la pantalla para guardarse se vuelve a mirar (cifra y coordenadas)")
 
 
 def prueba_ventana():
@@ -198,6 +213,25 @@ def prueba_al_cuadro():
     abajo = dict(cota, y=FE.a_foto(0.5, 0.9, caja, LIENZO)[1], y2=FE.a_foto(0.5, 0.9, caja, LIENZO)[1])
     ok(any("subtítulo" in a for a in FE.al_cuadro([abajo], mov, LIENZO, ASPECTO, png, True, (0.8, 0.97), SALIDA)[1]),
        "encima del subtítulo: no se dibuja")
+    import p7_callouts as p7v                                     # noqa: PLC0415
+    vertical = (1080, 1920)
+    banda_v = FE.banda_de(p7v.banda_subtitulo(vertical, {}), vertical)
+    ok(banda_v and 0.4 < banda_v[0] < banda_v[1] < 0.8,
+       f"en vertical el subtítulo va a media altura {tuple(round(x, 2) for x in banda_v or ())}")
+    lienzo_v = (1024, 1536)
+    mov_v = FE.mov_quieto(ESCENAS[1])
+    caja_v = FE.ventana_de_mov(mov_v, lienzo_v, vertical[0] / vertical[1])
+    medio_y = (banda_v[0] + banda_v[1]) / 2
+    pa, pb = FE.a_foto(0.2, medio_y, caja_v, lienzo_v), FE.a_foto(0.8, medio_y, caja_v, lienzo_v)
+    en_banda = dict(cota, x=pa[0], y=pa[1], x2=pb[0], y2=pb[1], huella="")
+    ok(not FE.al_cuadro([en_banda], mov_v, lienzo_v, vertical[0] / vertical[1], "", True, banda_v, vertical)[0],
+       "y una cota a esa altura se descarta")
+    pa, pb = FE.a_foto(0.2, 0.3, caja_v, lienzo_v), FE.a_foto(0.8, 0.95, caja_v, lienzo_v)
+    zona_grande = {"tipo": "zona", "x": pa[0], "y": pa[1], "x2": pb[0], "y2": pb[1], "rol": "explica", "en": "foto"}
+    ok(FE.al_cuadro([zona_grande], mov_v, lienzo_v, vertical[0] / vertical[1], "", True, banda_v, vertical)[0],
+       "pero una zona sin rótulo que pasa por debajo, no")
+    copia = FE.copia_con_rejilla(carpeta, "S002", png, caja, LIENZO, (0.8, 0.95))
+    ok(os.path.isfile(os.path.join(carpeta, copia)), "la copia para Claude lleva la franja del subtítulo")
     igual(FE.al_cuadro([mano], mov, LIENZO, ASPECTO, png, False, None, SALIDA), ([mano], []),
           "un plano sin medidas sale tal cual, se mueva o no")
     import p7_callouts as p7                                      # noqa: PLC0415
@@ -323,7 +357,20 @@ def prueba_rutas():
         ok("S005" not in r["cambiados"] and any(s["plano"] == "S005" for s in r["saltados"]),
            "y aplicar ya no se lo pisa: lo dice")
 
+        ok(servidor.leer_explicadas(pid)["planos"]["S002"]["sin_dibujar"] == "",
+           "con su foto y quieto, la medida saldrá")
+        r = servidor.aplicar_explicadas(pid, {"planos": {"S002": [dict(trazos[0], texto="95 cm")]}})
+        ok(any("95 cm" in x["por_que"] for x in r["saltados"]),
+           "una cifra que no dice la voz, mandada a mano, no se guarda")
+        try:
+            servidor.proponer_explicadas(pid, {})
+            sin_hueco = False
+        except servidor.ErrorApi:
+            sin_hueco = True
+        ok(sin_hueco, "con todos los planos ya medidos, proponer otra vez no repite los mismos")
         _png(fotos["S002"], (0, 0, 200))
+        ok("foto cambió" in servidor.leer_explicadas(pid)["planos"]["S002"]["sin_dibujar"],
+           "tras rehacer la foto, la pantalla dice que su medida ya no saldrá")
         r = servidor.aplicar_explicadas(pid, {"planos": {"S002": trazos}})
         ok(r["cambiados"] == [] and any("cambió" in s["por_que"] for s in r["saltados"]),
            "con la foto cambiada desde la propuesta, no se aplica")
@@ -341,6 +388,16 @@ def prueba_rutas():
         bloque = ctx.estado.params("callouts")["unidades"]["escena:S002"]
         ok("montaje" not in bloque and "quieto_por" not in bloque,
            "quitarla en «✨ Elementos» también devuelve el movimiento")
+        # elegir a mano el mismo «quieto» que puso la medida lo hace suyo
+        servidor.aplicar_explicadas(pid, {"planos": {"S002": [dict(t, huella=FE.huella(fotos["S002"]))
+                                                               for t in trazos]}})
+        servidor.cambiar_montaje_de_plano(pid, "S002", {"movimiento": "quieto"})
+        servidor.aplicar_explicadas(pid, {"planos": {"S002": []}})
+        bloque = ctx.estado.params("callouts")["unidades"]["escena:S002"]
+        igual(bloque.get("montaje"), {"movimiento": "quieto"},
+              "si la persona eligió «quieto», quitar la medida no se lo quita")
+        igual(servidor._sets_de(fotos["S002"]), os.path.join(os.path.dirname(carpeta), "assets", "sets"),  # noqa: SLF001
+              "las anclas se buscan donde las lee el montaje")
         igual(ctx.estado.params("assets"), assets_antes, "los params de las imágenes, intactos")
     finally:
         (servidor._escenas_del_video, servidor._es_vertical, servidor._imagenes_de_planos,

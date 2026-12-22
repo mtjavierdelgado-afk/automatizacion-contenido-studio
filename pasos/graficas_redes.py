@@ -846,7 +846,8 @@ def estado_de(raiz, cid, pieza_id):
     if p.get("red"):
         p = next(q for q in piezas if q["id"] == p["red"]["de"])
     vacio = {"sitios": [], "versiones": [], "sin_usar": [], "faltan": [], "diseno_original": _formato_de(raiz, cid, p)}
-    return {"id": p["id"], "nombre": p.get("nombre") or "", "sello": p.get("sello") or "", "laminas": p.get("laminas") or 1,
+    return {"id": p["id"], "nombre": p.get("nombre") or "", "sello": p.get("sello") or "",
+            "cambiada": p.get("cambiada") or "", "laminas": p.get("laminas") or 1,
             "medida": p.get("medida") or "", "redes": p.get("redes") or vacio}
 
 

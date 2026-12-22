@@ -207,6 +207,9 @@
     S.raiz.scrollTop = arriba ? 0 : y;
     const foco = (!arriba && antes && document.getElementById(antes)) || (arriba && S.raiz.querySelector('h2'));
     if (foco) foco.focus({ preventScroll: true });
+    // en el móvil la fila de versiones no cabe: que se vea la que está abierta
+    const actual = S.raiz.querySelector('.gr-hermanas [aria-pressed="true"]');
+    if (actual) actual.parentElement.scrollLeft = actual.offsetLeft - actual.parentElement.offsetLeft - 40;
   }
 
   function cabecera(titulo, pista, atras) {
@@ -405,12 +408,12 @@
   }
 
   /** Abre una pieza en el editor; al cerrarlo se vuelve aquí. */
-  function editar(id) {
+  function editar(id, copia) {
     const S = P;
     const volver = { pantalla: S.pantalla === 'detalle' ? 'detalle' : 'versiones', pieza: S.datos.id, version: id === S.datos.id ? '' : id };
     S.opc.alCerrar = null;
     cerrar();
-    S.opc.editar(id, volver);
+    S.opc.editar(id, volver, !!copia);
   }
 
   /* ---------------------------------------------------------------- una versión, de cerca */
@@ -500,7 +503,8 @@
     uno.push(el('div', { clase: 'gr-botones' },
       boton('Retocar esta versión', 'ce-primario gr-retocar', () => editar(v.id), { disabled: ocupado }),
       v.retocada && v.estado === 'retocada' ? boton('Quitar mis retoques', 'gr-quitar-retoques', () => rehacer(v), { disabled: ocupado }) : null,
-      v.laminas > 1 ? null : boton('Descargar JPG', 'gr-jpg', () => S.opc.descargar({ id: v.id, laminas: 1 }, 'jpg'))));
+      v.laminas > 1 ? null : boton('Descargar JPG', 'gr-jpg', () => S.opc.descargar({ id: v.id, laminas: 1 }, 'jpg')),
+      boton('Duplicarla aparte', 'gr-duplicar', () => editar(v.id, true), { disabled: ocupado, title: 'Una gráfica nueva y suelta a partir de esta versión' })));
     uno.push(el('p', { clase: 'gr-pista' }, 'Los retoques son solo de esta versión. Para cambiarlas todas, edita la original.'));
     return uno;
   }
@@ -635,7 +639,14 @@
       crear.disabled = crearTodo.disabled = vacio || ocupado;
       return !vacio;
     };
-    const tocar = () => { u.tocado = true; mira(); programarPrevias(p); };
+    const tocar = () => {
+      u.tocado = true;
+      mira();
+      // lo que se ve ya no es lo que hay escrito: se dice al momento, no al repintar
+      for (const m of S.raiz.querySelectorAll('.gr-previas .gr-marco')) m.classList.add('vieja');
+      for (const c of S.raiz.querySelectorAll('.gr-previas .gr-chapa')) { c.className = 'gr-chapa'; c.textContent = 'Pintando…'; }
+      programarPrevias(p);
+    };
     const campos = p.cambian.map((t, i) => {
       const a = el('textarea', { id: `gr-campo-${i}`, rows: '2', maxlength: '400', disabled: ocupado });
       a.value = u.textos[t.clave];

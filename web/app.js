@@ -37392,17 +37392,24 @@ async function crearGrafica(cid) {
 let CARGA_EDITOR_CAPAS = null;
 
 function cargarEditorCapas() {
-  if (window.EditorCapas) return Promise.resolve(window.EditorCapas);
+  if (window.EditorCapas && window.GraficasRedes) return Promise.resolve(window.EditorCapas);
   if (CARGA_EDITOR_CAPAS) return CARGA_EDITOR_CAPAS;
   const js = document.body.dataset.editorJs || 'graficas_editor.js';
   const css = document.body.dataset.editorCss || 'graficas_editor.css';
-  CARGA_EDITOR_CAPAS = new Promise((ok, mal) => {
-    document.head.appendChild(h('link', { rel: 'stylesheet', href: css }));
-    const guion = h('script', { src: js });
-    guion.addEventListener('load', () => (window.EditorCapas ? ok(window.EditorCapas) : mal(new Error('el editor no ha arrancado'))));
+  const cargar = (src, hoja) => new Promise((ok, mal) => {
+    document.head.appendChild(h('link', { rel: 'stylesheet', href: hoja }));
+    const guion = h('script', { src });
+    guion.addEventListener('load', ok);
     guion.addEventListener('error', () => mal(new Error('no se ha podido cargar el editor')));
     document.head.appendChild(guion);
-  }).catch(e => { CARGA_EDITOR_CAPAS = null; throw e; });
+  });
+  // «Adaptar a las redes» va detrás: usa los botones del editor
+  CARGA_EDITOR_CAPAS = cargar(js, css)
+    .then(() => cargar(document.body.dataset.redesJs || 'graficas_redes.js', document.body.dataset.redesCss || 'graficas_redes.css'))
+    .then(() => {
+      if (!window.EditorCapas || !window.GraficasRedes) throw new Error('el editor no ha arrancado');
+      return window.EditorCapas;
+    }).catch(e => { CARGA_EDITOR_CAPAS = null; throw e; });
   return CARGA_EDITOR_CAPAS;
 }
 
@@ -37466,7 +37473,74 @@ function opcionesEditorCapas(cid, cat, pieza) {
     // «Descargar» del modo sencillo (graficas-facil): lo guardado, como en la lista
     descargar: (p, como) => (como === 'png' || como === 'jpg' ? descargarGrafica(cid, p.id, como) : descargarLaminas(cid, p, como)),
     alCerrar: cambio => { if (cambio) { GRAF.piezas[cid] = undefined; pintarLight(); } },
+    // graficas-6-redes: del editor a las versiones de cada red, y de vuelta
+    redes: que => { GRAF.piezas[cid] = undefined; pintarLight(); abrirRedesGrafica(cid, que); },
+    editar: (id, volver, duplicar) => editarDesdeRedes(cid, id, volver, duplicar),
   };
+}
+
+/* UNA GRÁFICA, ADAPTADA A CADA RED (rama graficas-6-redes, 22-12-2026): la
+   pantalla es web/graficas_redes.js. `que`: {pantalla, pieza?, version?, plantilla?}. */
+let ABRIENDO_REDES = false;
+
+async function abrirRedesGrafica(cid, que) {
+  if (ABRIENDO_REDES) return;
+  ABRIENDO_REDES = true;
+  try {
+    const [cat] = await Promise.all([catalogoGraficas(), cargarEditorCapas()]);
+    if (GRAF.kits[cid] === undefined) GRAF.kits[cid] = (await pedir(apiGraficas(cid, '/kit'))).kit || null;
+    await window.GraficasRedes.abrir(opcionesEditorCapas(cid, cat), que);
+  } catch (e) { toast(e.message, true); } finally { ABRIENDO_REDES = false; }
+}
+
+/** Abre una gráfica (o una versión) en el editor y, al cerrarlo, vuelve a las redes. */
+async function editarDesdeRedes(cid, id, volver, duplicar) {
+  let lista;
+  try { lista = (await pedir(apiGraficas(cid, '/piezas'))).piezas; } catch (e) { toast(e.message, true); return; }
+  GRAF.piezas[cid] = lista;
+  pintarLight();
+  const p = lista.find(x => x.id === id);
+  if (!p) { toast('Esa gráfica ya no está.', true); return; }
+  await abrirEditorCapas(cid, p, { duplicar: !!duplicar, alCerrar: cambio => {
+    if (cambio) { GRAF.piezas[cid] = undefined; pintarLight(); }
+    abrirRedesGrafica(cid, volver);
+  } });
+}
+
+/** Lo de las redes en la tarjeta de una gráfica: sus versiones no salen sueltas. */
+function filaDeRedesGrafica(cid, p) {
+  const r = p.redes || { sitios: [], versiones: [], sin_usar: [] };
+  const n = r.versiones.length + r.sin_usar.length;
+  const ojo = r.versiones.filter(v => v.estado === 'cambio' || v.estado === 'revisala').length;
+  const abrir = pantalla => abrirRedesGrafica(cid, { pantalla, pieza: p.id });
+  return [
+    n || r.sitios.length ? h('span', { clase: 'meta versiones-de-red' }, plural(n, 'versión para otra red', 'versiones para otras redes')
+      + (ojo ? ` · ${plural(ojo, 'por revisar', 'por revisar')}` : '')) : null,
+    h('div', { clase: 'fila fila-redes' },
+      r.sitios.length || n
+        ? h('button', { clase: 'mini primario ver-versiones', onclick: () => abrir('versiones') }, 'Ver versiones')
+        : h('button', { clase: 'mini primario adaptar-redes', title: 'La misma gráfica al tamaño de Instagram, Facebook, TikTok y YouTube (gratis). Esta no cambia.',
+          onclick: () => abrir('elegir') }, 'Adaptar a las redes'),
+      r.sitios.length ? h('button', { clase: 'mini descargar-redes', title: 'Un ZIP con una carpeta por red', onclick: () => abrir('descargar') }, 'Descargar por redes') : null,
+      h('button', { clase: 'mini guardar-plantilla', title: 'Para repetirla otro día cambiando solo el texto y la foto', onclick: () => abrir('guardar') }, 'Guardar como plantilla')),
+  ];
+}
+
+async function borrarGrafica(cid, p) {
+  const r = p.redes || { versiones: [], sin_usar: [] };
+  const n = r.versiones.length + r.sin_usar.length;
+  let versiones = '';
+  try {
+    if (n) {
+      await cargarEditorCapas();
+      versiones = await window.GraficasRedes.preguntarBorrar(p.nombre, n);
+      if (!versiones) return;
+    } else if (!window.confirm(`¿Borrar «${p.nombre}»? No se puede deshacer.`)) return;
+    await pedir(apiGraficas(cid, `/piezas/${p.id}${versiones ? `?versiones=${versiones}` : ''}`), { method: 'DELETE' });
+    if (n) GRAF.piezas[cid] = undefined;
+    else GRAF.piezas[cid] = (GRAF.piezas[cid] || []).filter(x => x.id !== p.id);
+    pintarLight();
+  } catch (e) { toast(e.message, true); }
 }
 
 /* «Carruseles en lote» (graficas-3c-extras): una lista separada por --- o un
@@ -37541,12 +37615,15 @@ async function carruselesEnLoteGraficas(cid) {
 
 function seccionGraficasDelProyecto(cid) {
   const caja = h('div', { clase: 'seccion-graficas' });
-  const lista = GRAF.piezas[cid];
+  // la versión de una red va dentro de la tarjeta de su original
+  const lista = GRAF.piezas[cid] ? GRAF.piezas[cid].filter(p => !p.red) : GRAF.piezas[cid];
   caja.appendChild(h('div', { clase: 'light-cab' },
     h('h3', {}, 'Gráficas'),
     h('span', { clase: 'meta' }, lista ? plural(lista.length, 'pieza', 'piezas') : ''),
     h('span', { clase: 'crece' }),
     GRAF.lotes && GRAF.lotes[cid] ? h('span', { clase: 'meta lote-graficas', role: 'status' }, GRAF.lotes[cid]) : null,
+    lista && lista.length ? h('button', { clase: 'mini tus-plantillas', title: 'Las gráficas que guardaste para repetirlas cambiando el texto y la foto',
+      onclick: () => abrirRedesGrafica(cid, { pantalla: 'plantillas' }) }, 'Tus plantillas') : null,
     h('button', { clase: 'primario crear-en-graficas', title: 'Una publicación, un carrusel o una historia (gratis)',
       onclick: () => crearGrafica(cid) }, '+ Crear')));
   if (lista === undefined) {
@@ -37581,6 +37658,7 @@ function seccionGraficasDelProyecto(cid) {
       h('button', { clase: 'abrir-pieza', title: 'Abrir para cambiarla', onclick: abrir }, img),
       h('b', {}, p.nombre),
       h('span', { clase: 'meta' }, enCapas ? `${p.medida} · en capas` + (p.laminas > 1 ? ` · ${p.laminas} láminas` : '') : p.medida),
+      ...filaDeRedesGrafica(cid, p),
       h('div', { clase: 'fila' },
         p.laminas > 1 ? h('button', { clase: 'mini descargar-zip', title: 'Todas las láminas en JPG, numeradas, con sus textos alternativos',
           onclick: () => descargarLaminas(cid, p, 'zip') }, 'ZIP') : null,
@@ -37593,14 +37671,7 @@ function seccionGraficasDelProyecto(cid) {
           onclick: () => abrirEditorCapas(cid, p) }, 'Abrir en el editor nuevo'),
         h('button', { clase: 'mini', onclick: () => (enCapas ? abrirEditorCapas(cid, p, { duplicar: true })
           : abrirEditorGrafica(cid, Object.assign({}, p, { id: '' }))) }, 'Duplicar'),
-        h('button', { clase: 'mini fantasma', onclick: async () => {
-          if (!window.confirm(`¿Borrar «${p.nombre}»? No se puede deshacer.`)) return;
-          try {
-            await pedir(apiGraficas(cid, `/piezas/${p.id}`), { method: 'DELETE' });
-            GRAF.piezas[cid] = (GRAF.piezas[cid] || []).filter(x => x.id !== p.id);
-            pintarLight();
-          } catch (e) { toast(e.message, true); }
-        } }, 'Borrar')));
+        h('button', { clase: 'mini fantasma', onclick: () => borrarGrafica(cid, p) }, 'Borrar')));
   })));
   return caja;
 }

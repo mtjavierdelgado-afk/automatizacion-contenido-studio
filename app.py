@@ -27906,7 +27906,12 @@ def graficas_ver_redes(cid: str, pieza_id: str, peticion: Request):
     """Las versiones por red de una gráfica (o las de su original, si es una
     versión), con su estado. Solo lee."""
     R, _M, raiz, _x = _contexto_redes(cid, peticion)
-    return _por_capas(R.estado_de, raiz, cid, pieza_id)
+    estado = _por_capas(R.estado_de, raiz, cid, pieza_id)
+    with _CERROJO_TRABAJOS_CAPAS:
+        # si se está adaptando (se cerró la pantalla a medias), la barra se retoma
+        estado["trabajo"] = next((t for t, v in _TRABAJOS_CAPAS.items() if v.get("redes") and v["cid"] == cid
+                                  and v["pieza"] == estado["id"] and not v["fin"]), "")
+    return estado
 
 
 @app.post("/api/graficas/{cid}/piezas/{pieza_id}/redes", status_code=202)

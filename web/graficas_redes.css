@@ -71,6 +71,11 @@ button.gr-version:focus-visible { outline: none; }
 .gr-sin-usar .gr-marco { --gr-alto: 150px; }
 .gr-pie { padding-top: 6px; }
 
+@media (min-width: 1000px) {
+  .gr-p-versiones { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; align-items: start; }
+  .gr-p-versiones > :not(.gr-grupo) { grid-column: 1 / -1; }
+}
+
 /* de cerca */
 .gr-hermanas { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; }
 .gr .gr-hermanas .ce-btn { flex: none; white-space: nowrap; }

@@ -217,12 +217,15 @@ _PALABRAS_DE_PERSONA = re.compile(
     r"\b(?:people|persons?|humans?|man|men|woman|women|girl|boys?|girls|child|"
     r"children|kids?|friends?|couple|family|human faces?|portrait of a|"
     r"teachers?|students?|crowd|customers?|workers?|audience|"
-    r"mothers?|fathers?|parents?|bab(?:y|ies)|toddlers?|baristas?|chefs?|hands|"
+    r"mothers?|fathers?|parents?|bab(?:y|ies)|toddlers?|baristas?|chefs?|hands?|"
     r"personas?|gente|hombres?|mujer(?:es)?|ni[nñ][oa]s?|amig[oa]s?|familia|"
-    r"madres?|padres?|beb[eé]s?|manos)\b", re.I)
+    r"madres?|padres?|beb[eé]s?|manos?)\b", re.I)
 #: «family room», «kids' room»: el nombre de un sitio, no gente.
 _SITIO_CON_NOMBRE = re.compile(
-    r"\b(?:family|kids?|children|baby|boys?|girls?)(?:['’]s?)?\s+(?:room|bedroom|bathroom|area|corner)s?\b", re.I)
+    r"\b(?:family|kids?|children|baby|boys?|girls?|parents?|chefs?)(?:['’]s?)?\s+"
+    r"(?:room|bedroom|bathroom|playroom|kitchen|area|corner|crib)s?\b"
+    r"|\bhands?-free\b"
+    r"|\b(?:clock|minute|hour)\s+hands?\b|\bsecond[- ]hand\b|\b(?:left|right)[- ]hand\s+(?:side|corner|wall)\b", re.I)
 #: La frase narrada viaja DENTRO del prompt (`p6_assets._con_narracion`) y en
 #: espanol dice «personas», «familia»... sin que salga nadie: se quita antes.
 _FRASE_NARRADA = re.compile(r'This shot accompanies the narration line:\s*".*?"\.?', re.S)

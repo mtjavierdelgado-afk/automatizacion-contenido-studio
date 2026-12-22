@@ -1950,19 +1950,24 @@ def _ancla_ajena(ficha, escena):
                          and f" {ancla} " not in f" {texto} ")
 
 
-def _voz_corregida(ficha, escena, dicho):
+def _voz_corregida(ficha, escena, escenas):
     """Si el plano dice casi lo mismo que el ancla y esa frase YA NO SE DICE en
     ningun sitio: es la misma frase con una palabra corregida, no otra.
 
     Lo segundo es lo que la separa de dos frases paralelas («la primera capa
     es…», «la segunda capa es…»): si la del ancla sigue en el video, la cartela
-    va alli."""
+    va alli. Y si otro plano se le parece mas, la corregida es esa."""
     ancla = _texto_clave({"narracion": (ficha or {}).get("ancla")})
-    texto = _texto_clave(escena)
-    if not ancla or not texto or f" {ancla} " in dicho:
+    textos = [t for t in map(_texto_clave, escenas) if t]
+    if not ancla or f" {ancla} " in f" {' '.join(textos)} ":
         return False
-    return difflib.SequenceMatcher(None, ancla.split(), texto.split(),
-                                   autojunk=False).ratio() >= 0.7
+
+    def parecido(texto):
+        return difflib.SequenceMatcher(None, ancla.split(), texto.split(),
+                                       autojunk=False).ratio()
+
+    propio = parecido(_texto_clave(escena))
+    return propio >= 0.7 and propio >= max(map(parecido, textos), default=0)
 
 
 def _empieza_aqui(ancla, escenas, indice):
@@ -2020,7 +2025,6 @@ def _marcar_cartelas(escenas, beats, p):
     """
     por_texto = _cartelas_por_texto(p)
     plan, apartadas = {}, []
-    dicho = f" {' '.join(t for t in map(_texto_clave, escenas) if t)} "
     for indice, escena in enumerate(escenas):
         # POR LO QUE DICE EL PLANO, Y SI NO POR SU NUMERO.
         #
@@ -2045,7 +2049,7 @@ def _marcar_cartelas(escenas, beats, p):
             # ficha sabe contra que texto se decidio y no es este, se coloca
             # abajo por donde EMPIEZA ese texto (`_cartelas_por_inicio`).
             if (isinstance(ficha, dict) and _ancla_ajena(ficha, escena)
-                    and not _voz_corregida(ficha, escena, dicho)):
+                    and not _voz_corregida(ficha, escena, escenas)):
                 apartadas.append((escena["id"], ficha))
                 ficha = None
         if isinstance(ficha, dict) and ficha.get("plantilla"):

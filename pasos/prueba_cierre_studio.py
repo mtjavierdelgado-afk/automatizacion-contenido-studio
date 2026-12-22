@@ -182,16 +182,17 @@ def prueba_cartela_con_otro_corte():
     escenas = [{"id": "S001", "narracion": "La primera capa es la luz general de toda la sala."},
                {"id": "S002", "narracion": "Con un solo foco de luz en el techo no basta."}]
 
-    def dicho(es):
-        return f" {' '.join(P6._texto_clave(e) for e in es)} "  # noqa: SLF001
-
     f = {"plantilla": "tesis", "ancla": "Con un solo punto de luz en el techo no basta."}
-    ok(P6._voz_corregida(f, escenas[1], dicho(escenas)), "una palabra corregida: sigue en su plano")  # noqa: SLF001
-    ok(not P6._voz_corregida(f, escenas[0], dicho(escenas)), "otra frase, no")  # noqa: SLF001
+    ok(P6._voz_corregida(f, escenas[1], escenas), "una palabra corregida: sigue en su plano")  # noqa: SLF001
+    ok(not P6._voz_corregida(f, escenas[0], escenas), "otra frase, no")  # noqa: SLF001
     paralela = {"id": "S003", "narracion": "La segunda capa es la luz general de toda la sala."}
     ok(not P6._voz_corregida({"ancla": escenas[0]["narracion"]}, paralela,  # noqa: SLF001
-                             dicho(escenas + [paralela])),
+                             escenas + [paralela]),
        "ni una frase paralela, si la suya sigue en el vídeo")
+    corregida = {"id": "S001", "narracion": "La primera capa es la luz general de todo el salón."}
+    ok(not P6._voz_corregida({"ancla": escenas[0]["narracion"]}, dict(paralela, narracion="La segunda capa es la "  # noqa: SLF001
+                             "luz puntual de toda la sala."), [corregida, paralela]),
+       "ni si otro plano se le parece más")
 
 
 def prueba_solo_cortar():
@@ -232,8 +233,9 @@ def prueba_profundidad():
         return camara.tiene_personas(dict({"prompt": texto}, **mas))
 
     ok(not hay("a sofa. no silhouette of a person", sin_personas=True), "un vídeo sin personas la conserva")
-    ok(hay("close-up of hands") and hay("a mother and her baby"), "manos, madres y bebés la quitan")
-    ok(not hay("an empty family room") and not hay("a kids' room"), "el nombre de una habitación, no")
+    ok(hay("close-up of hands") and hay("a hand on a lamp") and hay("a mother and her baby"), "manos, madres y bebés la quitan")
+    ok(not hay("an empty family room") and not hay("a kids' room") and not hay("parents' bedroom")
+       and not hay("a hands-free faucet, left-hand side"), "el nombre de una habitación, no")
     ok(not hay("a table, no hands, no people"), "ni lo que se prohíbe")
 
 

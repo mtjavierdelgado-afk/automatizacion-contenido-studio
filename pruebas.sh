@@ -62,6 +62,7 @@ suites=(
   pasos/prueba_gv_sitios.py
   pasos/prueba_piloto_al_dia.py
   pasos/prueba_direccion_al_dia.py
+  pasos/prueba_cierre_studio.py
   pasos/prueba_png_seguro.py
   pasos/prueba_diagramas.py
   pasos/prueba_otro_idioma.py

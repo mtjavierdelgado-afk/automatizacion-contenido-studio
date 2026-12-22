@@ -78,7 +78,15 @@ case "$url" in
     cp "$PRUEBA/nuevo.tgz" "$destino" ;;
   *api.github.com/repos/*/branches/*)
     printf '%s' "$config" | grep -q "Bearer token_bueno" || exit 22 ;;
-  */api/trabajos*) echo '{"trabajos":[]}' ;;
+  */api/trabajos*)
+    # `trabajo_desde`: a partir de que consulta hay un trabajo en marcha
+    n="$(grep -c '/api/trabajos' "$PRUEBA/llamadas")"
+    if [ -f "$PRUEBA/trabajo_desde" ] && [ "$n" -ge "$(cat "$PRUEBA/trabajo_desde")" ]; then
+      echo '{"trabajos":[{"id":"t1"}]}'
+    else echo '{"trabajos":[]}'; fi ;;
+  */api/piloto)
+    if [ -f "$PRUEBA/piloto_trabajando" ]; then echo '{"cuenta":{"trabajando":1}}'
+    else echo '{"cuenta":{"trabajando":0}}'; fi ;;
   */api/salud*)
     # la version «nueva» no arranca si asi lo pide el escenario
     if grep -q v2 "$RAIZ_FALSA/app/app.py" && [ -f "$PRUEBA/nueva_rota" ]; then exit 7; fi
@@ -130,7 +138,7 @@ tar -czf "$T/nuevo.tgz" -C "$T/fuente" repo-main
 montar() {
   local R="$T/raiz"
   rm -rf "$R" "$T/llamadas" "$T/curl_entrada" "$T/repo_privado" "$T/token" "$T/npm_roto" "$T/nueva_rota" "$T/pip_roto" "$T/binarios" \
-         "$T/etc" "$T/nginx_roto" "$T/viejo" "$T/daemon_roto"
+         "$T/etc" "$T/nginx_roto" "$T/viejo" "$T/daemon_roto" "$T/trabajo_desde" "$T/piloto_trabajando"
   mkdir -p "$R/app/motores/reglas" "$R/app/cache" "$R/app/despliegue/login" \
            "$R/login/node_modules/viejo" "$R/login/datos" "$R/datos" "$R/venv/bin" "$T/binarios"
   echo "print('v1')" > "$R/app/app.py"
@@ -191,7 +199,7 @@ correr() {
   ASVS_TOKEN_FICHERO="$T/token/github_token" \
   ASVS_RAIZ="$T/raiz" RAIZ_FALSA="$T/raiz" ASVS_BIN="$T/binarios" ASVS_REPO="yo/estudio" \
     ASVS_SYSTEMD="$T/etc/systemd/system" ASVS_NGINX="$T/etc/nginx" ASVS_FUENTES="/fuentes/falsas" \
-    bash ${ASVS_TRAZA:-} "$ASVS" actualizar > "$T/salida" 2>&1
+    bash ${ASVS_TRAZA:-} "$ASVS" actualizar "$@" > "$T/salida" 2>&1
 }
 
 echo "[A] pip falla: no se toca nada"
@@ -207,6 +215,19 @@ ok 'grep -q "v1" "$T/raiz/app/app.py" && grep -q "login v1" "$T/raiz/login/serve
    "el codigo y el login siguen como estaban"
 ok '! grep -q "systemctl stop" "$T/llamadas"' "y el estudio no se ha parado"
 ok 'grep -q "npm ERR! sin red" "$T/salida"' "el error de npm se ensena, no se traga"
+
+echo "[B2] un trabajo en marcha: no se corta (cierre-studio, 22-12)"
+montar; echo 1 > "$T/trabajo_desde"; correr; codigo=$?
+ok '[ $codigo -ne 0 ] && ! grep -q codeload "$T/llamadas"' "si ya lo habia, ni se baja el codigo"
+montar; echo 2 > "$T/trabajo_desde"; correr; codigo=$?
+ok '[ $codigo -ne 0 ] && grep -q codeload "$T/llamadas" && ! grep -q "systemctl" "$T/llamadas"' \
+   "si empieza mientras se baja, no se para el estudio"
+ok 'grep -q "v1" "$T/raiz/app/app.py" && grep -q "login v1" "$T/raiz/login/server.js" && grep -q "no se ha cambiado nada" "$T/salida"' \
+   "no cambia nada y se dice"
+montar; touch "$T/piloto_trabajando"; correr; codigo=$?
+ok '[ $codigo -ne 0 ] && ! grep -q "systemctl" "$T/llamadas"' "un video del piloto entre dos pasos tambien cuenta"
+montar; echo 2 > "$T/trabajo_desde"; correr --forzar; codigo=$?
+ok '[ $codigo -eq 0 ] && grep -q "v2" "$T/raiz/app/app.py"' "y con --forzar se actualiza igual"
 
 echo "[C] la version nueva no contesta: se vuelve a la anterior"
 montar; touch "$T/nueva_rota"; correr; codigo=$?

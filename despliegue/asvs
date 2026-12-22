@@ -152,10 +152,16 @@ reiniciar() {
 # Cuantos trabajos estan corriendo ahora mismo. Vacio si no se puede saber
 # (el estudio parado, o sin jq): quien llama lo trata como «ninguno».
 _trabajos_activos() {
-  local puerto
+  local puerto trabajos piloto
   puerto="$(_puerto)"
-  curl -fsS --max-time 5 "http://127.0.0.1:${puerto:-8110}/api/trabajos?activos=1" 2>/dev/null \
-    | jq -r '.trabajos | length' 2>/dev/null || true
+  trabajos="$(curl -fsS --max-time 5 "http://127.0.0.1:${puerto:-8110}/api/trabajos?activos=1" 2>/dev/null \
+    | jq -r '.trabajos | length' 2>/dev/null || true)"
+  # Y LOS VIDEOS DEL PILOTO (cierre-studio, 22-12): entre un paso y el siguiente
+  # no tienen ningun trabajo, y reiniciar ahi los deja en «Interrumpido».
+  piloto="$(curl -fsS --max-time 5 "http://127.0.0.1:${puerto:-8110}/api/piloto" 2>/dev/null \
+    | jq -r '.cuenta.trabajando // 0' 2>/dev/null || true)"
+  # el mayor de los dos: un video del piloto con su paso en marcha es UNO
+  if [ "${piloto:-0}" -gt "${trabajos:-0}" ] 2>/dev/null; then echo "$piloto"; else echo "$trabajos"; fi
 }
 
 # Donde se instalan los dos mandos. Variable solo para poder probar
@@ -490,7 +496,7 @@ actualizar() {
   # imagenes que ya se han pagado. Se pregunta antes de bajar nada.
   activos="$(_trabajos_activos)"
   if [ -n "$activos" ] && [ "$activos" -gt 0 ] && [ "$forzar" = 0 ]; then
-    no "hay $activos trabajo(s) en marcha (una tanda de imagenes, un render...)."
+    no "hay $activos trabajo(s) en marcha (una tanda de imagenes, un render, un video del piloto...)."
     echo "  Actualizar ahora lo cortaria a medias. Espera a que acabe, o fuerza con:"
     echo "      asvs actualizar --forzar"
     exit 1
@@ -540,6 +546,18 @@ actualizar() {
   rm -rf "$anterior"; mkdir -p "$anterior/app" "$anterior/login"
   rsync -a "${EXCLUIR_CODIGO[@]}" "$RAIZ/app/" "$anterior/app/"
   rsync -a "${EXCLUIR_LOGIN[@]}" "$RAIZ/login/" "$anterior/login/"
+
+  # Y SE VUELVE A PREGUNTAR, justo antes de parar (cierre-studio, 22-12): bajar
+  # el codigo y las librerias son minutos, y en ese rato el piloto o una persona
+  # pueden haber lanzado algo que se paga. Aqui todavia no se ha tocado nada.
+  activos="$(_trabajos_activos)"
+  if [ -n "$activos" ] && [ "$activos" -gt 0 ] && [ "$forzar" = 0 ]; then
+    no "mientras se bajaba la version nueva ha empezado un trabajo ($activos en marcha): no se ha cambiado nada."
+    echo "  Espera a que acabe y vuelve a lanzar la actualizacion, o fuerza con:"
+    echo "      asvs actualizar --forzar"
+    rm -rf "$temporal"
+    exit 1
+  fi
 
   # Y SI ALGO FALLA DE AQUI EN ADELANTE, se vuelve a lo que habia y se
   # arranca. Antes solo se re-arrancaba, con el codigo a medio cambiar.

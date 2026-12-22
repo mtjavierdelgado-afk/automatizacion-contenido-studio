@@ -2056,7 +2056,10 @@ def clave_youtube():
             return guardada
     except Exception:                                       # noqa: BLE001
         pass
-    return str(os.environ.get("YOUTUBE_API_KEY") or "").strip()
+    # sin la suya, la de «Analizar cuentas» (rama cierre-studio): es la misma
+    # clave de Google
+    return (str(os.environ.get("YOUTUBE_API_KEY") or "").strip()
+            or CLAVES.clave_youtube_de_cuentas())
 
 
 def seo_real_de(datos):

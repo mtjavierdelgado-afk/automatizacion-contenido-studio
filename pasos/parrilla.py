@@ -171,7 +171,8 @@ _REGLAS = """REGLAS GENERALES
 13. "Marca" solo si el original enseña en una escena lo que NO se debe hacer o lo que SÍ (un error y su solución, un antes y después, lo correcto frente a lo incorrecto): pon en esa ESCENA, después de «ESCENA n» y antes de «Visual», la línea "Marca: ✗" (lo que no se hace) o "Marca: ✓" (lo que sí). El Studio pone en sus planos una cruz roja o un check verde. Si no, quita la línea.
 14. "Entra con" solo con "Imágenes: guion" y "Uso: exacto", cuando una imagen tiene que verse justo cuando la voz dice algo (un paso de un tutorial, un botón, un objeto que se nombra): escribe esa línea como `Visual (entra con «palabras»): …`, con 2 a 8 palabras SEGUIDAS copiadas tal cual de la «Voz:» de esa escena. La primera línea Visual del vídeo no la lleva. Si no hace falta, escribe «Visual:» a secas.
 15. "Personas: no" solo si el original pide que no salga nadie en las imágenes (una clase sobre un espacio, un tutorial de objetos, un antes y después de una habitación): entonces ninguna línea «Visual:» nombra personas, manos ni siluetas. Si no lo pide, quita la línea.
-16. "Estilo" solo si el original nombra el estilo del Studio con el que se hace el vídeo: escribe su nombre tal cual. Si no lo nombra, quita la línea."""
+16. "Estilo" solo si el original nombra el estilo del Studio con el que se hace el vídeo: escribe su nombre tal cual. Si no lo nombra, quita la línea.
+17. "Estructura: clase" solo si el original es una clase, un taller o un tutorial que enseña a HACER algo paso a paso, con "Uso: adaptar" y más de 2 minutos: el Studio lo escribe con objetivo, partes, una pregunta de comprobación y un resumen. No es lo mismo que "Tipo de relato: clase", que solo decide cómo se dibuja. Si no, quita la línea."""
 
 _AJUSTE_RED = """AJUSTE POR RED (en "adaptar" aplícalo; en "exacto" solo avisa con ⚠ si algo no encaja)
 - TikTok / Reels / Shorts: vertical. Gancho en los primeros 2–3 s. Un cambio de plano cada 1–3 s. Texto en pantalla frecuente y grande, que refuerce la voz. CTA corto (comenta, guárdalo, link en bio, escríbenos). En TikTok, las palabras clave del tema dichas en la voz.
@@ -195,6 +196,7 @@ Tipo de relato: … (opcional; quita la línea si no hace falta)
 Imágenes: … (opcional: «guion» si cada imagen sigue su línea «Visual:»; si no, quita la línea)
 Personas: … (opcional: «no» si en las imágenes no debe salir nadie; si no, quita la línea)
 Estilo: … (opcional: el nombre del estilo del Studio con el que se hace; si no, quita la línea)
+Estructura: … (opcional: «clase» si enseña algo paso a paso; si no, quita la línea)
 
 ESPACIO FIJO (solo si todo el vídeo ocurre en un mismo sitio; si no, quita esta sección)
 - Sitio: [nombre corto del sitio]
@@ -488,6 +490,10 @@ SISTEMA = ("Eres el editor de guiones del Studio: conviertes y escribes guiones 
 
 # ================================================================ EL LECTOR
 
+#: Hasta aqui (en segundos) un video es corto y la clase no se aplica: el mismo
+#: numero que `p3_guion.DURACION_CORTA_S` (lo comprueba `prueba_cierre_studio`).
+CLASE_DESDE_S = 120
+
 _CABECERAS = {
     "cliente / proyecto": "cliente", "cliente/proyecto": "cliente", "cliente": "cliente",
     "proyecto": "cliente", "uso": "uso", "red": "red", "redes": "red", "formato": "formato",
@@ -501,6 +507,8 @@ _CABECERAS = {
     "personas": "personas",
     # rama direccion-al-dia: el estilo con el que se hace (opcional)
     "estilo": "estilo_pedido",
+    # rama cierre-studio: como se ordena lo que cuenta el guion (opcional)
+    "estructura": "estructura",
 }
 
 
@@ -660,6 +668,8 @@ def leer_guion(texto):
                 _personas(g, valor)
             elif clave == "estilo_pedido":
                 _estilo_pedido(g, valor)
+            elif clave == "estructura":
+                _estructura(g, valor)
             elif clave:
                 g[clave] = valor
             continue
@@ -975,6 +985,18 @@ def _estilo_pedido(g, valor):
         g["estilo_pedido"] = limpio[:120]
 
 
+def _estructura(g, valor):
+    """«Estructura: clase» → g["estructura"] (rama cierre-studio, 22-12-2026).
+    Solo «clase» elige algo: «relato», la plantilla sin rellenar o la linea
+    vacia no escriben nada y el guion se cuenta como siempre (regla 1)."""
+    limpio = " ".join(re.sub(r"\(.*?\)", "", str(valor or "")).split()).strip(" .«»\"").lower()
+    if limpio in ("clase", "una clase", "formato clase"):
+        g["estructura"] = "clase"
+    elif limpio and limpio not in ("relato", "la de siempre", "…", "...") and "|" not in limpio:
+        g["estructura_aviso"] = (f"«Estructura: {valor}» no se entiende: vale «clase» para contarlo "
+                                 "como una clase; se cuenta como siempre")
+
+
 def _cabecera(linea):
     m = re.match(r"^([A-Za-zÁÉÍÓÚáéíóúñÑ /]+?)\s*:\s*(.*)$", linea)
     if not m:
@@ -1157,6 +1179,18 @@ def encargo_de(guion, indice=0):
         extra["sin_personas"] = True
     if g.get("personas_aviso"):
         avisos.append(g["personas_aviso"])
+    # la estructura del guion (rama cierre-studio): la misma condicion que
+    # `app._clase_aplica`; donde no haria nada, se dice en vez de callarlo
+    if g.get("estructura") == "clase":
+        if exacto:
+            avisos.append("«Estructura: clase» no se aplica con «Uso: exacto»: tu texto se respeta tal "
+                          "cual; pon «Uso: adaptar» para que el Studio lo escriba como una clase")
+        elif duracion and duracion <= CLASE_DESDE_S:
+            avisos.append("«Estructura: clase» no se aplica en vídeos de 2 minutos o menos")
+        else:
+            extra["estructura"] = "clase"
+    if g.get("estructura_aviso"):
+        avisos.append(g["estructura_aviso"])
     visuales = [dict({"voz": _sin_comillas(e.get("voz")), "visual": list(e.get("visual") or [])},
                      **({"estado": e["estado"]} if e.get("estado") else {}),
                      # la cruz o el check de la escena (rama parrilla-marca)

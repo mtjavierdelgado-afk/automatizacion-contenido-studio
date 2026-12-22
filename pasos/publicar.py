@@ -3661,17 +3661,27 @@ def _comprobar_vencido(raiz, pid, envio):
     que sigue en cola; si no, ErrorPublicar. Darlo por cancelado cuando ya salió
     haría publicarlo dos veces."""
     lote = envio["lote"]
-    refrescar(raiz, lote=lote)
+    espera = ErrorPublicar("su hora ya pasó y el Studio está comprobando si salió: espera un "
+                           "momento y vuelve a intentarlo", 409)
+    if refrescar(raiz, lote=lote).get("ocupado"):
+        raise espera
     ahora_ = next((e for e in _leer_video(raiz, pid)["envios"] if e.get("id") == envio.get("id")), {})
     if ahora_.get("estado") != "programado":
         raise ErrorPublicar("su hora ya pasó: el Studio acaba de comprobarlo y ya no está programado; "
                             "mira cómo quedó", 409)
     try:
         general = cliente(raiz).estado(job_id=envio["job_id"]).get("estado") or ""
-    except UP.ErrorUploadPost:
+    except UP.ErrorUploadPost as fallo:
+        if fallo.codigo != 404:
+            # caido o con la clave rechazada: no es que no lo sepa, es que no contesta
+            raise ErrorPublicar(f"su hora ya pasó y no se ha podido preguntar a Upload-Post si "
+                                f"salió ({fallo}): vuelve a intentarlo o míralo en la red", 409) from fallo
         general = ""
     if general in ("scheduled", "pending", "queued"):
         return
+    if general in ("processing", "in_progress"):
+        raise ErrorPublicar("su hora ya pasó y se está publicando ahora mismo: ya no se puede "
+                            "cancelar", 409)
     if not debio_salir(ahora_):
         raise ErrorPublicar("su hora acaba de pasar y puede que ya esté publicado: espera unos "
                             "minutos a que el Studio lo compruebe, o míralo en la red", 409)
@@ -3696,6 +3706,7 @@ def cancelar(raiz, pid, eid):
                                 "envío: espera un momento y vuelve a intentarlo", 409)
         if _su_hora_paso(envio):
             _comprobar_vencido(raiz, pid, envio)
+            datos = _leer_video(raiz, pid)       # alguna red de ese envío pudo salir ya
         hermanos = [e for e in datos["envios"] if e.get("lote") == envio.get("lote")
                     and e.get("estado") == "programado"]
         _por_upload_post(cliente(raiz).cancelar, envio["job_id"])

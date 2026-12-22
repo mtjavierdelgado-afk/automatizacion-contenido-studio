@@ -209,8 +209,8 @@ class _UploadPost:
         self.general, self.cancelados = general, []
 
     def estado(self, **_quien):
-        if self.general is None:
-            raise PUB.UP.ErrorUploadPost("no contesta", 500)
+        if isinstance(self.general, int):
+            raise PUB.UP.ErrorUploadPost("no contesta", self.general)
         return {"estado": self.general, "redes": {}, "job_id": "j1"}
 
     def cancelar(self, job_id):
@@ -242,12 +242,15 @@ def prueba_cancelar_vencido(datos):
     hecho, estado, mensaje = cancelar("completed")
     igual((hecho, estado), (False, "publicado"), "si ya salió, no se da por cancelado (se publicaría dos veces)")
     ok("ya pasó" in mensaje, "(y lo dice)")
-    igual(cancelar(None)[:2], (False, "comprobar"), "si nadie sabe si salió, pasa a «comprobar»")
+    hecho, estado, mensaje = cancelar("in_progress")
+    ok(not hecho and "publicando" in mensaje, "si se está publicando, lo dice y no lo cancela")
+    igual(cancelar(500)[:2], (False, "programado"), "si Upload-Post no contesta, no se cambia nada")
+    igual(cancelar(404)[:2], (False, "comprobar"), "si nadie sabe si salió, pasa a «comprobar»")
     PUB.cancelar(CARPETA, "v1", "e_instagram")
     igual(next(e["estado"] for e in PUB._leer_video(CARPETA, "v1")["envios"] if e["id"] == "e_instagram"),
           "cancelado", "(que se puede quitar de la lista: no se queda ahí para siempre)")
     hace_poco = (PUB.ahora_lima() - PUB.dt.timedelta(minutes=2)).isoformat()
-    igual(cancelar(None, hace_poco)[:2], (False, "programado"), "recién pasada su hora, espera")
+    igual(cancelar(404, hace_poco)[:2], (False, "programado"), "recién pasada su hora, espera")
 
 
 # ---------------------------------------------------- 4] la voz y la imagen a la par
@@ -478,6 +481,10 @@ def prueba_editor(servidor, web):
         igual([(p["escena"], p["bloque"]) for p in despues], [(p["escena"], p["bloque"]) for p in gv["planos"]],
               "guardar sin decir la escena no las junta todas en la primera")
         # y si en esa pestaña se corrigió una línea, sigue en su escena
+        igual([p["escena"] for p in servidor._planos_en_su_escena(ctx, {
+            "visuales": gv["visuales"], "planos": [dict(gv["planos"][0], escena=n) for n in (0, 1, 1)]},
+            [{k: v for k, v in gv["planos"][0].items() if k != "escena"}] * 3)], [0, 1, 1],
+              "ni juntar dos líneas iguales de dos escenas")
         sin[1]["visual"], sin[4]["visual"] = "Detalle del brillo, corregido", "Otra textura"
         web.put(f"/api/proyectos/{pid}/guion_visual", json={"planos": sin})
         despues = ctx.estado.params("assets")["guion_visual"]["planos"]

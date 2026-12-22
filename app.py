@@ -6986,7 +6986,8 @@ def _planos_en_su_escena(ctx, antes, planos):
         de_escena.setdefault(pl["escena"], []).append(pl["bloque"])
         de_bloque.setdefault(pl["bloque"], pl["escena"])
     previas = {(pl.get("escena"), pl.get("bloque")) for pl in antes.get("planos") or []}
-    # con las mismas lineas en el mismo orden, una corregida sigue en su sitio
+    # con las mismas lineas en el mismo orden, cada una sigue en su sitio (una
+    # corregida, y dos iguales en dos escenas del mismo bloque)
     en_su_sitio = antes.get("planos") or casados
     if len(en_su_sitio) != len(planos):
         en_su_sitio = []
@@ -7001,7 +7002,10 @@ def _planos_en_su_escena(ctx, antes, planos):
             linea = (bloque, " ".join(str(pl.get("visual") or "").split()))
             de_antes = en_su_sitio[i] if en_su_sitio else {}
             sitio = de_antes.get("escena") if de_antes.get("bloque") == bloque else None
-            actual = de_linea.get(linea, sitio if sitio is not None else de_bloque.get(bloque, actual))
+            if sitio is not None and (linea not in de_linea or de_antes.get("visual") == linea[1]):
+                actual = sitio
+            else:
+                actual = de_linea.get(linea, de_bloque.get(bloque, actual))
             salida.append(dict(pl, escena=actual))
             continue
         actual = suya

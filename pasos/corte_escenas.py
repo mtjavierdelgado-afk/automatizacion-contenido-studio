@@ -262,9 +262,10 @@ def segmentos_por_linea(palabras, planos, visuales, anclar, caben, exacto=False,
     for i, k in enumerate(escena_de):
         tramos[k] = (tramos.get(k, (i, i))[0], i + 1)
     cortes, lineas, avisos = [], [], []
+    # el numero que ve el dueño cuenta tambien las escenas sin voz
+    numero = {k: i for i, k in sitio.items() if visuales[i] is con_voz[k]}
     for k in dudosas:
-        real = next(i for i, sitio_k in sorted(sitio.items()) if sitio_k == k and
-                    visuales[i] is con_voz[k])
+        real = numero[k]
         avisos.append(f"la voz de la escena {real + 1} ya no dice lo que decía la Parrilla: "
                       "mira si sus imágenes casan con lo que se oye")
         if dudas is not None:
@@ -280,9 +281,9 @@ def segmentos_por_linea(palabras, planos, visuales, anclar, caben, exacto=False,
                 pendiente = ini
             continue
         total = len(suyas)
-        suyas = caben(suyas, fin - ini, f"de la escena {k + 1}", [])
+        suyas = caben(suyas, fin - ini, f"de la escena {numero[k] + 1}", [])
         if len(suyas) < total:
-            avisos.append(f"la escena {k + 1} de la Parrilla tiene {total} imágenes y solo "
+            avisos.append(f"la escena {numero[k] + 1} de la Parrilla tiene {total} imágenes y solo "
                           f"{fin - ini} palabra(s): se quedan {len(suyas)}")
         if any(pl.get("entra_con") for pl in suyas):
             trozos, inicio = anclar(palabras, ini, fin, suyas, bool(cortes), avisos)

@@ -8962,6 +8962,13 @@ async function aplicarFotoExplicada(pid, planos, que) {
       // guardarlo la borraría. Se descarta.
       const conBorrador = (r.cambiados || []).filter(sid => ELEMENTOS_PLANOS.borrador[sid]);
       (r.cambiados || []).forEach(sid => { delete ELEMENTOS_PLANOS.borrador[sid]; delete ELEMENTOS_PLANOS.vista[sid]; });
+      // y la propuesta pendiente de Elementos de esos planos: «Aplicar
+      // sumando» sin su borrador mandaría solo lo propuesto y borraría la medida
+      const pend = ELEMENTOS_PLANOS.propuesta;
+      if (pend && pend.propuesta) {
+        (r.cambiados || []).forEach(sid => { delete pend.propuesta[sid]; });
+        if (!Object.keys(pend.propuesta).length) ELEMENTOS_PLANOS.propuesta = null;
+      }
       if (conBorrador.length) toast(`En ${conBorrador.join(', ')} había cambios sin guardar en «✨ Elementos»: se han descartado`, true);
       ELEMENTOS_PLANOS.datos = null;
       await recargarVideoAbierto();

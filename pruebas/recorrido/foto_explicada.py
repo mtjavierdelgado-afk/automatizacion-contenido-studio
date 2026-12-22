@@ -68,6 +68,8 @@ def foto_explicada(navegador, datos):
         ok(pg.esperar(".foto-explicada-plano img.vista-elementos", None, 10), "(2) con la vista de cómo queda")
         ok(pg.visible(".foto-explicada .meta", "95 cm"), "(2) y lo descartado se dice, con su porqué")
         pg.captura("foto_explicada_propuesta")
+        pg.js("ELEMENTOS_PLANOS.propuesta = { estado: 'listo', propuesta: { S002: [{ tipo: 'texto', texto: 'A' }], "
+              "S003: [{ tipo: 'texto', texto: 'B' }] } };")
         pg.pulsar(".foto-explicada button", "Aplicar en 1")
         pg.p.wait_for_timeout(800)
         planos = (enviado.get("cuerpo") or {}).get("planos") or {}
@@ -75,6 +77,8 @@ def foto_explicada(navegador, datos):
            and planos["S002"][0].get("huella") == "abcd",
            f"(3) «Aplicar» manda la medida de S002 con su huella ({list(planos)})")
         ok(any("medidas puestas" in a for a in pg.avisos()), "(3) y avisa de que se aplica al montar, gratis")
+        quedan = pg.p.evaluate("() => Object.keys((ELEMENTOS_PLANOS.propuesta || {}).propuesta || {})")
+        ok(quedan == ["S003"], f"(3) la propuesta pendiente de «✨ Elementos» suelta ese plano ({quedan})")
         pg.js("APP.light.video.explicadas = null; pintarLight();")
         ok(pg.esperar(".foto-explicada .meta", "Ya puestas: S002 (1)", 10), "(4) lo puesto se ve")
         pg.pulsar(".foto-explicada button", "Quitar todas")

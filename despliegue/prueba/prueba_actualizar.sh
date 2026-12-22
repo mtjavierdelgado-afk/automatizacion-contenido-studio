@@ -55,6 +55,7 @@ mkdir -p "$T/bin"
 cat > "$T/bin/systemctl" <<'EOF'
 #!/bin/sh
 [ "$1" = "is-active" ] && { [ ! -f "$PRUEBA/parado" ]; exit; }
+[ "$1" = "restart" ] && rm -f "$PRUEBA/parado"
 echo "systemctl $*" >> "$PRUEBA/llamadas"
 [ "$1" = "daemon-reload" ] && [ -f "$PRUEBA/daemon_roto" ] && exit 1
 exit 0

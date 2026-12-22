@@ -279,6 +279,95 @@ ESCALERA_FOTO_GENERAL = (
 POR_ID_FOTO = {carta["id"]: carta
                for carta in ESCALERA_FOTO + ESCALERA_FOTO_GENERAL}
 
+#: LA ESCALERA SIN GENTE (21-12-2026, rama direccion-al-dia). Para los videos
+#: con `sin_personas` en assets. Las demas escaleras meten personas en casi
+#: todas sus cartas («a candid head-and-shoulders portrait of one person», «the
+#: people in silhouette», «a close-up of hands»): en la clase de la sala, 11 de
+#: las 12 cartas de foto llevaban gente y el SHOT TYPE es obligatorio, asi que
+#: salian personas que ningun guion pedia y la 2.5D les torcia la cara. Las
+#: mismas familias (lejos, medio, cerca, luz, angulo) para que el ritmo de
+#: siempre se mantenga; el texto vale para foto y para ilustracion.
+ESCALERA_SIN_GENTE = (
+    {"id": "sg_general", "familia": "lejos", "peso": 2, "nombre": "plano general vacío",
+     "encuadre": ("a wide establishing shot of the whole place taken from a "
+                  "corner at standing height, empty of people, the setting "
+                  "clearly readable")},
+
+    {"id": "sg_picado", "familia": "lejos", "peso": 1, "nombre": "picado vacío",
+     "encuadre": ("a high-angle shot looking down on the place and its key "
+                  "objects, nobody in the frame")},
+
+    {"id": "sg_medio", "familia": "medio", "peso": 3, "nombre": "plano medio del objeto",
+     "encuadre": ("a medium shot of the key object or corner of the scene at "
+                  "eye level, the setting soft behind it")},
+
+    {"id": "sg_frontal", "familia": "medio", "peso": 2, "nombre": "frontal",
+     "encuadre": ("a straight-on frontal view of the key object or wall of the "
+                  "scene, calm and balanced, the frame parallel to it")},
+
+    {"id": "sg_detalle", "familia": "cerca", "peso": 3, "nombre": "detalle",
+     "encuadre": ("a close detail of the key object of the scene resting where "
+                  "it belongs, its material and texture readable")},
+
+    {"id": "sg_primer_termino", "familia": "cerca", "peso": 2,
+     "nombre": "objeto en primer término",
+     "encuadre": ("the key object of the scene large and sharp in the "
+                  "foreground, the empty room soft behind it")},
+
+    {"id": "sg_contraluz", "familia": "luz", "peso": 1, "nombre": "contraluz del objeto",
+     # «CONTRA UNA VENTANA» NO: en un video de noche la ventana esta oscura y
+     # la guia lo dice; la carta pedia lo contrario (arbitro, ronda 3, 21-12)
+     "encuadre": ("the key objects in silhouette against the brightest light "
+                  "source of the scene (a lit lamp, or a bright window only if "
+                  "it is daytime), the light wrapping around the outline of the objects")},
+
+    {"id": "sg_bajo", "familia": "angulo", "peso": 1, "nombre": "a ras de suelo",
+     "encuadre": ("a low angle from near the floor looking up at the objects "
+                  "and the setting, nobody in the frame")},
+)
+POR_ID_SIN_GENTE = {carta["id"]: carta for carta in ESCALERA_SIN_GENTE}
+
+#: EL CONTRALUZ NO SALE POR SORTEO en la escalera sin gente (arbitro, ronda 3,
+#: 21-12): pide montar el plano entero contra una luz, y caido al azar sobre
+#: «el plafon brilla parejo» o «la pared lavada de luz» es una orden contraria a
+#: la descripcion. Sale cuando la direccion lo pide (`carta_por_direccion`) o a mano.
+SOLO_SI_SE_PIDEN_SIN_GENTE = frozenset({"sg_contraluz"})
+
+
+#: LA CARTA QUE YA DICE LA DIRECCION (rama direccion-al-dia, 21-12-2026). En la
+#: clase de la sala, 71 planos: la direccion pedia «visto desde arriba» y el
+#: sorteo le ponia «a ras de suelo»; «plano abierto desde la puerta» con
+#: «detalle». El generador recibia dos ordenes contrarias y elegia una al azar.
+#: Si la direccion ya dice el encuadre, la carta es esa. Por orden: la primera
+#: que casa gana (el contraluz antes que el picado: «silueta vista desde
+#: arriba» es un contraluz).
+CARTA_POR_DIRECCION = (
+    ("sg_contraluz", r"\b(silhouett\w*|backlit|back-lit|against the (bright )?window|against the light|dark outlines? against)\b"),
+    # «from above» A SECAS NO: «lit straight from above», «bounced from above»
+    # hablan de la luz, no de la camara (visto en S001, S014, S020)
+    ("sg_picado", r"\b((seen|viewed|shot|looking) (straight |directly )?(down )?from above|from directly above|top-down|overhead view|bird'?s[- ]eye|high[- ]angle|looking down (on|at|into))\b"),
+    ("sg_bajo", r"\b(low view|low angle|low-angle|looking up|from the floor|floor level|from near the floor|from low)\b"),
+    # «wide» o «whole room» a secas tampoco: «a broad wide fan of light»,
+    # «trying to cover the whole room» (S008)
+    ("sg_general", r"\b(wide (view|shot|angle|frame|from)|from the doorway|establishing|whole room in (the )?frame)\b"),
+    ("sg_detalle", r"\b(close[- ]up|close detail|detail (at|of|on)|macro|tight on)\b"),
+    ("sg_primer_termino", r"\b(sharp in the foreground|large and sharp|in the foreground, sharp|foreground:)"),
+    ("sg_frontal", r"\b(straight[- ]on|frontal|head[- ]on|face[- ]on|square to the wall)\b"),
+    ("sg_medio", r"\b(medium shot|at seat height|cropped to|at eye level)\b"),
+)
+
+
+def carta_por_direccion(texto):
+    """El id de la carta sin gente que pide la direccion de un plano, o "".
+    Solo para la escalera sin gente: es la que tiene una carta por encuadre."""
+    t = " ".join(str(texto or "").split()).lower()
+    if not t:
+        return ""
+    for cid, patron in CARTA_POR_DIRECCION:
+        if re.search(patron, t):
+            return cid
+    return ""
+
 
 def escalera_de(modo="ilustracion"):
     """La escalera de cartas de ese modo de imagen. -> tupla de cartas
@@ -362,7 +451,7 @@ def _repartidas(escalera=ESCALERA):
 
 
 def carta_de(sid, previas=(), semilla=0, forzada="", modo="ilustracion",
-             servicios=None, dominio=None):
+             servicios=None, dominio=None, sin_gente=False):
     """Que clase de plano es este. Determinista, y nunca la familia de al lado.
 
     'previas' son los ids de carta de los planos que van justo antes, en orden.
@@ -382,8 +471,12 @@ def carta_de(sid, previas=(), semilla=0, forzada="", modo="ilustracion",
     como si no se hubiera forzado. Forzar a mano si salta el filtro de
     servicios: es una decision tomada mirando.
     """
-    lookup = por_id_de(modo)
-    if modo == "foto" and dominio is not None and dominio.get("escalera"):
+    if sin_gente:
+        # (ver ESCALERA_SIN_GENTE) una carta forzada con gente no vale aqui
+        lookup, escalera = POR_ID_SIN_GENTE, ESCALERA_SIN_GENTE
+    else:
+        lookup, escalera = por_id_de(modo), None
+    if not sin_gente and modo == "foto" and dominio is not None and dominio.get("escalera"):
         # las cartas propias de un negocio también tienen familia: sin esto la
         # regla de «nunca dos familias seguidas» no las veía (Etapa Foto C)
         lookup = dict(lookup, **{c["id"]: c for c in dominio["escalera"]})
@@ -394,7 +487,9 @@ def carta_de(sid, previas=(), semilla=0, forzada="", modo="ilustracion",
                for p in previas[-VENTANA_FAMILIA:]}
     vetadas.discard(None)
     recientes = set(previas[-VENTANA_CARTA:])
-    fondo = _repartidas(escalera_para(modo, servicios, dominio))
+    fondo = _repartidas(escalera or escalera_para(modo, servicios, dominio))
+    if sin_gente:
+        fondo = [c for c in fondo if c["id"] not in SOLO_SI_SE_PIDEN_SIN_GENTE]
     arranque = medios.desempatar(semilla, sid, "carta") % len(fondo)
     orden = [fondo[(arranque + i) % len(fondo)] for i in range(len(fondo))]
     libres = [c for c in orden if c["familia"] not in vetadas]
@@ -405,7 +500,7 @@ def carta_de(sid, previas=(), semilla=0, forzada="", modo="ilustracion",
 
 
 def repartir(escenas, semilla=0, forzadas=None, modo="ilustracion",
-             servicios=None, dominio=None):
+             servicios=None, dominio=None, sin_gente=False):
     """Una carta por plano, en orden y con las dos reglas puestas.
 
     Va aparte de `carta_de` porque el reparto depende del ORDEN -- cada plano
@@ -418,7 +513,8 @@ def repartir(escenas, semilla=0, forzadas=None, modo="ilustracion",
         if not sid:
             continue
         carta = carta_de(sid, previas, semilla, forzadas.get(sid, ""),
-                         modo=modo, servicios=servicios, dominio=dominio)
+                         modo=modo, servicios=servicios, dominio=dominio,
+                         **({"sin_gente": True} if sin_gente else {}))
         cartas[sid] = carta
         previas.append(carta["id"])
     return cartas

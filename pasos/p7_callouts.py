@@ -1994,7 +1994,9 @@ def ejecutar(proyecto, params, avisar=None, unidades=None):
                 gancho=montaje["gancho"], base=entrada)
             if trayecto:
                 entrada["trayecto"] = trayecto
-        prof = camara.profundidad_de(del_plano, indice)
+        # sin 2.5D donde salen personas: deforma las caras (ver camara.tiene_personas)
+        prof = camara.profundidad_de(camara.profundidad_con_personas(
+            montaje, montaje_propio_de(p, uid), escena), indice)
         if (prof and not cartelas.sobre_imagen(escena)
                 and not escena.get("capitulo_svg")):
             # LA PROFUNDIDAD 2.5D. Tampoco en cartelas ni cabeceras, por lo

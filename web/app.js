@@ -3407,6 +3407,8 @@ async function guardarClaves(cambios) {
     });
     repintarClaves();
     toast('claves guardadas');
+    /* la clave de YouTube es una para los dos bloques (rama cierre-studio) */
+    if ('youtube' in cambios) { await cargarConexionesConfig(); pintarModulo(); }
   } catch (e) {
     toast(e.message, true);
   }
@@ -18592,7 +18594,13 @@ function bloqueImagenesLight(e, ficha) {
     { valor: 'voz', nombre: 'Lo que dice la voz' },
     { valor: 'guion', nombre: 'Lo que dice el guion' },
   ];
-  return h('div', { clase: 'guion-visual' },
+  const sinGente = h('label', { clase: 'plano' },
+    h('input', {
+      type: 'checkbox', checked: e.sin_personas === true,
+      onchange: ev => { if (ev.target.checked) e.sin_personas = true; else delete e.sin_personas; pintarLight(); },
+    }),
+    h('span', {}, 'Sin personas: que en las imágenes no salga nadie'));
+  return h('div', { clase: 'guion-visual' }, sinGente,
     campoSelect('Qué dibujan las imágenes', e.imagenes || '', opciones,
       v => { e.imagenes = v; pintarLight(); },
       AYUDA_IMAGENES + (trae ? ` El guion de la Parrilla trae ${trae} escena(s) con líneas «Visual:»: `
@@ -18604,6 +18612,8 @@ function bloqueImagenesLight(e, ficha) {
 function imagenesParaCrear(e) {
   const salida = {};
   if (['guion', 'voz'].includes(e.imagenes)) salida.imagenes = e.imagenes;
+  /* sin personas (rama direccion-al-dia): solo marcado viaja (regla 1) */
+  if (e.sin_personas === true) salida.sin_personas = true;
   if ((e.visuales || []).length) salida.visuales = e.visuales.slice(0, 400);
   /* los ESTADOS DEL ESPACIO de la Parrilla (rama parrilla-estados): viajan con las líneas */
   if ((e.visuales || []).length && e.estados_espacio && Object.keys(e.estados_espacio).length) {
@@ -25841,7 +25851,7 @@ const PUB = {
   cargando: false, error: '', desde: '', reloj: null, borrador: {},
   enviando: false, guardando: null, avisos: 0, repintar: false,
   modoEnvio: '', cuandoEnvio: '',
-  resultados: null, proyectoResultados: '', diasResultados: 30, midiendo: false,
+  resultados: null, proyectoResultados: '', diasResultados: 30, rangoResultados: null, midiendo: false,
   mejorSemana: null, mejores: null, porMejores: 'vistas',
 };
 /* Las redes, en el orden de la pantalla. Las cuatro primeras son las de
@@ -27379,18 +27389,26 @@ async function cargarPublicar(silencio) {
       }
       const pedido = PUB.proyectoResultados;
       const dias = PUB.diasResultados || 30;
+      // un periodo de fechas (rango-fechas) manda sobre los días; sin él, todo como antes
+      const rango = PUB.rangoResultados;
+      const periodo = rango ? { desde: rango.desde, hasta: rango.hasta } : { dias };
+      const clavePeriodo = periodoResultadosClave();
       const por = PUB.porMejores || 'vistas';
       // por separado: si «lo que mejor funcionó» falla, el resto de Resultados sigue
       const mes = PUB.mesInforme || '';
       const [res, mej, pyg, hor, inf] = await Promise.allSettled([
-        pedir(rutaPublicar(`/resultados?${consulta({ proyecto: pedido, dias })}`)),
-        pedir(rutaPublicar(`/lo-que-funciono?${consulta({ proyecto: pedido, dias, por, cuantos: 5 })}`)),
-        pedir(rutaPublicar(`/palabras-y-ganchos?${consulta({ proyecto: pedido, dias: Math.max(dias, 30) })}`)),
+        pedir(rutaPublicar(`/resultados?${consulta({ proyecto: pedido, ...periodo })}`)),
+        pedir(rutaPublicar(`/lo-que-funciono?${consulta({ proyecto: pedido, ...periodo, por, cuantos: 5 })}`)),
+        pedir(rutaPublicar(`/palabras-y-ganchos?${consulta(rango ? { proyecto: pedido, ...periodo }
+          : { proyecto: pedido, dias: Math.max(dias, 30) })}`)),
         pedir(rutaPublicar(`/horarios?${consulta({ proyecto: pedido })}`)),
         PUB.verInforme ? pedir(rutaPublicar(`/informe?${consulta({ proyecto: pedido, mes })}`)) : Promise.resolve(null),
       ]);
       if (pedido === PUB.proyectoResultados) {
-        PUB.palabrasGanchos = pyg.status === 'fulfilled' ? pyg.value : { error: pyg.reason.message };
+        // palabras y ganchos dependen del periodo: una respuesta de otro periodo no se pinta
+        if (clavePeriodo === periodoResultadosClave()) {
+          PUB.palabrasGanchos = pyg.status === 'fulfilled' ? pyg.value : { error: pyg.reason.message };
+        }
         PUB.horarios = hor.status === 'fulfilled' ? hor.value : { error: hor.reason.message };
         if (hor.status === 'fulfilled') (PUB.horariosDe = PUB.horariosDe || {})[pedido] = { datos: hor.value, al: Date.now() };
         if (PUB.verInforme && mes === (PUB.mesInforme || '')) {
@@ -27398,7 +27416,7 @@ async function cargarPublicar(silencio) {
         }
       }
       // si entretanto se eligió otro proyecto o periodo, esta respuesta ya no vale
-      if (pedido === PUB.proyectoResultados && dias === (PUB.diasResultados || 30)) {
+      if (pedido === PUB.proyectoResultados && clavePeriodo === periodoResultadosClave()) {
         if (mej.status === 'fulfilled' && por === (PUB.porMejores || 'vistas')) PUB.mejores = mej.value;
         else if (mej.status === 'rejected' && por === (PUB.porMejores || 'vistas')) {
           PUB.mejores = { posts: [], error: mej.reason.message };
@@ -30700,19 +30718,81 @@ async function actualizarResultadosPublicar() {
    periodo en segmentos, «Informe del mes» y «Actualizar»), la línea de las
    cifras automáticas, las cinco cifras en grande y los bloques de siempre en
    una rejilla de dos columnas. Los datos y lo que se pide, los de antes. */
+/* EL PERIODO DE RESULTADOS (rango-fechas): 7, 30 o 90 días, o «Fechas»
+   con un desde y un hasta (los dos días incluidos, hora de Lima). Elegir las
+   fechas no pide nada hasta pulsar «Ver»; el periodo vive en la página, no
+   se guarda en ningún sitio. */
+function periodoResultadosClave() {
+  const r = PUB.rangoResultados;
+  return r ? `${r.desde}..${r.hasta}` : `d${PUB.diasResultados || 30}`;
+}
+
+function hoyLimaISO() {
+  // la fecha de hoy en Lima, AAAA-MM-DD (en-CA escribe así las fechas)
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(new Date()); }
+  catch (e) { return new Date().toISOString().slice(0, 10); }
+}
+
+function restarDiasISO(iso, n) {
+  const f = new Date(`${iso}T12:00:00Z`);
+  f.setUTCDate(f.getUTCDate() - n);
+  return f.toISOString().slice(0, 10);
+}
+
+function mandosFechasResultados() {
+  const hoy = hoyLimaISO();
+  const actual = PUB.rangoResultados || PUB.borradorRango
+    || { desde: restarDiasISO(hoy, (PUB.diasResultados || 30) - 1), hasta: hoy };
+  const desde = h('input', { type: 'date', value: actual.desde, max: hoy, 'aria-label': 'Desde',
+    clase: 'fecha-resultados' });
+  const hasta = h('input', { type: 'date', value: actual.hasta, max: hoy, 'aria-label': 'Hasta',
+    clase: 'fecha-resultados' });
+  const guardarBorrador = () => { PUB.borradorRango = { desde: desde.value, hasta: hasta.value }; };
+  desde.addEventListener('change', guardarBorrador);
+  hasta.addEventListener('change', guardarBorrador);
+  const ver = () => {
+    let a = desde.value, b = hasta.value || hoy;
+    if (!a) { toast('elige el día de inicio', true); return; }
+    if (b < a) [a, b] = [b, a];
+    const dias = Math.round((new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86400000) + 1;
+    if (dias > 366) { toast('el periodo puede ser de un año como mucho', true); return; }
+    PUB.rangoResultados = { desde: a, hasta: b };
+    PUB.borradorRango = null;
+    cargarPublicar();
+  };
+  return h('span', { clase: 'fila fechas-resultados', role: 'group', 'aria-label': 'Periodo de fechas' },
+    h('span', { clase: 'meta' }, 'del'), desde, h('span', { clase: 'meta' }, 'al'), hasta,
+    h('button', { type: 'button', clase: 'mini', onclick: ver }, 'Ver'));
+}
+
 function seccionResultadosPublicar() {
   if (PUB.verInforme) return seccionInformePublicar();
   const r = PUB.resultados || {};
   const caja = h('div', { clase: 'resultados-publicar' });
   const proyectos = ((PUB.proyectos || {}).proyectos || []);
   const dias = PUB.diasResultados || 30;
+  const rango = PUB.rangoResultados;
+  const conFechas = !!rango || !!PUB.eligiendoFechas;
   caja.appendChild(h('div', { clase: 'fila mandos-resultados' },
     h('select', { 'aria-label': 'Proyecto', onchange: ev => { PUB.proyectoResultados = ev.target.value; cargarPublicar(); } },
       ...proyectos.map(x => h('option', { value: x.id, selected: x.id === PUB.proyectoResultados }, `📁 ${x.nombre}`))),
     h('span', { clase: 'vista-cal selector-pub periodo-resultados', role: 'group', 'aria-label': 'Periodo' },
-      ...[[7, '7 días'], [30, '30 días'], [90, '90 días']].map(([v, t]) => h('button', {
-        type: 'button', clase: `mini${dias === v ? ' activo' : ''}`, 'aria-pressed': dias === v ? 'true' : 'false',
-        title: `los últimos ${v} días`, onclick: () => { if (dias === v) return; PUB.diasResultados = v; cargarPublicar(); } }, t))),
+      ...[[7, '7 días'], [30, '30 días'], [90, '90 días']].map(([v, t]) => {
+        // mientras se eligen las fechas (sin «Ver») siguen a la vista las de antes
+        const activo = !rango && dias === v;
+        return h('button', {
+          type: 'button', clase: `mini${activo ? ' activo' : ''}`, 'aria-pressed': activo ? 'true' : 'false',
+          title: `los últimos ${v} días`, onclick: () => {
+            if (activo && !PUB.eligiendoFechas) return;
+            const habiaRango = !!PUB.rangoResultados;
+            PUB.diasResultados = v; PUB.rangoResultados = null; PUB.eligiendoFechas = false;
+            if (habiaRango || dias !== v) cargarPublicar(); else pintarModulo();
+          } }, t);
+      }),
+      h('button', { type: 'button', clase: `mini${conFechas ? ' activo' : ''}`, 'aria-pressed': conFechas ? 'true' : 'false',
+        title: 'Elegir un periodo con un día de inicio y uno de fin',
+        onclick: () => { if (conFechas) return; PUB.eligiendoFechas = true; pintarModulo(); } }, 'Fechas')),
+    conFechas ? mandosFechasResultados() : null,
     h('span', { clase: 'crece' }),
     r.mirado ? h('span', { clase: 'meta' }, `cifras de ${fechaCorta(r.mirado)}`) : null,
     h('button', { type: 'button', clase: 'mini', title: 'El mes de este proyecto, para enseñárselo al cliente (imprimible)',
@@ -30963,6 +31043,10 @@ async function cargarConexionesConfig() {
    qué cuenta se mira (como hacía el plegable de Automatizar). */
 async function guardarConexionConfig(cambios) {
   await guardarConexionCuentas(cambios);
+  /* la clave de YouTube es una para los dos bloques (rama cierre-studio) */
+  if ('youtube_clave' in cambios) {
+    try { estadoConfig().ficha = await pedir(API.claves()); } catch (e) { /* se ve al volver a abrir */ }
+  }
   repintarClaves();
 }
 
@@ -31000,13 +31084,17 @@ function seccionClavesAnalizarCuentas() {
         guardarConexionConfig({ [campo]: entrada.value.trim() });
         entrada.value = '';
       } }, puesta ? 'Cambiar' : 'Guardar'),
-      puesta ? h('button', { type: 'button', clase: 'mini fantasma peligro',
+      puesta && !estado.prestada ? h('button', { type: 'button', clase: 'mini fantasma peligro',
         onclick: () => guardarConexionConfig({ [campo]: '' }) }, 'Quitar') : null));
     if (extra) caja.appendChild(extra);
   };
   const meta = c.meta || {};
+  const yt = c.youtube || {};
   clave('YouTube (gratis)', 'Una clave de API de Google Cloud con «YouTube Data API v3» activada. Da '
-    + 'vistas, likes y comentarios de cualquier canal público.', 'youtube_clave', c.youtube || {});
+    + 'vistas, likes y comentarios de cualquier canal público. '
+    + (yt.prestada ? 'Ya está: se usa la que pusiste en «YouTube (búsquedas SEO)», es la misma. Para cambiarla, cámbiala allí.'
+      : 'Es la misma que la de «YouTube (búsquedas SEO)»: basta con ponerla en un sitio.'),
+  'youtube_clave', yt);
   clave('Instagram (gratis, vía oficial de Meta)', 'Un token de tu app de Meta para UNA cuenta tuya, la de '
     + 'tu negocio o una solo para el Studio: tiene que ser profesional y estar vinculada a una Página de Facebook. Para '
     + 'cambiar de cuenta, pega el token nuevo y pulsa «Volver a buscar». Solo ve cuentas profesionales (la mayoría de negocios).',
@@ -31074,7 +31162,9 @@ function seccionClaveYouTube(ficha) {
       'Opcional. Una API key de Google Cloud con la «YouTube Data API v3» activada (console.cloud.google.com → '
       + 'APIs y servicios → Credenciales → Crear credenciales → Clave de API). Con ella, «Investigar búsquedas» en '
       + 'Publicar mide la competencia de cada frase en YouTube. Es gratis, con unas 100 búsquedas al día; no caduca. '
-      + 'Sin ella se mide igual la demanda (autocompletado) y tu historial.'),
+      + 'Sin ella se mide igual la demanda (autocompletado) y tu historial. '
+      + (yt.prestada ? 'Ya está: se usa la que pusiste en «Analizar cuentas», es la misma. Para cambiarla, cámbiala allí.'
+        : 'Sirve también para «Analizar cuentas»: no hace falta ponerla allí.')),
     h('div', { clase: 'fila' },
       h('b', {}, 'YouTube Data API'), h('span', { clase: 'crece' }),
       pastillaEstado(puesta ? 'ok' : 'vacio', puesta ? yt.cola || '' : 'sin poner')),
@@ -31092,7 +31182,7 @@ function seccionClaveYouTube(ficha) {
             + (r.cupo ? ` · quedan ~${r.cupo.busquedas} búsquedas hoy` : '');
         } catch (e) { resultado.textContent = e.message; }
       } }, 'Probar') : null,
-      puesta ? h('button', { clase: 'mini fantasma peligro',
+      puesta && !yt.prestada ? h('button', { clase: 'mini fantasma peligro',
         onclick: () => guardarClaves({ youtube: { clave: '' } }) }, 'Quitar') : null),
     resultado);
 }
@@ -33016,6 +33106,8 @@ async function guardarGuionParrilla(cambios) {
     PAR.guion = await pedir(rutaProyectoParrilla(`/guiones/${encodeURIComponent(PAR.guion.id)}`),
       { method: 'PUT', cuerpo: cambios });
     if ('texto' in cambios) PAR.borradorTexto = null;
+    // «Estilo:» escrito en el guion: el servidor lo resuelve y sale elegido (direccion-al-dia)
+    if ('texto' in cambios && ((PAR.guion.leido || {}).estilo_pedido) && PAR.guion.estilo) PAR.estiloElegido = PAR.guion.estilo;
     toast('guardado');
     await cargarParrilla(true);
   } catch (e) {
@@ -33135,6 +33227,8 @@ async function pasarAlEncargoParrilla(g, indice, estiloId) {
   e.tipo_relato = tipoRelatoDelEncargo(r.tipo_relato);
   /* qué dibujan las imágenes y las líneas «Visual:» (rama guion-visual) */
   e.imagenes = ['guion', 'voz'].includes(r.imagenes) ? r.imagenes : '';
+  /* «Personas: no» del guion (rama direccion-al-dia); un guion sin ella la quita */
+  if (r.sin_personas === true) e.sin_personas = true; else delete e.sin_personas;
   e.visuales = Array.isArray(r.visuales) ? r.visuales : [];
   e.estados_espacio = (r.estados && typeof r.estados === 'object' && !Array.isArray(r.estados)) ? r.estados : {};
   /* la portada propuesta en el guion (rama portada-en-guion): viaja con el

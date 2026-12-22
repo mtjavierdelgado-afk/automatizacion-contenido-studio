@@ -4473,7 +4473,11 @@ def probar_ronda_octubre(cliente, carpeta):
     igual(respuesta.status_code, 403, "con la clave mala no se abre")
     respuesta, _d = cliente.post(f"/api/clientes/{cid}/abrir", {"clave": "1234"})
     igual(respuesta.status_code, 200, "con la buena, sí")
+    pase = _d.get("pase")
     respuesta, datos = cliente.pedir("DELETE", f"/api/clientes/{cid}")
+    igual(respuesta.status_code, 403, "sin abrirlo, un proyecto con clave no se borra")
+    respuesta, datos = cliente.pedir("DELETE", f"/api/clientes/{cid}",
+                                     headers={"X-Estudio-Abiertos": f"{cid}.{pase}"})
     igual(datos.get("estilos_sin_proyecto"), ["pr_x"],
           "borrar el proyecto deja sus estilos sin proyecto, no los borra")
     # --- subtítulos y logo de un vídeo

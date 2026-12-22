@@ -69,7 +69,7 @@ def lineas_por_escena(visuales):
     return [len(e.get("visual") or []) for e in (visuales or []) if isinstance(e, dict)]
 
 
-def escena_de_palabras(palabras, visuales, con_huecos=False):
+def escena_de_palabras(palabras, visuales, con_huecos=False, dudas=None):
     """A que escena de la Parrilla pertenece cada palabra de la voz.
 
     `palabras` son las marcas de la voz ({"w", "s", "e"}) en orden y `visuales`
@@ -84,7 +84,8 @@ def escena_de_palabras(palabras, visuales, con_huecos=False):
     `con_huecos` (los videos nuevos): una escena que no se reconoce --cifras que la
     voz dice con letras, «90, 120 y 45 cm»-- se queda con lo que hay ENTRE sus dos
     vecinas, si las vecinas si se reconocen. Sin esto, una sola frase con numeros
-    devolvia el video entero al corte por bloques."""
+    devolvia el video entero al corte por bloques. En `dudas` (una lista) se apuntan
+    las que se llenaron asi sin que las cifras lo expliquen: su voz es otra."""
     escenas = [e for e in (visuales or []) if isinstance(e, dict)]
     if not palabras or not escenas:
         return None
@@ -119,6 +120,11 @@ def escena_de_palabras(palabras, visuales, con_huecos=False):
     flojas = [k for k, (r, t) in enumerate(zip(reconocidas, totales)) if r < MINIMO_RECONOCIDO * t]
     if flojas and not (con_huecos and _llenar_huecos(asignada, flojas, len(escenas))):
         return None
+    if dudas is not None:
+        for k in flojas:
+            dicho = [f for i, x in enumerate(asignada) if x == k for f in _fichas(palabras[i].get("w"))]
+            if not _son_las_cifras(_fichas(escenas[k].get("voz")), dicho):
+                dudas.append(k)
     # las palabras sin letra reconocida van con la escena de antes (o la primera)
     actual = next((x for x in asignada if x is not None), None)
     if actual is None:
@@ -131,6 +137,21 @@ def escena_de_palabras(palabras, visuales, con_huecos=False):
     if sorted(set(salida)) != list(range(len(escenas))):
         return None                          # alguna escena se queda sin voz
     return salida
+
+
+def _son_las_cifras(guion, dicho):
+    """¿Lo que no casa entre el guion y la voz de una escena son sus cifras?
+
+    «90, 120 y 45 cm» y «noventa, ciento veinte y cuarenta y cinco centimetros»
+    son lo mismo; «pinta la pared de verde» y «compra un sofa gris», no. Cada
+    cifra del guion disculpa una palabra que falte (su unidad), y cada cifra de la
+    voz, las cuatro con que el guion pudo escribirla."""
+    def cifras(fichas):
+        return sum(1 for f in fichas if any(c.isdigit() for c in f))
+    disculpa = cifras(guion) + 4 * cifras(dicho)
+    dichas = set(dicho)
+    faltan = sum(1 for f in guion if f not in dichas and not any(c.isdigit() for c in f))
+    return bool(disculpa) and faltan <= disculpa
 
 
 def _llenar_huecos(asignada, flojas, cuantas):
@@ -211,7 +232,7 @@ def _escenas_con_voz(visuales):
     return con_voz, sitio
 
 
-def segmentos_por_linea(palabras, planos, visuales, anclar, caben):
+def segmentos_por_linea(palabras, planos, visuales, anclar, caben, exacto=False, dudas=None):
     """El corte por escenas de los videos nuevos: cada plano trae su `escena`.
 
     Las lineas de una escena se reparten a partes iguales SU tramo de voz; si
@@ -219,12 +240,16 @@ def segmentos_por_linea(palabras, planos, visuales, anclar, caben):
     se quedo sin lineas alarga lo que se veia (o, si es la primera, la cubre la
     linea que venga). `anclar` y `caben` son `guion_visual._corte_anclado` y
     `_las_que_caben` (se pasan para no importarlo aqui). -> (segmentos, lineas,
-    avisos), o None si la voz no es la de esas escenas."""
+    avisos), o None si la voz no es la de esas escenas.
+
+    `exacto`: sin llenar huecos (ver `guion_visual.exacto_al_guardar`). En `dudas`
+    salen las escenas cuya voz ya no dice lo que decia la Parrilla."""
+    dudosas = []
     con_voz, sitio = _escenas_con_voz(visuales)
     if not planos or any(not isinstance(pl.get("escena"), int) or pl["escena"] not in sitio
                          for pl in planos):
         return None
-    escena_de = escena_de_palabras(palabras, con_voz, con_huecos=True)
+    escena_de = escena_de_palabras(palabras, con_voz, con_huecos=not exacto, dudas=dudosas)
     if not escena_de:
         return None
     suyas_de = {}
@@ -237,6 +262,13 @@ def segmentos_por_linea(palabras, planos, visuales, anclar, caben):
     for i, k in enumerate(escena_de):
         tramos[k] = (tramos.get(k, (i, i))[0], i + 1)
     cortes, lineas, avisos = [], [], []
+    for k in dudosas:
+        real = next(i for i, sitio_k in sorted(sitio.items()) if sitio_k == k and
+                    visuales[i] is con_voz[k])
+        avisos.append(f"la voz de la escena {real + 1} ya no dice lo que decía la Parrilla: "
+                      "mira si sus imágenes casan con lo que se oye")
+        if dudas is not None:
+            dudas.append(real)
     pendiente = None               # voz de escenas sin lineas antes de la primera
     for k in sorted(tramos):
         ini, fin = tramos[k]

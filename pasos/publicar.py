@@ -3439,11 +3439,12 @@ def programados_cambiados(datos, ajustes, info):
         ahora = ajustes_que_salen(red, datos, ajustes, info)
         que = _lo_que_cambia(red, e.get("enviado"), e.get("ajustes_mandados"), por_lote[lote], ahora)
         huella, dudoso = e.get("mp4_huella"), False
-        primero = e.get("primer_intento")
-        if not que and isinstance(primero, dict):
-            # se reintentó con la misma clave: si el primer intento llegó, Upload-Post
-            # se quedó con LO DE ENTONCES y no con lo del reintento
-            que = _lo_que_cambia(red, primero.get("enviado"), primero.get("ajustes_mandados"),
+        for antes in e.get("intentos_antes") or []:
+            # se reintentó con la misma clave: si un intento anterior llegó, Upload-Post
+            # se quedó con LO DE ENTONCES y no con lo del último
+            if que:
+                break
+            que = _lo_que_cambia(red, antes.get("enviado"), antes.get("ajustes_mandados"),
                                  por_lote[lote], ahora)
             dudoso = bool(que)
         if huella and info.get("mp4_huella") and huella != info["mp4_huella"]:
@@ -3534,11 +3535,14 @@ def _subir_lote(raiz, info, ajustes, lote, en_hilo=True):
     # «Ver lo que se mandó» en la ficha y la comparación con lo publicado
     enviado = textos_enviados(campos)
 
-    def primer_intento(e):
-        # un reintento va con la MISMA clave: lo que vale es lo del primero que llegó
-        if e.get("reintentado") and "primer_intento" not in e and isinstance(e.get("enviado"), dict):
-            e["primer_intento"] = {"enviado": e["enviado"], "ajustes_mandados": e.get("ajustes_mandados")}
-    _actualizar_lote(raiz, pid, lote, primer_intento)
+    def guardar_intento(e):
+        # un reintento va con la MISMA clave: vale lo del primero que llegó, y no
+        # se sabe cuál fue
+        if e.get("reintentado") and isinstance(e.get("enviado"), dict):
+            antes = {"enviado": e["enviado"], "ajustes_mandados": e.get("ajustes_mandados")}
+            if antes not in (e.get("intentos_antes") or []):
+                e["intentos_antes"] = (e.get("intentos_antes") or []) + [antes]
+    _actualizar_lote(raiz, pid, lote, guardar_intento)
     _actualizar_lote(raiz, pid, lote, lambda e: e.update(
         enviado={k: v for k, v in enviado.items() if _campo_de_red(k, e["red"])},
         subtitulos="",
@@ -3652,6 +3656,33 @@ def reintentar(raiz, info, ajustes, eid, en_hilo=True):
     return {"lote": envio["lote"]}
 
 
+def _comprobar_vencido(raiz, pid, envio):
+    """Antes de cancelar uno cuya hora ya pasó: vuelve solo si Upload-Post dice
+    que sigue en cola; si no, ErrorPublicar. Darlo por cancelado cuando ya salió
+    haría publicarlo dos veces."""
+    lote = envio["lote"]
+    refrescar(raiz, lote=lote)
+    ahora_ = next((e for e in _leer_video(raiz, pid)["envios"] if e.get("id") == envio.get("id")), {})
+    if ahora_.get("estado") != "programado":
+        raise ErrorPublicar("su hora ya pasó: el Studio acaba de comprobarlo y ya no está programado; "
+                            "mira cómo quedó", 409)
+    try:
+        general = cliente(raiz).estado(job_id=envio["job_id"]).get("estado") or ""
+    except UP.ErrorUploadPost:
+        general = ""
+    if general in ("scheduled", "pending", "queued"):
+        return
+    if not debio_salir(ahora_):
+        raise ErrorPublicar("su hora acaba de pasar y puede que ya esté publicado: espera unos "
+                            "minutos a que el Studio lo compruebe, o míralo en la red", 409)
+    # nadie dice como quedo: a «comprobar», que pide mirarlo y se puede quitar
+    _actualizar_lote(raiz, pid, lote, lambda x: x.update(
+        estado="comprobar", error="su hora ya pasó y Upload-Post no dice si salió: míralo en la "
+        "red y quítalo de la lista") if x.get("estado") == "programado" else None)
+    raise ErrorPublicar("su hora ya pasó y Upload-Post no dice si salió: míralo en la red y, "
+                        "después, quítalo de la lista", 409)
+
+
 def cancelar(raiz, pid, eid):
     with _lock(pid):
         datos = _leer_video(raiz, pid)
@@ -3664,9 +3695,7 @@ def cancelar(raiz, pid, eid):
             raise ErrorPublicar("Upload-Post todavía no le ha dado número de trabajo a este "
                                 "envío: espera un momento y vuelve a intentarlo", 409)
         if _su_hora_paso(envio):
-            # quiza ya salio: darlo por cancelado haria publicarlo dos veces
-            raise ErrorPublicar("su hora ya pasó y puede que ya esté publicado: espera a que el "
-                                "Studio lo compruebe, o míralo en la red", 409)
+            _comprobar_vencido(raiz, pid, envio)
         hermanos = [e for e in datos["envios"] if e.get("lote") == envio.get("lote")
                     and e.get("estado") == "programado"]
         _por_upload_post(cliente(raiz).cancelar, envio["job_id"])

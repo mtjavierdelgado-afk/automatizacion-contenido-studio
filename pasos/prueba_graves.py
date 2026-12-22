@@ -185,25 +185,69 @@ def prueba_programado_cambiado():
     igual(que(base), {"youtube": ["la portada"]}, "la casilla de la miniatura de YouTube avisa solo de YouTube")
     # lo que se reintentó: puede haber salido lo del primer intento
     otro = copy.deepcopy(datos)
-    otro["envios"][0]["primer_intento"] = {"enviado": {"instagram_title": "PRECIO 50"}, "ajustes_mandados": None}
+    mandado = {"enviado": otro["envios"][0]["enviado"], "ajustes_mandados": otro["envios"][0]["ajustes_mandados"]}
+    otro["envios"][0]["intentos_antes"] = [
+        mandado, {"enviado": {"instagram_title": "PRECIO 50"}, "ajustes_mandados": None}]
     r = PUB.programados_cambiados(otro, ajustes, info)
     ok(len(r) == 1 and r[0]["dudoso"] and r[0]["que"] == ["el texto"],
-       "un reintento con otro texto avisa de que puede salir el primero")
-    # la hora ya pasó: ni se avisa ni se cancela
+       "un reintento avisa si CUALQUIERA de los intentos anteriores llevaba otro texto")
+    # la hora ya pasó: no se avisa, y solo se cancela si Upload-Post dice que sigue en cola
     otro = copy.deepcopy(datos)
     for e in otro["envios"]:
         e.update(cuando="2026-12-01T10:00:00", job_id="j1")
     igual(que(otro, dict(info, mp4_huella="h2")), {}, "si su hora ya pasó no invita a cancelarlo")
-    PUB._escribir(PUB._ruta_video(CARPETA, "v1"), otro)
-    try:
-        PUB.cancelar(CARPETA, "v1", "e_instagram")
-        ok(False, "cancelar algo cuya hora pasó tiene que parar")
-    except PUB.ErrorPublicar as fallo:
-        ok("ya pasó" in str(fallo), "y cancelarlo tampoco se puede (se publicaría dos veces)")
+    prueba_cancelar_vencido(otro)
     viejo = copy.deepcopy(datos)
     for e in viejo["envios"]:
         e.pop("enviado"), e.pop("ajustes_mandados")
     igual(que(viejo), {}, "un envío de antes, que no apuntó lo que mandó, no se inventa nada")
+
+
+class _UploadPost:
+    """Contesta siempre lo mismo a «¿cómo va?» y apunta lo que se le cancela."""
+    def __init__(self, general):
+        self.general, self.cancelados = general, []
+
+    def estado(self, **_quien):
+        if self.general is None:
+            raise PUB.UP.ErrorUploadPost("no contesta", 500)
+        return {"estado": self.general, "redes": {}, "job_id": "j1"}
+
+    def cancelar(self, job_id):
+        self.cancelados.append(job_id)
+        return {"ok": True}
+
+
+def prueba_cancelar_vencido(datos):
+    real = PUB.cliente
+
+    def cancelar(general, cuando="2026-12-01T10:00:00"):
+        """-> (¿se canceló?, estado en que queda, mensaje)"""
+        for e in datos["envios"]:
+            e.update(estado="programado", cuando=cuando)
+        PUB._escribir(PUB._ruta_video(CARPETA, "v1"), datos)
+        subida = _UploadPost(general)
+        PUB.cliente = lambda *_a: subida
+        mensaje = ""
+        try:
+            PUB.cancelar(CARPETA, "v1", "e_instagram")
+        except PUB.ErrorPublicar as fallo:
+            mensaje = str(fallo)
+        finally:
+            PUB.cliente = real
+        quedo = next(e for e in PUB._leer_video(CARPETA, "v1")["envios"] if e["id"] == "e_instagram")
+        return bool(subida.cancelados), quedo["estado"], mensaje
+
+    igual(cancelar("scheduled")[:2], (True, "cancelado"), "pasada su hora, si sigue en cola se cancela")
+    hecho, estado, mensaje = cancelar("completed")
+    igual((hecho, estado), (False, "publicado"), "si ya salió, no se da por cancelado (se publicaría dos veces)")
+    ok("ya pasó" in mensaje, "(y lo dice)")
+    igual(cancelar(None)[:2], (False, "comprobar"), "si nadie sabe si salió, pasa a «comprobar»")
+    PUB.cancelar(CARPETA, "v1", "e_instagram")
+    igual(next(e["estado"] for e in PUB._leer_video(CARPETA, "v1")["envios"] if e["id"] == "e_instagram"),
+          "cancelado", "(que se puede quitar de la lista: no se queda ahí para siempre)")
+    hace_poco = (PUB.ahora_lima() - PUB.dt.timedelta(minutes=2)).isoformat()
+    igual(cancelar(None, hace_poco)[:2], (False, "programado"), "recién pasada su hora, espera")
 
 
 # ---------------------------------------------------- 4] la voz y la imagen a la par
@@ -290,6 +334,22 @@ def prueba_corte_aguanta():
     igual([v for _l, v in _dicho(pr, p7)[0]],
           [cifras_v[0]["voz"], "Medidas: noventa, ciento veinte y cuarenta y cinco centímetros.", cifras_v[2]["voz"]],
           "una escena con cifras, que la voz dice con letras, no descuadra las demás")
+
+    igual(P6.planificar(pr, p7)["informe"]["guion_visual"].get("descuadre"), None,
+          "(y sus cifras no frenan al piloto)")
+    # un video de la primera version que por las cifras se corto por bloques: guardarlo no lo recorta
+    pr, es, v1 = _video(_gv(corte=True, visuales=cifras_v, aprobado=True,
+                            planos=[{k: v for k, v in pl.items() if k != "escena"} for pl in casadas]), cifras_b)
+    guardado = _gv(visuales=cifras_v, aprobado=True, planos=casadas, corte_exacto=True)
+    igual(_dicho(pr, dict(v1, guion_visual=guardado))[0], _dicho(pr, v1)[0],
+          "un vídeo de antes con cifras no cambia de planos al guardar su guion visual")
+
+    otra_escena = [BLOQUES_D6[0], ("B002", "Compra un sofá gris con patas altas de metal."), *BLOQUES_D6[2:]]
+    distintas = copy.deepcopy(_VISUALES)
+    pr, es, p8 = _video(dict(aprobado, visuales=distintas), otra_escena)
+    informe = _dicho(pr, p8)[1]["informe"]["guion_visual"]
+    ok(informe.get("descuadre") is True and informe["avisos"],
+       "una sola escena con la voz reescrita también se avisa")
 
     voz_nueva = [(b, "Un texto que no tiene nada que ver con aquello.") for b, _t in BLOQUES_D6]
     pr, es, p6 = _video(dict(aprobado), voz_nueva)
@@ -417,6 +477,12 @@ def prueba_editor(servidor, web):
         despues = ctx.estado.params("assets")["guion_visual"]["planos"]
         igual([(p["escena"], p["bloque"]) for p in despues], [(p["escena"], p["bloque"]) for p in gv["planos"]],
               "guardar sin decir la escena no las junta todas en la primera")
+        # y si en esa pestaña se corrigió una línea, sigue en su escena
+        sin[1]["visual"], sin[4]["visual"] = "Detalle del brillo, corregido", "Otra textura"
+        web.put(f"/api/proyectos/{pid}/guion_visual", json={"planos": sin})
+        despues = ctx.estado.params("assets")["guion_visual"]["planos"]
+        igual([p["escena"] for p in despues], [0, 0, 1, 2, 3, 4], "ni corregir una línea la cambia de escena")
+        ok("corte_exacto" not in ctx.estado.params("assets")["guion_visual"], "(un vídeo nuevo no lleva la marca de los viejos)")
         # el guion se rehízo con menos bloques: se puede guardar
         cortos = [dict(bloques[0], texto=" ".join(b["texto"] for b in bloques[:3])), *bloques[1:2]]
         servidor._bloques_del_guion = lambda _ctx: cortos

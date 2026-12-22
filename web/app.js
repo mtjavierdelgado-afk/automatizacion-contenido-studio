@@ -4558,7 +4558,7 @@ function tablaClientesPapelera(lista, alTerminar) {
           try {
             const salida = await pedir(`${BASE}/api/clientes/${encodeURIComponent(ficha.id)}/recuperar`, { method: 'POST' });
             toast(`Proyecto «${salida.cliente.nombre}» devuelto con lo suyo. Su piloto automático vuelve apagado`
-              + (salida.cliente.oculto ? '. Sigue oculto: sale con «Ver ocultos»' : ''));
+              + (salida.cliente.oculto ? '. Sigue escondido: sale con «Ver ocultos»' : ''));
             await cargarClientes();
             await alTerminar();
             await cargarGaleriaLight(true);

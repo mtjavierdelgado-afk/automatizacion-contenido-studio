@@ -516,7 +516,7 @@ def _beat_de(texto, catalogo, instante=None):
 # verdad ha cambiado.
 
 
-def _corte_por_escenas(p, palabras, lineas_gv, origen="parrilla"):
+def _corte_por_escenas(p, palabras, lineas_gv, origen="parrilla", dudas=None):
     """El corte por escenas de la Parrilla, o None (rama corte-por-escenas).
 
     Solo si el guion visual trae `corte_escenas` (los videos creados desde la
@@ -532,7 +532,7 @@ def _corte_por_escenas(p, palabras, lineas_gv, origen="parrilla"):
         # cada linea sabe su escena: tambien aprobado a mano y con «Entra con»
         return corte_escenas.segmentos_por_linea(
             palabras, lineas_gv, gv["visuales"], guion_visual._corte_anclado,
-            guion_visual._las_que_caben)
+            guion_visual._las_que_caben, exacto=gv.get("corte_exacto") is True, dudas=dudas)
     if origen != "parrilla":
         return None
     # «Entra con» (rama visual-anclado) dice en qué palabras empieza cada imagen:
@@ -1497,9 +1497,11 @@ def planificar(proyecto, params, inventario=None, replantear=False,
             # CADA ESCENA DE LA PARRILLA, SU TRAMO DE VOZ (rama corte-por-escenas):
             # solo en los videos que traen `corte_escenas` (regla 1). Si el texto
             # de las escenas no se reconoce en la voz, el corte de siempre
-            por_escenas = _corte_por_escenas(p, palabras, lineas_gv, origen_gv)
+            dudas_gv = []
+            por_escenas = _corte_por_escenas(p, palabras, lineas_gv, origen_gv, dudas_gv)
             if por_escenas:
                 segmentos, lineas_gv, avisos_gv = por_escenas
+                descuadre_gv = bool(dudas_gv)
             else:
                 con_escena = any("escena" in pl for pl in lineas_gv)
                 segmentos, lineas_gv, avisos_gv = guion_visual.segmentos(palabras, bloque_de,

@@ -6937,7 +6937,8 @@ def guardar_guion_visual(pid: str, cuerpo: dict = Body(default=None)):
                                    "estados": antes.get("estados") or {},
                                    "sin_sorteo": antes.get("sin_sorteo") is True,
                                    # el corte por escenas no se pierde al guardar (22-12)
-                                   "corte_escenas": gv.corte_al_guardar(antes)}, validos)
+                                   "corte_escenas": gv.corte_al_guardar(antes),
+                                   "corte_exacto": gv.exacto_al_guardar(antes)}, validos)
         except ValueError as fallo:
             raise ErrorApi(400, str(fallo))
         # contra lo que CORTA hoy: lo guardado o, si aún no se guardó nada, las
@@ -6985,8 +6986,12 @@ def _planos_en_su_escena(ctx, antes, planos):
         de_escena.setdefault(pl["escena"], []).append(pl["bloque"])
         de_bloque.setdefault(pl["bloque"], pl["escena"])
     previas = {(pl.get("escena"), pl.get("bloque")) for pl in antes.get("planos") or []}
+    # con las mismas lineas en el mismo orden, una corregida sigue en su sitio
+    en_su_sitio = antes.get("planos") or casados
+    if len(en_su_sitio) != len(planos):
+        en_su_sitio = []
     salida, actual = [], 0
-    for pl in planos:
+    for i, pl in enumerate(planos):
         if not isinstance(pl, dict):
             salida.append(pl)                     # `normalizar` dice que esta mal
             continue
@@ -6994,7 +6999,9 @@ def _planos_en_su_escena(ctx, antes, planos):
         suya = pl.get("escena")
         if not (isinstance(suya, int) and not isinstance(suya, bool) and 0 <= suya < cuantas):
             linea = (bloque, " ".join(str(pl.get("visual") or "").split()))
-            actual = de_linea.get(linea, de_bloque.get(bloque, actual))
+            de_antes = en_su_sitio[i] if en_su_sitio else {}
+            sitio = de_antes.get("escena") if de_antes.get("bloque") == bloque else None
+            actual = de_linea.get(linea, sitio if sitio is not None else de_bloque.get(bloque, actual))
             salida.append(dict(pl, escena=actual))
             continue
         actual = suya

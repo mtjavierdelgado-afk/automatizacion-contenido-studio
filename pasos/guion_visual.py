@@ -185,6 +185,8 @@ def normalizar(crudo, bloques_validos=None):
         # rama graves-22dic: ademas, cada linea dice de que escena es, y el corte
         # por escenas sigue al aprobarlo a mano y con «Entra con»
         salida["corte_escenas"] = 2
+        if crudo.get("corte_exacto") is True:
+            salida["corte_exacto"] = True
         _poner_escenas(limpios, planos, len(salida.get("visuales") or []))
     return salida
 
@@ -216,6 +218,13 @@ def corta_por_escena(gv):
 def corte_al_guardar(gv):
     """La clave `corte_escenas` que lleva lo que se guarda a mano sobre `gv`."""
     return 2 if corta_por_escena(gv) else gv.get("corte_escenas")
+
+
+def exacto_al_guardar(gv):
+    """`corte_exacto`: el video viene de la primera version y se reconoce como
+    entonces, sin llenar los huecos de las cifras. Uno que por ellas se corto por
+    bloques (y puede que ya este dibujado) no cambia de planos al guardarlo."""
+    return gv.get("corte_escenas") is True or gv.get("corte_exacto") is True
 
 
 #: Lo que en «ESTADOS DEL ESPACIO» quiere decir «sin cambio» (la base tal cual):

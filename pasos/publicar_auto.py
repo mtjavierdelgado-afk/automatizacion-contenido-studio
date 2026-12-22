@@ -56,6 +56,9 @@ ESPACIO_S = float(os.environ.get("ESTUDIO_METRICAS_AUTO_ESPACIO") or 5)
 TARDA_CONSULTA_S = 3
 #: Una vuelta no pasa de aqui (lo que no de tiempo, a la siguiente).
 TOPE_VUELTA_S = 30 * 60
+#: Lo que puede durar la retencion de Meta dentro de una vuelta automatica
+#: (rango-fechas): mas que en «Actualizar», que corre con alguien esperando.
+TOPE_META_VUELTA_S = float(os.environ.get("ESTUDIO_META_TOPE_VUELTA") or 120)
 #: Cuanto se espera, como mucho, a que quien pulsa «Actualizar» termine.
 ESPERA_OCUPADO_S = 120
 #: Cada cuanto mira el hilo si toca vuelta.
@@ -376,7 +379,7 @@ def _correr(raiz, motivo):
         else P.RESPIRO_METRICAS_S
     ultima = {"empezo": P._iso_lima(), "motivo": motivo, "posts": config["posts"],
               "consultados": 0, "actualizados": 0, "guardadas": 0, "seguidores": 0,
-              "pendientes": 0, "errores": []}
+              "meta": 0, "pendientes": 0, "errores": []}
     _apuntar(raiz, ultima)
     arranque = time.time()
     errores = []
@@ -423,7 +426,24 @@ def _correr(raiz, motivo):
                 if r.get("consultados"):
                     time.sleep(ESPACIO_S)
             ultima["pendientes"] = len(pendientes)
-            # 3) los seguidores de cada proyecto con cuentas (no gastan cupo)
+            # 3) la retencion de Instagram y Facebook con la API de Meta, de los
+            # mismos posts (rango-fechas, 22-12): no gasta del cupo de Upload-Post
+            # y los Reels que Meta da tarde se vuelven a pedir aqui, sin esperar
+            # a que alguien pulse «Actualizar». Sin token de Meta no se hace nada.
+            pids_vuelta = sorted({pid for _m, _l, lista in elegidos for pid in lista})
+            if pids_vuelta and P._meta_activo() and _sigue(raiz, motivo) \
+                    and time.time() - arranque <= TOPE_VUELTA_S:
+                try:
+                    rm = P.medir_meta(raiz, pids_vuelta, hasta=min(time.time() + TOPE_META_VUELTA_S,
+                                                                   arranque + TOPE_VUELTA_S))
+                    if rm.get("ocupado"):
+                        errores.append("la retención de Meta la estaba pidiendo otra persona: a la próxima")
+                    else:
+                        ultima["meta"] += int(rm.get("actualizados") or 0)
+                        errores += list(rm.get("errores") or [])
+                except Exception as fallo:                      # noqa: BLE001
+                    errores.append(f"Meta: {fallo}"[:200])
+            # 4) los seguidores de cada proyecto con cuentas (no gastan cupo)
             for cid in _proyectos_con_cuentas(raiz):
                 if time.time() - arranque > TOPE_VUELTA_S or not _sigue(raiz, motivo):
                     errores.append("seguidores: no dio tiempo en esta vuelta")
@@ -447,7 +467,7 @@ def _correr(raiz, motivo):
     ultima["segundos"] = int(time.time() - arranque)
     _apuntar(raiz, ultima, terminada=True)
     P._log("metricas_auto", {k: ultima.get(k) for k in (
-        "motivo", "consultados", "actualizados", "guardadas", "seguidores", "pendientes",
+        "motivo", "consultados", "actualizados", "guardadas", "seguidores", "meta", "pendientes",
         "segundos", "errores")})
     return ultima
 

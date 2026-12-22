@@ -22526,13 +22526,16 @@ def publicar_metricas_video(pid: str, peticion: Request, cuerpo: dict = Body(def
 
 @app.get("/api/publicar/resultados")
 def publicar_resultados(peticion: Request, proyecto: str = Query(default=""),
-                        dias: int = Query(default=30)):
-    """El resumen de un proyecto (lo que ya se sabe; no pregunta a nadie)."""
+                        dias: int = Query(default=30), desde: str = Query(default=""),
+                        hasta: str = Query(default="")):
+    """El resumen de un proyecto (lo que ya se sabe; no pregunta a nadie).
+    `desde`/`hasta` (AAAA-MM-DD, incluidos): un periodo de fechas en vez de `dias`."""
     P = _publicar()
     cid = _proyecto_publicable(proyecto or P.SIN_PROYECTO, peticion)
     videos = _videos_para_publicar(peticion)
     clave = "" if cid == P.SIN_PROYECTO else cid
-    r = P.resultados(raiz_proyectos(), videos, clave, dias=dias)
+    r = _por_publicar(P.resultados, raiz_proyectos(), videos, clave, dias=dias,
+                      desde=desde, hasta=hasta)
     r["periodos"] = P.periodos(raiz_proyectos(), videos, clave)
     return r
 
@@ -22609,8 +22612,9 @@ def publicar_metricas_auto_ahora():
 @app.get("/api/publicar/lo-que-funciono")
 def publicar_lo_que_funciono(peticion: Request, proyecto: str = Query(default=""),
                              dias: int = Query(default=30), red: str = Query(default=""),
-                             por: str = Query(default="vistas"), cuantos: int = Query(default=10)):
-    """Los posts que mejor fueron: {proyecto?, dias, red?, por, cuantos}.
+                             por: str = Query(default="vistas"), cuantos: int = Query(default=10),
+                             desde: str = Query(default=""), hasta: str = Query(default="")):
+    """Los posts que mejor fueron: {proyecto?, dias, red?, por, cuantos, desde?, hasta?}.
 
     EL PUNTO DE LECTURA de los resultados (publicar-redes-2), de un proyecto o
     de todos los que se pueden ver. Para la
@@ -22621,8 +22625,8 @@ def publicar_lo_que_funciono(peticion: Request, proyecto: str = Query(default=""
     if proyecto:
         cid = _proyecto_publicable(proyecto, peticion)
         cid = "" if cid == P.SIN_PROYECTO else cid
-    return P.lo_que_funciono(raiz_proyectos(), _videos_para_publicar(peticion), cid,
-                             dias=dias, red=red, por=por, cuantos=cuantos)
+    return _por_publicar(P.lo_que_funciono, raiz_proyectos(), _videos_para_publicar(peticion), cid,
+                         dias=dias, red=red, por=por, cuantos=cuantos, desde=desde, hasta=hasta)
 
 # Lo que se lee de los resultados (publicar-mas): palabras y ganchos, horarios
 # y el informe del mes. Solo leen lo guardado; ver `publicar_informe`.
@@ -22644,10 +22648,19 @@ def _proyecto_de_lectura(proyecto, peticion):
 
 @app.get("/api/publicar/palabras-y-ganchos")
 def publicar_palabras_y_ganchos(peticion: Request, proyecto: str = Query(default=""),
-                                dias: int = Query(default=90)):
-    """Qué palabras clave y qué primeras líneas fueron mejor. No pregunta a nadie."""
+                                dias: int = Query(default=90), desde: str = Query(default=""),
+                                hasta: str = Query(default="")):
+    """Qué palabras clave y qué primeras líneas fueron mejor. No pregunta a nadie.
+    `desde`/`hasta` (AAAA-MM-DD, incluidos): un periodo de fechas en vez de `dias`."""
     I = _publicar_informe()
+    P = _publicar()
     cid = _proyecto_de_lectura(proyecto, peticion)
+    if str(desde or "").strip():
+        inicio, fin, dias_rango, rango = _por_publicar(P.rango_fechas, 30, desde, hasta)
+        r = _por_publicar(I.palabras_y_ganchos, raiz_proyectos(), _videos_para_publicar(peticion),
+                          cid, dias=dias_rango, desde=inicio, hasta=fin)
+        r["rango"] = rango
+        return r
     return _por_publicar(I.palabras_y_ganchos, raiz_proyectos(), _videos_para_publicar(peticion),
                          cid, dias=max(7, min(int(dias or 90), 365)))
 

@@ -947,8 +947,8 @@ def prueba_publicar(base):
         r13 = P.medir(raiz, ["v12"], forzar=True)
     finally:
         P._LOCK_META.release()
-    ok(any("otro «Actualizar» en marcha" in x for x in r13.get("errores", [])),
-       "con Meta ya leyéndose desde otra pestaña, «Actualizar» lo dice")
+    ok(any("ya se están leyendo" in x and "cifras automáticas" in x for x in r13.get("errores", [])),
+       "con Meta ya leyéndose (otra pestaña o las cifras automáticas), «Actualizar» lo dice")
     # si la primera vuelta ya dijo que no (caducado, cupo…), no hay segunda
     llamadas = []
     antes_meta2 = P.medir_meta

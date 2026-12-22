@@ -160,6 +160,8 @@ _trabajos_activos() {
   # no tienen ningun trabajo, y reiniciar ahi los deja en «Interrumpido».
   piloto="$(curl -fsS --max-time 5 "http://127.0.0.1:${puerto:-8110}/api/piloto" 2>/dev/null \
     | jq -r '.cuenta.trabajando // 0' 2>/dev/null || true)"
+  # Vacio = no se ha podido preguntar (el que llama decide), no «cero».
+  [ -n "$trabajos" ] || return 0
   # el mayor de los dos: un video del piloto con su paso en marcha es UNO
   if [ "${piloto:-0}" -gt "${trabajos:-0}" ] 2>/dev/null; then echo "$piloto"; else echo "$trabajos"; fi
 }
@@ -488,20 +490,33 @@ _tarifas_al_dia() {
   chown "$USUARIO:$USUARIO" "$actual" "$fabrica" 2>/dev/null || true
 }
 
+# ¿Se puede parar el estudio sin cortar nada? Si no, lo dice y devuelve 1.
+_libre() {
+  local activos
+  activos="$(_trabajos_activos)"
+  if [ -z "$activos" ]; then
+    # parado: no hay nada que cortar, y actualizar puede ser lo que lo arregle
+    systemctl is-active --quiet as-video-studio || return 0
+    no "el estudio esta en marcha pero no contesta: no se si hay algo a medias."
+    echo "  Prueba otra vez en un minuto. Si sigue igual (colgado), actualiza con:"
+    echo "      asvs actualizar --forzar"
+    return 1
+  fi
+  [ "$activos" -gt 0 ] || return 0
+  no "hay $activos trabajo(s) en marcha (una tanda de imagenes, un render, un video del piloto...)."
+  echo "  Actualizar ahora lo cortaria a medias. Espera a que acabe (si es un video del"
+  echo "  piloto que no avanza, pulsa «Parar» en Automatizar -> Piloto), o fuerza con:"
+  echo "      asvs actualizar --forzar"
+  return 1
+}
+
 actualizar() {
-  local temporal forzar=0 activos anterior
+  local temporal forzar=0 anterior
   [ "${1:-}" = "--forzar" ] && forzar=1
 
   # PARAR EL SERVICIO MATA LA TANDA QUE ESTE CORRIENDO, y una tanda son
   # imagenes que ya se han pagado. Se pregunta antes de bajar nada.
-  activos="$(_trabajos_activos)"
-  if [ -n "$activos" ] && [ "$activos" -gt 0 ] && [ "$forzar" = 0 ]; then
-    no "hay $activos trabajo(s) en marcha (una tanda de imagenes, un render, un video del piloto...)."
-    echo "  Actualizar ahora lo cortaria a medias. Espera a que acabe (si es un video del"
-    echo "  piloto que no avanza, pulsa «Parar» en Automatizar -> Piloto), o fuerza con:"
-    echo "      asvs actualizar --forzar"
-    exit 1
-  fi
+  if [ "$forzar" = 0 ] && ! _libre; then exit 1; fi
 
   temporal="$(mktemp -d)"
   echo "Bajando la ultima version de $REPO ($RAMA)..."
@@ -551,11 +566,8 @@ actualizar() {
   # Y SE VUELVE A PREGUNTAR, justo antes de parar (cierre-studio, 22-12): bajar
   # el codigo y las librerias son minutos, y en ese rato el piloto o una persona
   # pueden haber lanzado algo que se paga. Aqui todavia no se ha tocado nada.
-  activos="$(_trabajos_activos)"
-  if [ -n "$activos" ] && [ "$activos" -gt 0 ] && [ "$forzar" = 0 ]; then
-    no "mientras se bajaba la version nueva ha empezado un trabajo ($activos en marcha): no se ha cambiado nada."
-    echo "  Espera a que acabe y vuelve a lanzar la actualizacion, o fuerza con:"
-    echo "      asvs actualizar --forzar"
+  if [ "$forzar" = 0 ] && ! _libre; then
+    echo "  (ha sido mientras se bajaba la version nueva: el estudio sigue con la de antes, no se ha cambiado nada)"
     rm -rf "$temporal"
     exit 1
   fi

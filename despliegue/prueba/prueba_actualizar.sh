@@ -54,6 +54,7 @@ ok() {
 mkdir -p "$T/bin"
 cat > "$T/bin/systemctl" <<'EOF'
 #!/bin/sh
+[ "$1" = "is-active" ] && { [ ! -f "$PRUEBA/parado" ]; exit; }
 echo "systemctl $*" >> "$PRUEBA/llamadas"
 [ "$1" = "daemon-reload" ] && [ -f "$PRUEBA/daemon_roto" ] && exit 1
 exit 0
@@ -79,6 +80,7 @@ case "$url" in
   *api.github.com/repos/*/branches/*)
     printf '%s' "$config" | grep -q "Bearer token_bueno" || exit 22 ;;
   */api/trabajos*)
+    [ -f "$PRUEBA/no_contesta" ] && exit 28
     # `trabajo_desde`: a partir de que consulta hay un trabajo en marcha
     n="$(grep -c '/api/trabajos' "$PRUEBA/llamadas")"
     if [ -f "$PRUEBA/trabajo_desde" ] && [ "$n" -ge "$(cat "$PRUEBA/trabajo_desde")" ]; then
@@ -138,7 +140,7 @@ tar -czf "$T/nuevo.tgz" -C "$T/fuente" repo-main
 montar() {
   local R="$T/raiz"
   rm -rf "$R" "$T/llamadas" "$T/curl_entrada" "$T/repo_privado" "$T/token" "$T/npm_roto" "$T/nueva_rota" "$T/pip_roto" "$T/binarios" \
-         "$T/etc" "$T/nginx_roto" "$T/viejo" "$T/daemon_roto" "$T/trabajo_desde" "$T/piloto_trabajando"
+         "$T/etc" "$T/nginx_roto" "$T/viejo" "$T/daemon_roto" "$T/trabajo_desde" "$T/piloto_trabajando" "$T/no_contesta" "$T/parado"
   mkdir -p "$R/app/motores/reglas" "$R/app/cache" "$R/app/despliegue/login" \
            "$R/login/node_modules/viejo" "$R/login/datos" "$R/datos" "$R/venv/bin" "$T/binarios"
   echo "print('v1')" > "$R/app/app.py"
@@ -228,6 +230,12 @@ montar; touch "$T/piloto_trabajando"; correr; codigo=$?
 ok '[ $codigo -ne 0 ] && ! grep -q "systemctl" "$T/llamadas"' "un video del piloto entre dos pasos tambien cuenta"
 montar; echo 2 > "$T/trabajo_desde"; correr --forzar; codigo=$?
 ok '[ $codigo -eq 0 ] && grep -q "v2" "$T/raiz/app/app.py"' "y con --forzar se actualiza igual"
+
+montar; touch "$T/no_contesta"; correr; codigo=$?
+ok '[ $codigo -ne 0 ] && ! grep -q "systemctl" "$T/llamadas" && grep -q "no contesta" "$T/salida"' \
+   "en marcha pero sin contestar: no se da por libre"
+montar; touch "$T/no_contesta" "$T/parado"; correr; codigo=$?
+ok '[ $codigo -eq 0 ] && grep -q "v2" "$T/raiz/app/app.py"' "y con el estudio parado se actualiza (puede ser el arreglo)"
 
 echo "[C] la version nueva no contesta: se vuelve a la anterior"
 montar; touch "$T/nueva_rota"; correr; codigo=$?

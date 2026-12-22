@@ -743,14 +743,14 @@ def _restilar_en_todas(L, capa):
 
 
 def montar_lamina(pincel, doc, indice, n, tipo, kit=None, logo=None, logo_oscuro=None, textos=None, marca="", avisos=None,
-                  imagen_de=None):
+                  imagen_de=None, _limpio=None):
     """«Volver a montar» una lámina de un carrusel con la familia `n` y el tipo
     `tipo` (la portada, con su plantilla). La foto de fondo (graficas-desde-video)
     vuelve justo encima del Fondo nuevo con su opacidad recalculada; en la
     portada, la foto va al hueco grande o de fondo. -> el documento entero,
     limpio; lo que haya que decir, en `avisos` (una lista)."""
     avisos = avisos if avisos is not None else []
-    doc = _montar_lamina(pincel, doc, indice, n, tipo, kit, logo, logo_oscuro, textos, marca)
+    doc = _montar_lamina(pincel, doc, indice, n, tipo, kit, logo, logo_oscuro, textos, marca, _limpio)
     colores = G.colores_finales(kit, doc)
     if tipo == "portada":
         _foto_de_portada(doc, indice, n, colores, avisos, imagen_de)
@@ -759,7 +759,7 @@ def montar_lamina(pincel, doc, indice, n, tipo, kit=None, logo=None, logo_oscuro
     return C.limpiar_doc(doc)
 
 
-def _montar_lamina(pincel, doc, indice, n, tipo, kit=None, logo=None, logo_oscuro=None, textos=None, marca=""):
+def _montar_lamina(pincel, doc, indice, n, tipo, kit=None, logo=None, logo_oscuro=None, textos=None, marca="", _limpio=None):
     textos = textos if isinstance(textos, dict) else {}
     doc = C.limpiar_doc(doc)
     if type(indice) is not int or not 0 <= indice < len(doc["laminas"]):
@@ -779,7 +779,7 @@ def _montar_lamina(pincel, doc, indice, n, tipo, kit=None, logo=None, logo_oscur
             for c in previa["capas"]])
         textos = dict(faltan, **textos)
         nuevo = C.montar(pincel, n, doc["formato"], doc, textos, kit, logo, logo_oscuro, indice,
-                         ocultar_sin_sitio=True)
+                         ocultar_sin_sitio=True, _limpio=_limpio)
         lam = nuevo["laminas"][indice]
         lam["tipo"], lam["familia"] = "portada", n
         if len(nuevo["laminas"]) > 1:

@@ -344,6 +344,7 @@ def limpiar_doc(datos):
                 ids_lamina.add(lid)
     origen = datos.get("origen") if isinstance(datos.get("origen"), dict) else {}
     plantilla = origen.get("plantilla")
+    red, mia = limpiar_red(origen.get("red")), origen.get("mia") if isinstance(origen.get("mia"), dict) else {}
     envio = re.sub(r"[^0-9a-f]", "", str(origen.get("envio") or "")[:64])[:16]
     return {
         "version": VERSION, "formato": datos.get("formato") or G.FORMATO_DEFECTO,
@@ -357,9 +358,46 @@ def limpiar_doc(datos):
                    "sello": re.sub(r"[^0-9a-f]", "", str(origen.get("sello") or "")[:64])[:16],
                    "guardado": re.sub(r"[^0-9a-f]", "", str(origen.get("guardado") or "")[:64])[:16],
                    "nacida": _bool(origen.get("nacida")),
-                   **({"envio": envio} if envio else {})},
+                   **({"envio": envio} if envio else {}),
+                   # graficas-6-redes: solo si están, así lo de antes se guarda igual
+                   **({"red": red} if red else {}),
+                   **({"mia": {"id": mia["id"], "huella": re.sub(r"[^0-9a-f]", "", str(mia.get("huella") or "")[:64])[:32]}}
+                      if G._RE_PIEZA.fullmatch(str(mia.get("id") or "")) else {})},
         "laminas": limpias,
     }
+
+
+def limpiar_red(red):
+    """Lo que une una versión a su original (graficas-6-redes): de qué pieza
+    sale, para qué diseño, cómo estaban las dos al hacerla y sus avisos."""
+    if not isinstance(red, dict) or not G._RE_PIEZA.fullmatch(str(red.get("de") or "")):
+        return None
+    if red.get("diseno") not in G.DISENOS_RED:
+        return None
+    hexa = lambda k: re.sub(r"[^0-9a-f]", "", str(red.get(k) or "")[:64])[:32]   # noqa: E731
+    avisos = red.get("avisos") if isinstance(red.get("avisos"), list) else []
+    estilo = red.get("estilo")
+    return {"de": red["de"], "diseno": red["diseno"], "huella_original": hexa("huella_original"), "huella": hexa("huella"),
+            "colocacion": _bool(red.get("colocacion")), "movida": _bool(red.get("movida")), "a_mano": _bool(red.get("a_mano")),
+            "estilo": estilo if type(estilo) is int and estilo in G._PL.PLANTILLAS else None,
+            "avisos": [" ".join(str(a)[:400].split())[:240] for a in avisos[:12] if str(a).strip()]}
+
+
+def huella_doc(doc):
+    """La cuenta de lo que se ve de un documento limpio: láminas, tamaño, colores
+    y letras. Sin nombre, sellos ni avisos, y sin los ids (que cambian al volver
+    a montar): guardar sin cambiar nada da la misma."""
+    enlaces, laminas = {}, []
+    for lam in doc["laminas"]:
+        capas = []
+        for c in lam["capas"]:
+            c = {k: v for k, v in c.items() if k not in ("id", "nombre", "bloqueado")}
+            if c.get("enlace"):
+                c["enlace"] = enlaces.setdefault(c["enlace"], len(enlaces))
+            capas.append(c)
+        laminas.append({"capas": capas, "alt": lam.get("alt") or ""})
+    cuenta = [doc["formato"], doc["colores"], doc["fuente_titulos"], doc["fuente_texto"], laminas]
+    return hashlib.sha256(json.dumps(cuenta, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:32]
 
 
 # ====================================================================== pintar
@@ -1080,7 +1118,7 @@ def _imagen_de_muestra():
     return "data:image/jpeg;base64," + base64.b64encode(salida.getvalue()).decode("ascii")
 
 
-def convertir(pincel, pieza, kit=None, logo=None, logo_oscuro=None):
+def convertir(pincel, pieza, kit=None, logo=None, logo_oscuro=None, _limpio=None):
     """La pieza de siempre -> documento en capas. No escribe nada. Si `pieza`
     es una ficha guardada, el doc lleva su sello (para guardar sin pisar nada)."""
     sello = str((pieza or {}).get("sello") or "") if isinstance(pieza, dict) else ""
@@ -1092,7 +1130,7 @@ def convertir(pincel, pieza, kit=None, logo=None, logo_oscuro=None):
     ocultos = [c for c, d in pieza["capas"].items() if d.get("oculto")]
 
     def pasada(p):
-        documento, _f2, margenes, _ = G.html_de(p, kit, None, logo, logo_oscuro, _testigos=testigos)
+        documento, _f2, margenes, _ = G.html_de(p, kit, None, logo, logo_oscuro, _testigos=testigos, _limpio=_limpio)
         pincel.abrir(documento, f["W"], f["H"])
         retocados = [c for c, d in p["capas"].items() if any(k in d for k in ("x", "y", "escala"))]
         G._ajustar(pincel, margenes, retocados)
@@ -1252,7 +1290,8 @@ def contar_lineas(pincel):
 
 
 #: los roles que pone la conversión a lo que sale de una plantilla
-_ROLES_DE_PLANTILLA = frozenset(G.CAMPOS) | {"deco", "fondo", "foto", "logo"}
+#: (el sello de la 7 también: sin él, cada «Volver a montar» lo duplicaba)
+_ROLES_DE_PLANTILLA = frozenset(G.CAMPOS) | {"deco", "fondo", "foto", "logo", "sello"}
 
 
 def es_qr(capa):
@@ -1261,7 +1300,7 @@ def es_qr(capa):
 
 
 def montar(pincel, plantilla, formato, doc=None, textos=None, kit=None, logo=None, logo_oscuro=None, lamina=0,
-           ocultar_sin_sitio=False, solo_foto_de_plantilla=None):
+           ocultar_sin_sitio=False, solo_foto_de_plantilla=None, _limpio=None):
     """«Volver a montar» y «Empezar de»: la plantilla `plantilla` en el tamaño
     `formato`, convertida en capas, con los textos y colores de `doc`.
 
@@ -1318,7 +1357,7 @@ def montar(pincel, plantilla, formato, doc=None, textos=None, kit=None, logo=Non
              "imagen": foto["src"] if foto else "", "encuadre": dict(foto["encuadre"]) if foto else {},
              "colores": doc["colores"], "fuente_titulos": doc["fuente_titulos"],
              "fuente_texto": doc["fuente_texto"], "nombre": doc["nombre"]}
-    nuevo = convertir(pincel, pieza, kit, logo, logo_oscuro)
+    nuevo = convertir(pincel, pieza, kit, logo, logo_oscuro, _limpio)
     nuevas = nuevo["laminas"][0]["capas"]
     usados = set()
     for capa in nuevas:
@@ -1529,7 +1568,40 @@ def pintar_laminas(doc, kit, imagen_de, logo=None, logo_oscuro=None, previas=Non
     return salida
 
 
-def guardar(raiz, cid, doc, pieza_id=None, logo=None, logo_oscuro=None, avisar=None):
+def _red_guardada(raiz, cid, pieza_id):
+    """El enlace con su original que tiene guardado esta pieza, o None."""
+    try:
+        crudo = G._leer_json(_rutas(raiz, cid, pieza_id)["json"])
+        return limpiar_red((crudo.get("origen") or {}).get("red"))
+    except Exception:                                       # noqa: BLE001
+        return None
+
+
+def cambiar_red(raiz, cid, pieza_id, cambio):
+    """Cambia SOLO lo que une una versión a su original, sin volver a pintar.
+    `cambio(red) -> red nueva o None` (None: queda suelta). Con el cerrojo."""
+    with G.cerrojo_pieza(cid, pieza_id):
+        rutas = _rutas(raiz, cid, pieza_id)
+        crudo = G._leer_json(rutas["json"])
+        origen = crudo.get("origen") if isinstance(crudo, dict) and isinstance(crudo.get("origen"), dict) else {}
+        red = limpiar_red(origen.get("red"))
+        if not red:
+            return None
+        nueva = cambio(dict(red))
+        origen.pop("red", None)
+        if nueva:
+            origen["red"] = limpiar_red(nueva)
+        G._escribir_json(rutas["json"], crudo)
+        meta = G.meta_capas(raiz, cid, pieza_id)
+        if meta:
+            meta.pop("red", None)
+            if origen.get("red"):
+                meta["red"] = origen["red"]
+            G._escribir_json(rutas["meta"], meta)
+        return origen.get("red")
+
+
+def guardar(raiz, cid, doc, pieza_id=None, logo=None, logo_oscuro=None, avisar=None, red=None, sigue=None):
     """Guarda una pieza en capas. Con `pieza_id`, al lado de su pieza de siempre
     (que no se toca). Sin él, nace una pieza nueva solo en capas, con una ficha
     mínima y una copia en pieza.png/jpg para que la lista y la descarga de
@@ -1544,7 +1616,12 @@ def guardar(raiz, cid, doc, pieza_id=None, logo=None, logo_oscuro=None, avisar=N
 
     Orden: pintar fuera del cerrojo (puede esperar su turno); con el cerrojo
     de la pieza, se vuelve a mirar el sello y se escriben PNG, JPG, el JSON y,
-    lo último, `capas.sello.json`, que es lo que hace que la versión valga."""
+    lo último, `capas.sello.json`, que es lo que hace que la versión valga.
+
+    `red` (solo lo pone graficas_redes): lo que une esta versión a su original.
+    Sin él manda lo que ya estaba guardado, diga lo que diga la pantalla, y una
+    pieza nueva (también «Duplicar») nace suelta. `sigue()`, con el cerrojo ya
+    cogido: si dice que no, no se escribe nada."""
     doc = limpiar_doc(doc)
     kit = G.leer_kit(raiz, cid)
     nueva = pieza_id is None
@@ -1559,6 +1636,9 @@ def guardar(raiz, cid, doc, pieza_id=None, logo=None, logo_oscuro=None, avisar=N
         pieza_id = secrets.token_hex(6)
     else:
         comprobar(G.leer_pieza(raiz, cid, pieza_id))
+    unida = red or (None if nueva else _red_guardada(raiz, cid, pieza_id))
+    if unida and doc["formato"] != unida["diseno"]:
+        raise ErrorGraficas("esta es la versión de una red: su tamaño no se cambia. Duplícala para usar otro")
 
     def imagen_de(nombre):
         return G.ruta_imagen(raiz, cid, nombre)
@@ -1580,6 +1660,13 @@ def guardar(raiz, cid, doc, pieza_id=None, logo=None, logo_oscuro=None, avisar=N
         ficha = None if nueva else G.leer_pieza(raiz, cid, pieza_id)
         if ficha is not None:
             comprobar(ficha)
+        if sigue is not None and not sigue():
+            raise ErrorGraficas("la gráfica original ya no está: no se ha guardado esta versión")
+        # lo último guardado manda (pudo cambiar mientras se pintaba)
+        unida = red or (None if nueva else _red_guardada(raiz, cid, pieza_id))
+        doc["origen"].pop("red", None)
+        if unida:
+            doc["origen"]["red"] = unida
         nacida = nueva or bool(ficha.get("nacida_en_capas"))
         if nacida:
             # la ficha mínima: la pieza sale en la lista y se descarga con el
@@ -1614,7 +1701,9 @@ def guardar(raiz, cid, doc, pieza_id=None, logo=None, logo_oscuro=None, avisar=N
         extra = {"avisos_laminas": [x["avisos"] for x in laminas]} if varias else {}
         G._escribir_json(rutas["json"], dict(doc, avisos=avisos, cambiada=ahora, medida=f"{f['W']}×{f['H']}", **extra))
         meta = {"sello": ficha["sello"], "guardado": doc["origen"]["guardado"], "cambiada": ahora,
-                "nombre": doc["nombre"] or ficha.get("nombre") or ""}
+                "nombre": doc["nombre"] or ficha.get("nombre") or "", "ahora": huella_doc(doc)}
+        if unida:
+            meta["red"] = unida
         if varias:
             meta["laminas"] = len(laminas)
         if doc["origen"].get("envio"):

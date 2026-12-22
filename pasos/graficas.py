@@ -87,6 +87,30 @@ FORMATOS = [
      "redes": "X", "nota": "Máximo 4 imágenes por tuit."},
 ]
 FORMATO_DEFECTO = "v45"
+#: Los tamaños de «Adaptar a las redes» (graficas-6-redes, 22-12-2026). Van
+#: aparte: los 8 de siempre no cambian ni salen más en el selector. Además de
+#: las franjas de arriba, abajo y los lados, `evita` son zonas sueltas que tapa
+#: la app: [x, y, ancho, alto] en % (la duración del vídeo en la miniatura).
+FORMATOS_RED = [
+    {"id": "red_portada", "nombre": "Portada de vídeo vertical", "W": 1080, "H": 1920, "zT": 22, "zR": 12, "zB": 35, "zL": 6,
+     "evita": [], "redes": "Reels de Instagram y Facebook, Shorts y vídeos de TikTok",
+     "nota": "El texto queda dentro del cuadrado que se ve en el perfil y lejos de los botones."},
+    {"id": "red_tiktok", "nombre": "TikTok, fotos", "W": 1080, "H": 1920, "zT": 14, "zR": 17, "zB": 25, "zL": 6,
+     "evita": [], "redes": "TikTok", "nota": "TikTok no publica estas zonas: son las medidas más prudentes. En anuncios tapa más."},
+    {"id": "red_miniatura", "nombre": "Miniatura de YouTube", "W": 1280, "H": 720, "zT": 0, "zR": 0, "zB": 0, "zL": 0,
+     "evita": [[86, 86, 14, 14]], "redes": "YouTube", "nota": "La esquina de abajo a la derecha la tapa la duración del vídeo."},
+    {"id": "red_comunidad", "nombre": "YouTube, comunidad", "W": 1080, "H": 1080, "zT": 0, "zR": 0, "zB": 0, "zL": 0,
+     "evita": [], "redes": "YouTube", "nota": "Se ve entera, en cuadrado."},
+]
+#: Cómo recorta cada red la imagen en la cuadrícula del perfil: [x, y, ancho, alto] en %.
+CORTES = {
+    "v45": [{"nombre": "Cuadrícula de Instagram (3:4)", "caja": [3.125, 0, 93.75, 100]}],
+    "red_portada": [{"nombre": "Cuadrícula del perfil (3:4)", "caja": [0, 12.5, 100, 75]},
+                    {"nombre": "Cuadrado (Facebook y otros)", "caja": [0, 21.875, 100, 56.25]}],
+    "red_tiktok": [{"nombre": "Cuadrícula de TikTok (3:4)", "caja": [0, 12.5, 100, 75]}],
+}
+#: Los diseños que puede tener una versión de «Adaptar a las redes».
+DISENOS_RED = ("v45", "h916", "red_tiktok", "red_comunidad", "red_portada", "red_miniatura")
 
 #: n -> nombre, para que, campos que usa (el formulario solo pide esos).
 CATALOGO = [
@@ -392,7 +416,7 @@ def _data_uri(ruta):
 # ------------------------------------------------------------------ el HTML
 
 def formato(fid):
-    for f in FORMATOS:
+    for f in FORMATOS + FORMATOS_RED:
         if f["id"] == fid:
             return f
     raise ErrorGraficas("ese tamaño no está en la lista")
@@ -433,6 +457,15 @@ def _variables(f, colores):
         "cirA": "7cqh" if horiz else (f"{f['zT'] + 1}cqh" if f["zT"] > 5 else "-8cqmin"),
         "padEv": "5cqh 5cqw 5cqh 5cqw" if horiz else f"3cqh {p_r}cqw {p_b}cqh {p_l}cqw",
     }
+    if f["id"] in ("red_portada", "red_tiktok"):
+        # el texto va más arriba que en los tamaños de siempre: la franja y el
+        # círculo suben con él, para no cruzar el titular
+        sube = 12 if f["id"] == "red_portada" else 6
+        variables["corte"] = f"polygon(0 {50 - sube}%, 100% {38 - sube}%, 100% 100%, 0 100%)"
+        variables["corte2"] = f"polygon(0 {47 - sube}%, 100% {35 - sube}%, 100% 100%, 0 100%)"
+        variables.update(cirR="-8cqmin", cirA="-8cqmin")
+    if f["id"] == "red_miniatura":
+        variables["tarjetaLado"] = "flex-start"             # lejos de la duración del vídeo
     # en horizontal el lado corto es poco: la letra pequena sube para leerse
     k_chica = 1.35 if horiz else k
     for nombre, talla in (("xl", 16), ("l", 11.5), ("m", 9.2), ("s", 8)):
@@ -586,13 +619,45 @@ def _sustituir_imagen(cuerpo, uri):
 FONDO_MARCA = {1: "a", 2: "d", 5: "d", 6: "l", 7: "b", 8: "l", 9: "d", 10: "d", 13: "a", 14: "l", 15: "l", 16: "d"}
 
 
-def html_de(pieza, kit=None, imagen=None, logo=None, logo_oscuro=None, _testigos=None):
+_RE_TEXTO_VACIO = re.compile(r'(<div class="t"[^>]*style=")([^"]*">)([^<]*)(</div>)')
+_RE_PASO_VACIO = re.compile(r'<div style="display: flex; align-items: center; gap: 2cqmin"><div style="flex: none;[^"]*">\d</div>'
+                            r'<div class="t" data-e="i\d" style="[^"]*"></div></div>')
+#: ningún texto por debajo de 28 px de 1080 (en % del lado corto)
+LETRA_RED = 2.62
+
+
+def _sin_restos(cuerpo, f, grande=1.0):
+    """Para las versiones de cada red (graficas-6-redes): lo que se quedó sin
+    texto no deja rastro (un «·» o una «→» sueltos, un paso con su número y sin
+    nada al lado), ninguna letra baja de 28 px y, con `grande`, el titular
+    crece (después `_ajustar` lo baja hasta que cabe)."""
+    cuerpo = _RE_PASO_VACIO.sub("", cuerpo)
+
+    def limpiar(m):
+        texto = m.group(3)
+        if not re.search(r"\w", texto):
+            return m.group(1) + m.group(2)[:-2] + '; display: none">' + m.group(4)
+        return m.group(1) + m.group(2) + re.sub(r"^\s*·\s*|\s*·\s*$", "", texto) + m.group(4)
+    cuerpo = _RE_TEXTO_VACIO.sub(limpiar, cuerpo)
+    if f["id"] in ("red_comunidad", "red_miniatura"):
+        # el círculo de «Titular gigante» no llega hasta las letras
+        cuerpo = cuerpo.replace("width: 50cqmin; height: 50cqmin", "width: 34cqmin; height: 34cqmin")
+    for talla in ("a", "c", "k"):
+        cuerpo = cuerpo.replace(f"calc(var(--s-{talla})*var(--esc))", f"max({LETRA_RED}cqmin, calc(var(--s-{talla})*var(--esc)))")
+    if grande != 1:
+        for campo in ("titulo", "cita"):
+            cuerpo = re.sub(rf'(data-e="{campo}"[^>]*?font-size: calc\(var\(--s-\w+\))\*', rf"\g<1>*{grande}*", cuerpo)
+    return cuerpo
+
+
+def html_de(pieza, kit=None, imagen=None, logo=None, logo_oscuro=None, _testigos=None, _limpio=None):
     """El documento entero. `imagen`, `logo`, `logo_oscuro`: rutas de disco.
 
     `_testigos` solo lo usa la conversión a capas (graficas_capas): cambia el
     valor de algunas variables DESPUÉS de elegir el logo, y puede traer una
     imagen de muestra, para saber qué color del Kit pinta cada parte. Sin él,
-    el documento es byte a byte el de siempre."""
+    el documento es byte a byte el de siempre. `_limpio` (cuánto crece el
+    titular; graficas-6-redes): sin restos de lo que se quedó vacío."""
     pieza = limpiar_pieza(pieza)
     f = formato(pieza["formato"])
     colores = colores_finales(kit, pieza)
@@ -616,6 +681,8 @@ def html_de(pieza, kit=None, imagen=None, logo=None, logo_oscuro=None, _testigos
         # `oferta_txt` en la plantilla se llama ofertaTxt
         for token in {campo, "ofertaTxt" if campo == "oferta_txt" else campo}:
             cuerpo = cuerpo.replace(f"«{token}»", html_mod.escape(textos.get(campo, "")))
+    if _limpio:
+        cuerpo = _sin_restos(cuerpo, f, _limpio)
     # las fuentes: la de la pieza manda sobre la del kit, y esa sobre la del diseno
     usadas = set(_fuentes_de_plantilla(cuerpo)) | {"poppins"}
     fuente_t = pieza["fuente_titulos"] or (kit or {}).get("fuente_titulos") or ""
@@ -938,6 +1005,8 @@ def capas_que_valen(raiz, cid, pieza_id, ficha=None, exacto=False):
         n = len(doc["laminas"]) if isinstance(doc.get("laminas"), list) else 0
         if n > 1:
             vale["laminas"] = n
+        if origen.get("red"):
+            vale["red"] = origen["red"]                     # la versión de una red (graficas-6-redes)
         return vale
     if meta and meta.get("sello") == ficha["sello"] and doc is None:
         return dict(meta)
@@ -990,6 +1059,8 @@ def listar_piezas(raiz, cid):
                              cambiada=vale.get("cambiada") or ficha.get("cambiada"))
                 if isinstance(vale.get("laminas"), int) and vale["laminas"] > 1:
                     ficha["laminas"] = vale["laminas"]      # un carrusel (graficas-3-carrusel)
+                if isinstance(vale.get("red"), dict):
+                    ficha["red"] = vale["red"]              # la versión de una red (graficas-6-redes)
             salida.append(dict(ficha, en_capas=en_capas))
     salida.sort(key=lambda p: p.get("cambiada") or "", reverse=True)
     return salida
@@ -1083,7 +1154,7 @@ def borrar_pieza(raiz, cid, pieza_id):
 def catalogo():
     return {
         "plantillas": [{"n": n, "nombre": nombre, "uso": uso, "campos": list(campos), "extras": ["sello"] if n == 7 else []} for n, nombre, uso, campos in CATALOGO],
-        "formatos": FORMATOS, "formato_defecto": FORMATO_DEFECTO,
+        "formatos": FORMATOS, "formato_defecto": FORMATO_DEFECTO, "formatos_red": FORMATOS_RED, "cortes": CORTES,
         "campos": {k: {"etiqueta": v[0], "largo": v[1]} for k, v in CAMPOS.items()},
         "capas_extra": CAPAS_EXTRA,
         "fuentes": [{"id": k, "nombre": v[0]} for k, v in sorted(FUENTES.items(), key=lambda x: x[1][0])],

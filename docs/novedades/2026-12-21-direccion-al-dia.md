@@ -18,3 +18,8 @@
   al montaje) sin dibujar ni pagar ninguna imagen. Si el corte nuevo necesita
   una imagen que no existe, se queda sin hacer y la pantalla la enseña con su
   precio, como siempre.
+
+**El número del rótulo de capítulo ya no tapa el título (22 de diciembre)**
+- En «La portada de capítulo», el número gigante del fondo va abajo a la
+  derecha y algo más pequeño, en vez de quedar justo detrás del título, donde
+  el «3» y el «5» se mezclaban con las letras. En vertical sigue centrado.

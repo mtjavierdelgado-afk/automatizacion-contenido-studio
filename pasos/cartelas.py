@@ -1823,9 +1823,15 @@ def _cuerpo(plantilla, datos, colores, diseno, duracion, animado=True, semilla=0
         piezas.append(svg)
 
     elif plantilla == "capitulo":
-        piezas.append(_fantasma(str(datos.get("numero", "")), 620,
+        # EL NUMERO GIGANTE VA ABAJO A LA DERECHA, no detras del titulo (22-12,
+        # arbitro de la clase C6M01: centrado, el «3» y el «5» chocaban con
+        # «aprendido» y «práctica» y se leian como una mancha). En vertical, el
+        # cuadro es estrecho y sigue centrado.
+        piezas.append(_fantasma(str(datos.get("numero", "")),
+                                620 if centrado else 480,
                                 colores["linea"], diseno, semilla, animado,
-                                centro=cy))
+                                x=None if centrado else cx + int(ancho * 0.31),
+                                centro=cy if centrado else cy + int(alto * 0.3)))
         lineas, tam = tipografia.encajar(
             _mayus(datos.get("texto", ""), diseno), fam, 120, True, -1,
             ancho * AIRE_TITULAR, 300, minimo=56, interlineado=1.2, lineas_max=2)

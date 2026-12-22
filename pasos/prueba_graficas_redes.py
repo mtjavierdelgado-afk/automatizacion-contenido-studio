@@ -548,6 +548,19 @@ def el_kit(carpeta):
         ok(not r["hechas"] and not r["fallos"] and not redes["original_antigua"] and all(v["estado"] in (R.AL_DIA, R.REVISA) for v in redes["versiones"]),
            f"{quien}: pidiéndolo, se pinta con el Kit de hoy y sus versiones siguen al día ({r})")
 
+    print("  con el logo oculto, cambiarlo no deja nada viejo")
+    doc = C.leer(raiz, CID, pid)[1]
+    next(c for c in doc["laminas"][0]["capas"] if c["tipo"] == "logo")["oculto"] = True
+    C.guardar(raiz, CID, doc, pid, logo, logo)
+    oculta = G.guardar_pieza(raiz, CID, {"plantilla": 2, "formato": "v45", "textos": {"titulo": "Oculto"}, "imagen": foto,
+                                         "capas": {"marca": {"oculto": True}}}, None, logo, logo)["id"]
+    for cual in (pid, oculta):
+        R.adaptar(raiz, CID, cual, sitios, con_logo())
+    Image.new("RGB", (400, 200), (255, 0, 255)).save(logo)
+    for quien, cual in (("en capas", pid), ("de siempre", oculta)):
+        redes = R.estado_de(raiz, CID, cual, dos)["redes"]
+        ok(not redes["original_antigua"] and all(v["estado"] in (R.AL_DIA, R.REVISA) for v in redes["versiones"]), f"{quien}: sigue todo al día")
+
     print("  las de siempre sin sitio para el logo, y guardadas a la vez que se repintan")
     sin_sitio = [n for n in PL.PLANTILLAS if not G.pone_logo({"plantilla": n})]
     ok(sin_sitio, f"hay diseños sin logo ({sin_sitio})")

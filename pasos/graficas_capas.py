@@ -412,7 +412,7 @@ def huella_doc(doc):
 
 def lleva_logo(doc):
     """¿Sale el logo del Kit en alguna lámina?"""
-    return any(c["tipo"] == "logo" for lam in doc["laminas"] for c in lam["capas"])
+    return any(c["tipo"] == "logo" and not c["oculto"] for lam in doc["laminas"] for c in lam["capas"])
 
 
 # ====================================================================== pintar

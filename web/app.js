@@ -6180,9 +6180,14 @@ function devolverFoco(guardado) {
 
 function pintarLight() {
   const foco = recordarFoco();
+  // el panel lateral se vuelve a crear en cada pintado: que siga por donde se iba
+  const cajon = document.querySelector('.cajon-proyecto');
+  const bajado = cajon ? { de: cajon.getAttribute('aria-label'), y: cajon.scrollTop } : null;
   try {
     pintarLightAhora();
   } finally {
+    const nuevo = bajado && document.querySelector('.cajon-proyecto');
+    if (nuevo && nuevo !== cajon && nuevo.getAttribute('aria-label') === bajado.de) nuevo.scrollTop = bajado.y;
     devolverFoco(foco);
     devolverScroll('panel', claveScrollCrear);
   }

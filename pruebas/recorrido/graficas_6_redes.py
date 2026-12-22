@@ -254,6 +254,21 @@ def graficas_6_redes(navegador, datos):
         ok(_esperar_js(pg, "() => [...document.querySelectorAll('.versiones-de-red')].some(n => /5 versiones/.test(n.textContent))", 60),
            "y al acabar la lista se pone al día sola")
 
+        # ---------------------------------------------------- guardar el Kit: se nota y el panel no salta
+        pg.js(f"abrirAjustesProyecto({json.dumps(cid)})")
+        ok(pg.esperar(".cajon-proyecto .guardar-kit", segundos=15), "se abren los ajustes del proyecto")
+        pg.p.wait_for_timeout(800)
+        pg.p.locator(".ajustes-kit-marca input[type=color]").nth(3).fill("#003311")
+        pg.p.locator(".cajon-proyecto .guardar-kit").scroll_into_view_if_needed()
+        bajado = pg.p.evaluate("() => document.querySelector('.cajon-proyecto').scrollTop")
+        pg.p.locator(".cajon-proyecto .guardar-kit").click()
+        ok(_esperar_js(pg, "() => [...document.querySelectorAll('.versiones-de-red')].some(n => /por revisar/.test(n.textContent))", 15),
+           "guardar el Kit marca las gráficas que se quedan con los colores de antes")
+        luego = pg.p.evaluate("() => document.querySelector('.cajon-proyecto').scrollTop")
+        ok(bajado > 0 and abs(luego - bajado) < 40, f"y el panel no salta arriba ({bajado} -> {luego})")
+        pg.p.keyboard.press("Escape")
+        ok(_esperar_js(pg, "() => !document.querySelector('.cajon-proyecto')", 5), "se cierran los ajustes")
+
         # ---------------------------------------------------- borrar la original
         antes = len(api.get(f"{base}/piezas")[1]["piezas"])
         pg.p.locator(".tarjeta-pieza", has_text="Sala lista").locator("button", has_text="Borrar").click()

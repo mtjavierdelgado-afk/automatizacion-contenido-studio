@@ -25643,7 +25643,7 @@ const PUB = {
   cargando: false, error: '', desde: '', reloj: null, borrador: {},
   enviando: false, guardando: null, avisos: 0, repintar: false,
   modoEnvio: '', cuandoEnvio: '',
-  resultados: null, proyectoResultados: '', diasResultados: 30, midiendo: false,
+  resultados: null, proyectoResultados: '', diasResultados: 30, rangoResultados: null, midiendo: false,
   mejorSemana: null, mejores: null, porMejores: 'vistas',
 };
 /* Las redes, en el orden de la pantalla. Las cuatro primeras son las de
@@ -27181,13 +27181,18 @@ async function cargarPublicar(silencio) {
       }
       const pedido = PUB.proyectoResultados;
       const dias = PUB.diasResultados || 30;
+      // un periodo de fechas (rango-fechas) manda sobre los días; sin él, todo como antes
+      const rango = PUB.rangoResultados;
+      const periodo = rango ? { desde: rango.desde, hasta: rango.hasta } : { dias };
+      const clavePeriodo = periodoResultadosClave();
       const por = PUB.porMejores || 'vistas';
       // por separado: si «lo que mejor funcionó» falla, el resto de Resultados sigue
       const mes = PUB.mesInforme || '';
       const [res, mej, pyg, hor, inf] = await Promise.allSettled([
-        pedir(rutaPublicar(`/resultados?${consulta({ proyecto: pedido, dias })}`)),
-        pedir(rutaPublicar(`/lo-que-funciono?${consulta({ proyecto: pedido, dias, por, cuantos: 5 })}`)),
-        pedir(rutaPublicar(`/palabras-y-ganchos?${consulta({ proyecto: pedido, dias: Math.max(dias, 30) })}`)),
+        pedir(rutaPublicar(`/resultados?${consulta({ proyecto: pedido, ...periodo })}`)),
+        pedir(rutaPublicar(`/lo-que-funciono?${consulta({ proyecto: pedido, ...periodo, por, cuantos: 5 })}`)),
+        pedir(rutaPublicar(`/palabras-y-ganchos?${consulta(rango ? { proyecto: pedido, ...periodo }
+          : { proyecto: pedido, dias: Math.max(dias, 30) })}`)),
         pedir(rutaPublicar(`/horarios?${consulta({ proyecto: pedido })}`)),
         PUB.verInforme ? pedir(rutaPublicar(`/informe?${consulta({ proyecto: pedido, mes })}`)) : Promise.resolve(null),
       ]);
@@ -27200,7 +27205,7 @@ async function cargarPublicar(silencio) {
         }
       }
       // si entretanto se eligió otro proyecto o periodo, esta respuesta ya no vale
-      if (pedido === PUB.proyectoResultados && dias === (PUB.diasResultados || 30)) {
+      if (pedido === PUB.proyectoResultados && clavePeriodo === periodoResultadosClave()) {
         if (mej.status === 'fulfilled' && por === (PUB.porMejores || 'vistas')) PUB.mejores = mej.value;
         else if (mej.status === 'rejected' && por === (PUB.porMejores || 'vistas')) {
           PUB.mejores = { posts: [], error: mej.reason.message };
@@ -30502,19 +30507,81 @@ async function actualizarResultadosPublicar() {
    periodo en segmentos, «Informe del mes» y «Actualizar»), la línea de las
    cifras automáticas, las cinco cifras en grande y los bloques de siempre en
    una rejilla de dos columnas. Los datos y lo que se pide, los de antes. */
+/* EL PERIODO DE RESULTADOS (rango-fechas): 7, 30 o 90 días, o «Fechas»
+   con un desde y un hasta (los dos días incluidos, hora de Lima). Elegir las
+   fechas no pide nada hasta pulsar «Ver»; el periodo vive en la página, no
+   se guarda en ningún sitio. */
+function periodoResultadosClave() {
+  const r = PUB.rangoResultados;
+  return r ? `${r.desde}..${r.hasta}` : `d${PUB.diasResultados || 30}`;
+}
+
+function hoyLimaISO() {
+  // la fecha de hoy en Lima, AAAA-MM-DD (en-CA escribe así las fechas)
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(new Date()); }
+  catch (e) { return new Date().toISOString().slice(0, 10); }
+}
+
+function restarDiasISO(iso, n) {
+  const f = new Date(`${iso}T12:00:00Z`);
+  f.setUTCDate(f.getUTCDate() - n);
+  return f.toISOString().slice(0, 10);
+}
+
+function mandosFechasResultados() {
+  const hoy = hoyLimaISO();
+  const actual = PUB.rangoResultados || PUB.borradorRango
+    || { desde: restarDiasISO(hoy, (PUB.diasResultados || 30) - 1), hasta: hoy };
+  const desde = h('input', { type: 'date', value: actual.desde, max: hoy, 'aria-label': 'Desde',
+    clase: 'fecha-resultados' });
+  const hasta = h('input', { type: 'date', value: actual.hasta, max: hoy, 'aria-label': 'Hasta',
+    clase: 'fecha-resultados' });
+  const guardarBorrador = () => { PUB.borradorRango = { desde: desde.value, hasta: hasta.value }; };
+  desde.addEventListener('change', guardarBorrador);
+  hasta.addEventListener('change', guardarBorrador);
+  const ver = () => {
+    let a = desde.value, b = hasta.value || hoy;
+    if (!a) { toast('elige el día de inicio', true); return; }
+    if (b < a) [a, b] = [b, a];
+    const dias = Math.round((new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86400000) + 1;
+    if (dias > 366) { toast('el periodo puede ser de un año como mucho', true); return; }
+    PUB.rangoResultados = { desde: a, hasta: b };
+    PUB.borradorRango = null;
+    cargarPublicar();
+  };
+  return h('span', { clase: 'fila fechas-resultados', role: 'group', 'aria-label': 'Periodo de fechas' },
+    h('span', { clase: 'meta' }, 'del'), desde, h('span', { clase: 'meta' }, 'al'), hasta,
+    h('button', { type: 'button', clase: 'mini', onclick: ver }, 'Ver'));
+}
+
 function seccionResultadosPublicar() {
   if (PUB.verInforme) return seccionInformePublicar();
   const r = PUB.resultados || {};
   const caja = h('div', { clase: 'resultados-publicar' });
   const proyectos = ((PUB.proyectos || {}).proyectos || []);
   const dias = PUB.diasResultados || 30;
+  const rango = PUB.rangoResultados;
+  const conFechas = !!rango || !!PUB.eligiendoFechas;
   caja.appendChild(h('div', { clase: 'fila mandos-resultados' },
     h('select', { 'aria-label': 'Proyecto', onchange: ev => { PUB.proyectoResultados = ev.target.value; cargarPublicar(); } },
       ...proyectos.map(x => h('option', { value: x.id, selected: x.id === PUB.proyectoResultados }, `📁 ${x.nombre}`))),
     h('span', { clase: 'vista-cal selector-pub periodo-resultados', role: 'group', 'aria-label': 'Periodo' },
-      ...[[7, '7 días'], [30, '30 días'], [90, '90 días']].map(([v, t]) => h('button', {
-        type: 'button', clase: `mini${dias === v ? ' activo' : ''}`, 'aria-pressed': dias === v ? 'true' : 'false',
-        title: `los últimos ${v} días`, onclick: () => { if (dias === v) return; PUB.diasResultados = v; cargarPublicar(); } }, t))),
+      ...[[7, '7 días'], [30, '30 días'], [90, '90 días']].map(([v, t]) => {
+        // mientras se eligen las fechas (sin «Ver») siguen a la vista las de antes
+        const activo = !rango && dias === v;
+        return h('button', {
+          type: 'button', clase: `mini${activo ? ' activo' : ''}`, 'aria-pressed': activo ? 'true' : 'false',
+          title: `los últimos ${v} días`, onclick: () => {
+            if (activo && !PUB.eligiendoFechas) return;
+            const habiaRango = !!PUB.rangoResultados;
+            PUB.diasResultados = v; PUB.rangoResultados = null; PUB.eligiendoFechas = false;
+            if (habiaRango || dias !== v) cargarPublicar(); else pintarModulo();
+          } }, t);
+      }),
+      h('button', { type: 'button', clase: `mini${conFechas ? ' activo' : ''}`, 'aria-pressed': conFechas ? 'true' : 'false',
+        title: 'Elegir un periodo con un día de inicio y uno de fin',
+        onclick: () => { if (conFechas) return; PUB.eligiendoFechas = true; pintarModulo(); } }, 'Fechas')),
+    conFechas ? mandosFechasResultados() : null,
     h('span', { clase: 'crece' }),
     r.mirado ? h('span', { clase: 'meta' }, `cifras de ${fechaCorta(r.mirado)}`) : null,
     h('button', { type: 'button', clase: 'mini', title: 'El mes de este proyecto, para enseñárselo al cliente (imprimible)',

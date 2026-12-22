@@ -5051,18 +5051,50 @@ def _publicados(raiz, videos, desde, hasta=None):
     return salida
 
 
-def resultados(raiz, videos, cid, dias=30):
-    """El resumen de un proyecto: lo publicado en los ultimos `dias` dias, con
-    las cifras que se sepan. `videos` son los que quien pregunta puede ver."""
-    try:
-        dias = max(1, min(int(dias or 30), 365))
-    except (TypeError, ValueError):
-        dias = 30
-    desde = ahora_lima() - dt.timedelta(days=dias)
+def rango_fechas(dias=30, desde=None, hasta=None):
+    """El periodo de Resultados (rango-fechas): los ultimos `dias` dias, o de
+    `desde` a `hasta` («AAAA-MM-DD», hora de Lima, LOS DOS DIAS INCLUIDOS).
+    Sin `hasta`, hasta ahora; `hasta` sin `desde`, se ignora. Un rango al reves
+    se da la vuelta; mas de 366 dias o una fecha mal escrita es un 400.
+    -> (inicio, fin|None, dias, rango|None) con rango {"desde", "hasta"}"""
+    texto_desde = str(desde or "").strip()
+    if not texto_desde:
+        try:
+            dias = max(1, min(int(dias or 30), 365))
+        except (TypeError, ValueError):
+            dias = 30
+        return ahora_lima() - dt.timedelta(days=dias), None, dias, None
+
+    def _dia(texto):
+        try:
+            return dt.date.fromisoformat(texto)
+        except ValueError:
+            raise ErrorPublicar(f"la fecha va como 2026-12-01 (llegó «{texto[:20]}»)", 400) from None
+
+    primero = _dia(texto_desde)
+    texto_hasta = str(hasta or "").strip()
+    hoy = ahora_lima().date()
+    ultimo = _dia(texto_hasta) if texto_hasta else hoy
+    if ultimo < primero:
+        primero, ultimo = ultimo, primero
+    dias = (ultimo - primero).days + 1
+    if dias > 366:
+        raise ErrorPublicar("el periodo puede ser de un año como mucho", 400)
+    zona = _zona()
+    inicio = dt.datetime.combine(primero, dt.time(), tzinfo=zona)
+    fin = dt.datetime.combine(ultimo + dt.timedelta(days=1), dt.time(), tzinfo=zona)
+    return inicio, fin, dias, {"desde": primero.isoformat(), "hasta": ultimo.isoformat()}
+
+
+def resultados(raiz, videos, cid, dias=30, desde=None, hasta=None):
+    """El resumen de un proyecto: lo publicado en los ultimos `dias` dias (o
+    entre `desde` y `hasta`, ver `rango_fechas`), con las cifras que se sepan.
+    `videos` son los que quien pregunta puede ver."""
+    desde, hasta, dias, rango = rango_fechas(dias, desde, hasta)
     por_red = {r: {"posts": 0} for r in REDES}
     total = {"posts": 0}
     filas, sin_cifras, mirado = {}, 0, None
-    for v, e in _publicados(raiz, _de_proyecto(videos, cid), desde):
+    for v, e in _publicados(raiz, _de_proyecto(videos, cid), desde, hasta):
         m = e.get("metricas") or {}
         por_red[e["red"]]["posts"] += 1
         total["posts"] += 1
@@ -5094,7 +5126,7 @@ def resultados(raiz, videos, cid, dias=30):
     _medias(total)
     ajustes = ajustes_de(raiz, cid)
     return {"proyecto": cid or SIN_PROYECTO, "dias": dias, "desde": desde.strftime("%Y-%m-%d"),
-            "total": total, "por_red": por_red, "videos": lista[:50],
+            "rango": rango, "total": total, "por_red": por_red, "videos": lista[:50],
             "sin_cifras": sin_cifras, "mirado": mirado.strftime("%Y-%m-%dT%H:%M") if mirado else "",
             "seguidores": ajustes.get("seguidores") or {},
             "seguidores_al": ajustes.get("seguidores_al") or "",
@@ -5171,7 +5203,8 @@ def _interaccion(m):
     return round(sum(partes) / vistas, 4)
 
 
-def lo_que_funciono(raiz, videos, cid=None, dias=30, red=None, por="vistas", cuantos=10):
+def lo_que_funciono(raiz, videos, cid=None, dias=30, red=None, por="vistas", cuantos=10,
+                    desde=None, hasta=None):
     """EL PUNTO DE LECTURA de los resultados: los posts que mejor fueron, con
     lo que hace falta para repetirlos (red, dia y hora de Lima, textos, cifras).
     Lo usan Publicar → Resultados, la linea de Inicio y, mas adelante, la
@@ -5179,21 +5212,18 @@ def lo_que_funciono(raiz, videos, cid=None, dias=30, red=None, por="vistas", cua
 
     `cid` None: todos los videos dados (ya filtrados por lo que se puede ver).
     -> {"por", "dias", "red", "posts": [{pid, nombre, cliente, red, cuando, dia,
-        hora, url, titulo, descripcion, metricas, interaccion}]}"""
-    try:
-        dias = max(1, min(int(dias or 30), 365))
-    except (TypeError, ValueError):
-        dias = 30
+        hora, url, titulo, descripcion, metricas, interaccion}]}
+    `desde`/`hasta`: un periodo de fechas en vez de `dias` (`rango_fechas`)."""
+    desde, hasta, dias, rango = rango_fechas(dias, desde, hasta)
     try:
         cuantos = max(1, min(int(cuantos or 10), 50))
     except (TypeError, ValueError):
         cuantos = 10
     por = por if por in ORDENES else "vistas"
     red = red if red in REDES else None
-    desde = ahora_lima() - dt.timedelta(days=dias)
     filas = []
     textos_de = {}
-    for v, e in _publicados(raiz, _de_proyecto(videos, cid), desde):
+    for v, e in _publicados(raiz, _de_proyecto(videos, cid), desde, hasta):
         if red and e["red"] != red:
             continue
         # los ceros que son «no lo sé» (12-11) no ordenan ni se enseñan: un Short
@@ -5225,6 +5255,7 @@ def lo_que_funciono(raiz, videos, cid=None, dias=30, red=None, por="vistas", cua
             "interaccion": interaccion, "mirado": m.get("al") or ""}))
     filas.sort(key=lambda x: x[0], reverse=True)
     return {"por": por, "dias": dias, "red": red or "", "desde": desde.strftime("%Y-%m-%d"),
+            "rango": rango,
             "minimo_vistas": MIN_VISTAS_PROPORCION if por != "vistas" else 0,
             "posts": [f for _v, f in filas[:cuantos]]}
 

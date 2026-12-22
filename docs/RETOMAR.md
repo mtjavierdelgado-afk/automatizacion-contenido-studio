@@ -738,3 +738,31 @@ Salió al probar el carrusel en el servidor. Lo que hay que saber antes de
   (`avisoFondoATodas`) dice exactamente dónde se ve, dónde no y por qué.
   `prueba_graficas_carrusel` lo compara con lo pintado: cambiar el color del
   fondo no cambia el PNG ⇔ el editor lo da por tapado.
+
+## 14. Gráficas: una versión para cada red (22-12-2026, rama `graficas-6-redes`)
+
+- **Qué hay:** `pasos/graficas_redes.py` (sitios, adaptar, revisar, estados, ZIP),
+  `pasos/graficas_mis_plantillas.py` («Tus plantillas») y `web/graficas_redes.js`/`.css`
+  (la pantalla, que se carga con el editor). Todo sin IA y sin coste.
+- **Los 8 tamaños de siempre no se tocan.** Los nuevos (`red_portada`, `red_tiktok`,
+  `red_miniatura`, `red_comunidad`) van en `graficas.FORMATOS_RED`, aparte, y lo que
+  cambia en una plantilla para ellos va condicionado a esos tamaños. Se comparó con
+  `main` el HTML de 16 estilos × 8 tamaños × 2 Kits × textos × foto y las láminas del
+  carrusel: 4.640 combinaciones, 0 diferencias. Si tocas una plantilla, repítelo.
+- **Una versión es una pieza en capas normal** con `origen.red` (a qué original
+  pertenece y las huellas de cuando se hizo). Lo pone solo el servidor: lo que mande
+  el navegador en `origen.red` se ignora. Su tamaño no se cambia.
+- **Los estados se calculan al leer**, comparando huellas (la original y el Kit de
+  hoy contra los de cuando se hizo): nunca se guardan. «Retocada» es que la huella de
+  la versión ya no es la suya; una retocada no se rehace si no se pide (`rehacer`).
+- **`redes.json`** (en la carpeta de la original) guarda qué sitios se marcaron; sin
+  él, una gráfica se lista como siempre y no se mira nada más.
+- **Cerrar la pantalla no para el trabajo**: sigue en el servidor y, al volver a
+  abrirla, `GET …/redes` trae `trabajo` y la barra se retoma. Reiniciar el servicio
+  sí lo corta; lo que ya estaba hecho se queda.
+- **La comprobación mide la tinta de la letra**, no su renglón: con Anton el renglón
+  es mucho más alto que la letra y daba «se pisan» sin pisarse.
+- **Las zonas de cada red** tienen fecha (22-12-2026) y fuente en el plan. TikTok no
+  las publica: son las más prudentes que se encontraron. Si una app cambia, se tocan
+  `zT/zR/zB/zL`, `evita` y `CORTES` en `graficas.py`; las versiones ya hechas no
+  cambian solas.

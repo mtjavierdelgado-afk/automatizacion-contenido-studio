@@ -1177,6 +1177,19 @@ Claude la usa en todo lo que escribe para él.
 
 Las piezas quedan en la sección **Gráficas** del proyecto, donde se pueden abrir, duplicar o borrar. Las hechas con el editor de antes ofrecen **Abrir en el editor nuevo** (solo si salen idénticas; si no, se abren con el de siempre).
 
+### La misma gráfica en cada red
+
+1. En la tarjeta de la gráfica, pulsa **Adaptar a las redes**. Marca los sitios (publicación, historia, fotos de TikTok, comunidad de YouTube; y, si es para un vídeo, la portada o la miniatura) y pulsa **Adaptar a las redes**. Es gratis y tu gráfica no cambia.
+2. Toca una versión para verla de cerca: **La app encima**, **Zona a evitar** y **Recorte del perfil**. Si dice **Revísala**, lee el aviso: puedes retocarla o pulsar **Está bien así**.
+3. **Retocar esta versión** cambia solo esa. Si luego cambias la original, pulsa **Actualizar las que no retocaste**; en las retocadas eliges **Mantener la mía** o **Rehacerla** (pierde tus retoques).
+4. **Descargar por redes (ZIP)**: una carpeta por red, con una hoja que dice dónde se sube cada imagen.
+
+Para quitar una red, **Cambiar las redes** y desmárcala: su versión pasa a «Sin usar» y no se borra.
+
+### Tus plantillas
+
+En la tarjeta de una gráfica, **Guardar como plantilla**: ponle nombre y marca los textos que cambiarás cada vez (y la foto, si cambia). Otro día, **Tus plantillas** (o el paso 2 de **+ Crear**): escribe lo nuevo, toca lo importante de la foto y pulsa **Crear y adaptar a las redes**.
+
 ### Edición avanzada
 
 - **Edición avanzada** (arriba en el editor) enseña todo: mover, girar y cambiar el tamaño de cada cosa, las capas, **＋ QR**, **Partir un texto en láminas**, **＋ Lámina** con todos sus tipos (punto, lista, dato, antes / después, pasos, cita, mito / realidad, pregunta, ranking, checklist, comparativa, precio / oferta o cierre), la familia de cada lámina y sus colores. **Modo sencillo** vuelve. El navegador recuerda el que usaste por última vez.

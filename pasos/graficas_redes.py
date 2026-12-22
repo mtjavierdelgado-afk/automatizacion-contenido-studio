@@ -76,7 +76,7 @@ def catalogo():
 #: Lo que ocupa cada capa ya pintada, en px del lienzo: el texto, por sus letras
 #: (o por su caja si lleva fondo); lo demás, por su caja.
 _CAJAS = r"""(() => {
-  const salida = [];
+  const salida = [], tinta = document.createElement('canvas').getContext('2d');
   for (const e of document.querySelectorAll('.lienzo [data-c]')) {
     if (!e.getClientRects().length) continue;
     const s = getComputedStyle(e), t = e.dataset.r === 'logo' || e.querySelector('img') ? '' : (e.textContent || '').trim();
@@ -87,9 +87,13 @@ _CAJAS = r"""(() => {
       const g = document.createRange(); g.selectNodeContents(e);
       const q = [...g.getClientRects()].filter(x => x.width > 1);
       if (!q.length) continue;
-      const aire = alto * 0.14;         // la letra ocupa menos que su renglón
-      b = [Math.min(...q.map(x => x.left)), Math.min(...q.map(x => x.top)) + aire,
-           Math.max(...q.map(x => x.right)), Math.max(...q.map(x => x.bottom)) - aire];
+      // la letra ocupa menos que su renglón, y en las letras altas (Anton) mucho menos: se mide su tinta
+      tinta.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+      const m = tinta.measureText(s.textTransform === 'uppercase' ? t.toUpperCase() : t);
+      const arriba = Math.max(alto * 0.14, m.fontBoundingBoxAscent - m.actualBoundingBoxAscent);
+      const abajo = Math.max(alto * 0.14, m.fontBoundingBoxDescent - m.actualBoundingBoxDescent);
+      b = [Math.min(...q.map(x => x.left)), Math.min(...q.map(x => x.top)) + arriba,
+           Math.max(...q.map(x => x.right)), Math.max(...q.map(x => x.bottom)) - abajo];
     }
     const tope = parseFloat(e.dataset.ajusta || '0');
     salida.push({id: e.dataset.c, rol: e.dataset.r || '', t, b, letra: t ? alto : 0,

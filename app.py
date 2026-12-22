@@ -22406,9 +22406,11 @@ def publicar_palabras_y_ganchos(peticion: Request, proyecto: str = Query(default
     P = _publicar()
     cid = _proyecto_de_lectura(proyecto, peticion)
     if str(desde or "").strip():
-        inicio, fin, _dias, _rango = _por_publicar(P.rango_fechas, 30, desde, hasta)
-        return _por_publicar(I.palabras_y_ganchos, raiz_proyectos(), _videos_para_publicar(peticion),
-                             cid, desde=inicio, hasta=fin)
+        inicio, fin, dias_rango, rango = _por_publicar(P.rango_fechas, 30, desde, hasta)
+        r = _por_publicar(I.palabras_y_ganchos, raiz_proyectos(), _videos_para_publicar(peticion),
+                          cid, dias=dias_rango, desde=inicio, hasta=fin)
+        r["rango"] = rango
+        return r
     return _por_publicar(I.palabras_y_ganchos, raiz_proyectos(), _videos_para_publicar(peticion),
                          cid, dias=max(7, min(int(dias or 90), 365)))
 

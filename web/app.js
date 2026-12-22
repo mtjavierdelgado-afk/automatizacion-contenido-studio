@@ -27197,7 +27197,10 @@ async function cargarPublicar(silencio) {
         PUB.verInforme ? pedir(rutaPublicar(`/informe?${consulta({ proyecto: pedido, mes })}`)) : Promise.resolve(null),
       ]);
       if (pedido === PUB.proyectoResultados) {
-        PUB.palabrasGanchos = pyg.status === 'fulfilled' ? pyg.value : { error: pyg.reason.message };
+        // palabras y ganchos dependen del periodo: una respuesta de otro periodo no se pinta
+        if (clavePeriodo === periodoResultadosClave()) {
+          PUB.palabrasGanchos = pyg.status === 'fulfilled' ? pyg.value : { error: pyg.reason.message };
+        }
         PUB.horarios = hor.status === 'fulfilled' ? hor.value : { error: hor.reason.message };
         if (hor.status === 'fulfilled') (PUB.horariosDe = PUB.horariosDe || {})[pedido] = { datos: hor.value, al: Date.now() };
         if (PUB.verInforme && mes === (PUB.mesInforme || '')) {

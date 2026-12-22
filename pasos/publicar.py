@@ -4927,8 +4927,8 @@ class _HiloMeta:
                      if m.get(k) is not None}
         if m.get("ocupado"):
             r.setdefault("errores", []).append(
-                "Instagram y Facebook: ya se están leyendo (hay otro «Actualizar» en marcha); "
-                "espera un momento")
+                "Instagram y Facebook: ya se están leyendo (otro «Actualizar» o las cifras "
+                "automáticas); vuelve a pulsar en un par de minutos")
         if m.get("errores"):
             r["errores"] = (r.get("errores") or []) + m["errores"]
 
@@ -5067,6 +5067,8 @@ def rango_fechas(dias=30, desde=None, hasta=None):
 
     def _dia(texto):
         try:
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", texto):
+                raise ValueError(texto)
             return dt.date.fromisoformat(texto)
         except ValueError:
             raise ErrorPublicar(f"la fecha va como 2026-12-01 (llegó «{texto[:20]}»)", 400) from None

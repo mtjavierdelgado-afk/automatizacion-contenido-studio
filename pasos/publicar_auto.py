@@ -434,7 +434,8 @@ def _correr(raiz, motivo):
             if pids_vuelta and P._meta_activo() and _sigue(raiz, motivo) \
                     and time.time() - arranque <= TOPE_VUELTA_S:
                 try:
-                    rm = P.medir_meta(raiz, pids_vuelta, hasta=time.time() + TOPE_META_VUELTA_S)
+                    rm = P.medir_meta(raiz, pids_vuelta, hasta=min(time.time() + TOPE_META_VUELTA_S,
+                                                                   arranque + TOPE_VUELTA_S))
                     if rm.get("ocupado"):
                         errores.append("la retención de Meta la estaba pidiendo otra persona: a la próxima")
                     else:

@@ -18,6 +18,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, RAIZ)
@@ -84,6 +85,8 @@ def prueba_rango():
     igual(rango["hasta"], P.ahora_lima().date().isoformat(), "sin «hasta», hasta hoy")
     lanza(lambda: P.rango_fechas(30, "01/12/2026"), "una fecha mal escrita es un 400")
     lanza(lambda: P.rango_fechas(30, "2026-12-01", "2026-13-40"), "y un «hasta» imposible también")
+    lanza(lambda: P.rango_fechas(30, "20261201"), "sin guiones tampoco (Python lo aceptaría)")
+    lanza(lambda: P.rango_fechas(30, "2026-W49-1"), "ni una semana ISO")
     lanza(lambda: P.rango_fechas(30, "2024-01-01", "2026-01-01"), "más de un año es un 400")
     _i, _f, dias, _r = P.rango_fechas(30, "2024-01-01", "2024-12-31")
     igual(dias, 366, "un año bisiesto entero sí cabe")
@@ -121,7 +124,12 @@ def prueba_resultados():
     igual((solo_uno["total"]["posts"], solo_uno["total"]["vistas"]), (1, 1), "un solo día: el 30-11")
     sin = P.resultados(raiz, videos, "", dias=30)
     igual(sin["rango"], None, "sin fechas no hay rango")
-    ok(sin["total"]["posts"] <= 6, "y salen los últimos 30 días como siempre")
+    # sin fechas, la cuenta de siempre: lo publicado desde hace 30 días hasta ahora
+    inicio30 = P.rango_fechas(30)[0]
+    a_mano = [e for e in P._leer_video(raiz, "rf")["envios"]
+              if (P._leer_momento(e["cuando"]) or inicio30 - dt.timedelta(1)) >= inicio30]
+    igual(sin["total"]["posts"], len(a_mano), "y salen los últimos 30 días como siempre (contados a mano)")
+    igual(sin["dias"], 30, "con sus 30 días")
     lanza(lambda: P.resultados(raiz, videos, "", desde="ayer"), "una fecha rara en resultados: 400")
 
     lq = P.lo_que_funciono(raiz, videos, None, desde="2026-12-01", hasta="2026-12-15")
@@ -191,7 +199,8 @@ def prueba_vuelta_meta():
             igual(pids, esperados, "por los mismos posts de la vuelta (no todos los de siempre)")
             ok("viejo" not in pids, "el que no entra en la vuelta no se le pide a Meta")
             igual(forzar, False, "sin forzar: lo leído hace poco no se vuelve a pedir")
-            ok(hasta is not None and hasta > 0, "con su tope de tiempo")
+            ok(hasta is not None and 0 < hasta - time.time() <= A.TOPE_META_VUELTA_S + 1,
+               f"con su tope de tiempo (unos {A.TOPE_META_VUELTA_S:.0f} s)")
         igual(ultima.get("meta"), 2, "la vuelta apunta cuántos actualizó Meta")
         ok(llamadas["upload"] >= 1, "y las cifras de Upload-Post siguen pidiéndose")
 
@@ -230,7 +239,10 @@ def prueba_pantalla():
     ok("function mandosFechasResultados" in js and "'Fechas'" in js, "el botón «Fechas» y sus dos calendarios")
     ok("periodoResultadosClave() " in js or "periodoResultadosClave()" in js,
        "una respuesta de otro periodo no se pinta encima (clave del periodo)")
-    carga = js[js.index("const rango = PUB.rangoResultados;"):][:1600]
+    carga = js[js.index("const rango = PUB.rangoResultados;"):][:3000]
+    pyg = carga[carga.index("if (pedido === PUB.proyectoResultados) {"):][:400]
+    ok("clavePeriodo === periodoResultadosClave()" in pyg.split("PUB.palabrasGanchos =")[0],
+       "palabras y ganchos de otro periodo tampoco se pintan encima")
     ok("...periodo" in carga, "resultados y lo que mejor funcionó piden con el periodo")
     ok("rangoResultados: null" in js, "sin fechas al abrir: 30 días, como siempre")
     css = open(os.path.join(RAIZ, "web", "estilo.css"), encoding="utf-8").read()

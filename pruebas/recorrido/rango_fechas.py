@@ -10,6 +10,9 @@ def publicar_resultados_por_fechas(navegador, datos):
     api = datos["api"]
     _r, r = api.get("/api/publicar/resultados?desde=2026-12-01&hasta=2026-12-15")
     ok((r.get("rango") or {}).get("desde") == "2026-12-01", f"la API devuelve el periodo pedido ({r.get('rango')})")
+    _r, r = api.get("/api/publicar/palabras-y-ganchos?desde=2026-12-01&hasta=2026-12-15")
+    ok(_r.status_code == 200 and r.get("dias") == 15 and (r.get("rango") or {}).get("hasta") == "2026-12-15",
+       f"palabras y ganchos dicen su periodo y sus días de verdad ({r.get('dias')}, {r.get('rango')})")
     _r, r = api.get("/api/publicar/resultados?desde=2026-13-01")
     ok(_r.status_code == 400, f"una fecha mal escrita se rechaza ({_r.status_code})")
 

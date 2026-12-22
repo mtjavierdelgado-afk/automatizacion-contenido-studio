@@ -813,7 +813,8 @@ def agrupar(raiz, cid, piezas, logos=(None, None)):
 
 def _lo_del_kit(raiz, cid, p, redes, kit, logos):
     """-> (lo que esta pieza usa hoy del Kit, si su PNG se pintó con otro Kit)."""
-    fuente, lleva, con = p, True, p.get("con")
+    fuente, lleva, con = p, G.pone_logo(p), p.get("con")
+    suyos = logos if lleva else ()
     if p.get("en_capas"):
         meta = G.capas_que_valen(raiz, cid, p["id"]) or {}
         lleva, con = meta.get("logo"), meta.get("con")
@@ -827,8 +828,7 @@ def _lo_del_kit(raiz, cid, p, redes, kit, logos):
         lleva = redes["de_siempre"]["logo"]
     hoy = G.huella_kit(kit, fuente, logos if lleva else ())
     if con:
-        # la de siempre lo apunta con sus logos, los use o no
-        return hoy, con != (hoy if p.get("en_capas") else G.huella_kit(kit, fuente, logos))
+        return hoy, con != (hoy if p.get("en_capas") else G.huella_kit(kit, fuente, suyos))
     # pintada antes de que se apuntara: vale la fecha del Kit y la del logo
     try:
         pintada = time.mktime(time.strptime(str(p.get("cambiada")), "%Y-%m-%dT%H:%M:%S")) + 1
@@ -938,7 +938,7 @@ def adaptar(raiz, cid, pieza_id, sitios, x, avisar=None, sigue=None, rehacer=(),
             raise Cancelado
     doc, sin_kit, de_siempre = _original(raiz, cid, pieza_id, x)
     # la de siempre sin logo que poner: si algún día lo hay, su plantilla lo pondrá
-    lleva = C.lleva_logo(doc) or (de_siempre is not None and not any(logos))
+    lleva = C.lleva_logo(doc) or (de_siempre is not None and not any(logos) and G.pone_logo(de_siempre))
     huella = _con_kit(sin_kit, G.huella_kit(x["kit"], doc, logos if lleva else ()))
 
     def apuntar(datos):
@@ -998,7 +998,11 @@ def _repintar(raiz, cid, pieza_id, x):
         doc["origen"].pop("envio", None)
         C.guardar(raiz, cid, doc, pieza_id, x["logo"], x["oscuro"])
         return
-    nueva = G.guardar_pieza(raiz, cid, ficha, pieza_id, x["logo"], x["oscuro"])
+
+    def la_misma(hoy):
+        if hoy.get("sello") != ficha["sello"] or G.capas_que_valen(raiz, cid, pieza_id, hoy):
+            raise C.ErrorConflicto("esta gráfica se acaba de guardar en otra ventana")
+    nueva = G.guardar_pieza(raiz, cid, ficha, pieza_id, x["logo"], x["oscuro"], mirar=la_misma)
 
     def mismo_diseno(datos):
         # estrena sello, pero es la misma: sus versiones no se quedan viejas por esto

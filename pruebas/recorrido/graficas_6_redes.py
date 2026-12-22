@@ -237,6 +237,18 @@ def graficas_6_redes(navegador, datos):
         pg.pulsar("#graficas-redes .gr-todas")
         pg.pulsar("#graficas-redes .gr-adaptar")
         ok(pg.esperar("#graficas-redes .gr-progreso .gr-cancelar", segundos=5), "«Cancelar» va con la barra")
+        pg.js("""window.__dicho = []; new MutationObserver(m => m.forEach(x => x.addedNodes.forEach(n => window.__dicho.push(n.textContent || ''))))
+            .observe(document.body, { childList: true, subtree: true });""")
+        pg.p.wait_for_function("() => !document.querySelector('#graficas-redes .gr-cancelar').disabled", timeout=10000)
+        pg.pulsar("#graficas-redes .gr-cancelar")
+        ok(_esperar_js(pg, "() => window.__dicho.some(t => /^Cancelado/.test(t)) && !document.querySelector('#graficas-redes .gr-progreso')", 8),
+           "al cancelar lo dice al acabar la que estaba haciendo")
+        ok(not pg.p.evaluate("() => window.__dicho.some(t => /perdido el seguimiento/.test(t))"), "y no dice que se perdió el seguimiento")
+        if not pg.visible("#graficas-redes .gr-adaptar"):
+            pg.pulsar("#graficas-redes .gr-cambiar")
+        pg.pulsar("#graficas-redes .gr-todas")
+        pg.pulsar("#graficas-redes .gr-adaptar")
+        ok(pg.esperar("#graficas-redes .gr-progreso .gr-cancelar", segundos=5), "y se vuelve a lanzar")
         pg.p.keyboard.press("Escape")
         ok(_esperar_js(pg, "() => !document.getElementById('graficas-redes')", 5), "se puede cerrar a medias")
         ok(_esperar_js(pg, "() => [...document.querySelectorAll('.versiones-de-red')].some(n => /5 versiones/.test(n.textContent))", 60),

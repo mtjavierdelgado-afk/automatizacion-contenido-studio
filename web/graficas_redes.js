@@ -203,7 +203,7 @@
     document.body.classList.remove('ce-abierto');
     P = null;
     if (!sinFoco && S.antes && S.antes !== document.body && S.antes.isConnected) S.antes.focus({ preventScroll: true });
-    if (S.trabajo) S.opc.toast('Se sigue haciendo aunque cierres: lo verás en la lista al terminar.');
+    if (S.trabajo && !S.trabajo.cancelando) S.opc.toast('Se sigue haciendo aunque cierres: lo verás en la lista al terminar.');
     if (S.trabajo && S.trabajo.tid) S.opc.vigilar(S.trabajo.tid);
     if (S.opc.alCerrar) S.opc.alCerrar(S.cambio);
   }

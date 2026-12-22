@@ -289,6 +289,12 @@ def colores_finales(kit, pieza):
     return finales
 
 
+def pone_logo(pieza):
+    """¿El diseño de una pieza de siempre tiene sitio para el logo (y no se ocultó)?"""
+    marca = (pieza.get("capas") or {}).get("marca") or {}
+    return "«logo»" in _PL.PLANTILLAS.get(pieza.get("plantilla"), "") and not marca.get("oculto")
+
+
 def huella_kit(kit, pieza, logos=()):
     """La cuenta de lo del Kit con lo que se pinta una pieza: sus colores y letras
     ya decididos y, si lleva logo, el contenido de sus ficheros (`logos`: normal y
@@ -1090,8 +1096,9 @@ def leer_pieza(raiz, cid, pieza_id):
     return ficha
 
 
-def guardar_pieza(raiz, cid, datos, pieza_id=None, logo=None, logo_oscuro=None):
-    """Guarda los datos y pinta el PNG y el JPG finales."""
+def guardar_pieza(raiz, cid, datos, pieza_id=None, logo=None, logo_oscuro=None, mirar=None):
+    """Guarda los datos y pinta el PNG y el JPG finales. `mirar(ficha de hoy)`:
+    lanza si no hay que guardar encima; se mira otra vez justo antes de escribir."""
     if isinstance(datos, dict) and datos.get("nacida_en_capas"):
         # «Duplicar» una pieza nacida en capas con este editor daría una plantilla vacía
         raise ErrorGraficas("esta pieza se hizo en capas: ábrela con el editor de capas")
@@ -1100,6 +1107,8 @@ def guardar_pieza(raiz, cid, datos, pieza_id=None, logo=None, logo_oscuro=None):
 
     def comprobar():
         ficha_actual = leer_pieza(raiz, cid, pieza_id)
+        if mirar is not None:
+            mirar(ficha_actual)
         if ficha_actual.get("nacida_en_capas"):
             # su ficha es mínima (plantilla 2 vacía): guardarla aquí borraría el diseño
             raise ErrorGraficas("esta pieza se hizo en capas: ábrela con el editor de capas")
@@ -1120,7 +1129,7 @@ def guardar_pieza(raiz, cid, datos, pieza_id=None, logo=None, logo_oscuro=None):
     f = formato(pieza["formato"])
     ficha = dict(pieza, id=pieza_id, cid=cid, avisos=avisos, medida=f"{f['W']}×{f['H']}",
                  cambiada=time.strftime("%Y-%m-%dT%H:%M:%S"), sello=secrets.token_hex(4),
-                 con=huella_kit(kit, pieza, (logo, logo_oscuro)))
+                 con=huella_kit(kit, pieza, (logo, logo_oscuro) if pone_logo(pieza) else ()))
     ficha["nombre"] = pieza["nombre"] or pieza["textos"].get("titulo") or pieza["textos"].get("cita") or "Pieza sin título"
     with cerrojo_pieza(cid, pieza_id):
         if existente:

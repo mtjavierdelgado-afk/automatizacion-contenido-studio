@@ -618,7 +618,11 @@ async function pedir(url, opciones) {
     fallo.datos = datos || {};
     throw fallo;
   }
-  if (datos && datos.error) throw new Error(datos.error);
+  if (datos && datos.error) {
+    const fallo = new Error(datos.error);
+    fallo.respuesta = datos;                              // un trabajo que acabó mal llega así, con un 200
+    throw fallo;
+  }
   return datos === null ? {} : datos;
 }
 
@@ -6906,6 +6910,7 @@ async function cambiarCliente(ficha, cambios, aviso) {
   try {
     await pedir(`${BASE}/api/clientes/${encodeURIComponent(ficha.id)}`, { method: 'PUT', cuerpo: cambios });
     await cargarClientes();
+    if ('logo' in cambios) GRAF.piezas[ficha.id] = undefined;   // sus gráficas pueden llevar el logo de antes
     if (aviso) toast(aviso);
     pintarLight();
   } catch (e) { toast(e.message, true); }
@@ -37290,6 +37295,8 @@ function panelKitDeMarca(cliente) {
           GRAF.kits[cid] = r.kit;
           GRAF.borradorKit = null;
           pinta();
+          GRAF.piezas[cid] = undefined;                     // «por revisar» de las tarjetas depende del Kit
+          pintarLight();
           toast('Kit de marca guardado');
         } catch (e) { toast(e.message, true); }
       } }, 'Guardar el kit')));
@@ -37459,12 +37466,21 @@ async function abrirEditorCapasYa(cid, pieza, extra) {
   editor.abrir(Object.assign(opcionesEditorCapas(cid, cat, pieza), extra || {}));
 }
 
+/** `pedir`, pero un trabajo que acabó mal o cancelado se devuelve ({estado:
+ * 'error', error, codigo}) en vez de lanzarse: no es un corte de red. */
+async function pedirGraficas(url, opciones) {
+  try { return await pedir(url, opciones); } catch (e) {
+    if (e.respuesta && e.respuesta.estado === 'error' && url.includes('/capas/trabajo/')) return e.respuesta;
+    throw e;
+  }
+}
+
 /** Lo que el editor con capas y «+ Crear» necesitan del Studio. */
 function opcionesEditorCapas(cid, cat, pieza) {
   const ficha = fichaCliente(cid);
   return {
     cid, pieza: pieza || null, catalogo: cat, kit: GRAF.kits[cid] || {}, nombreCliente: ficha ? ficha.nombre : '',
-    base: BASE, api: apiGraficas, pedir, toast,
+    base: BASE, api: apiGraficas, pedir: pedirGraficas, toast,
     // «Foto de un vídeo» (graficas-3c-extras): las imágenes ya pagadas de los vídeos del proyecto
     videos: () => videosDeCliente(cid).map(v => ({ id: v.id, nombre: v.nombre || v.id })),
     planos: async pid => ((await pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}/portada/diseno`))).planos || []),
@@ -37512,7 +37528,7 @@ async function vigilarRedes(cid, tid) {
   for (let fallos = 0; fallos < 8;) {
     await new Promise(ok => setTimeout(ok, 2000));
     let t;
-    try { t = await pedir(apiGraficas(cid, `/capas/trabajo/${tid}`)); fallos = 0; } catch (e) {
+    try { t = await pedirGraficas(apiGraficas(cid, `/capas/trabajo/${tid}`)); fallos = 0; } catch (e) {
       if (e.status === 404) break;
       fallos += 1;
       continue;
@@ -37628,7 +37644,7 @@ async function carruselesEnLoteGraficas(cid) {
   try {
     for (;;) {
       await new Promise(ok => setTimeout(ok, 1500));
-      const t = await pedir(apiGraficas(cid, `/capas/trabajo/${inicio.trabajo}`));
+      const t = await pedirGraficas(apiGraficas(cid, `/capas/trabajo/${inicio.trabajo}`));
       if (t.hechas !== ultimo) { ultimo = t.hechas; marcar(`Haciendo ${t.hechas} de ${t.total} carruseles…`); }
       if (t.estado === 'listo') {
         const piezas = t.resultado.piezas || [];

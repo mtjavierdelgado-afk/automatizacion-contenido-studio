@@ -548,6 +548,30 @@ def el_kit(carpeta):
         ok(not r["hechas"] and not r["fallos"] and not redes["original_antigua"] and all(v["estado"] in (R.AL_DIA, R.REVISA) for v in redes["versiones"]),
            f"{quien}: pidiéndolo, se pinta con el Kit de hoy y sus versiones siguen al día ({r})")
 
+    print("  las de siempre sin sitio para el logo, y guardadas a la vez que se repintan")
+    sin_sitio = [n for n in PL.PLANTILLAS if not G.pone_logo({"plantilla": n})]
+    ok(sin_sitio, f"hay diseños sin logo ({sin_sitio})")
+    p3 = G.guardar_pieza(raiz, CID, {"plantilla": sin_sitio[0], "formato": "v45", "textos": {"titulo": "Hola"}, "imagen": foto}, None, logo, logo)["id"]
+    R.adaptar(raiz, CID, p3, sitios, con_logo())
+    Image.new("RGB", (400, 200), (255, 255, 0)).save(logo)
+    redes = R.estado_de(raiz, CID, p3, dos)["redes"]
+    ok(not redes["original_antigua"] and all(v["estado"] in (R.AL_DIA, R.REVISA) for v in redes["versiones"]), "un logo nuevo no las deja viejas")
+    ok(R.estado_de(raiz, CID, siempre["id"], dos)["redes"]["original_antigua"], "a la que sí lo lleva, sí")
+    a_jpg, veces = G.a_jpg, []
+
+    def otra_ventana(png, *a, **k):
+        if not veces:                                       # ya pintada, sin escribir: alguien guarda su cambio
+            veces.append(1)
+            G.guardar_pieza(raiz, CID, dict(G.leer_pieza(raiz, CID, siempre["id"]), textos={"titulo": "CORREGIDO"}), siempre["id"], logo, logo)
+        return a_jpg(png, *a, **k)
+    G.a_jpg = otra_ventana
+    try:
+        r = R.adaptar(raiz, CID, siempre["id"], sitios, con_logo(), original=True)
+    finally:
+        G.a_jpg = a_jpg
+    ok(G.leer_pieza(raiz, CID, siempre["id"])["textos"]["titulo"] == "CORREGIDO" and "tu original" in r["tocadas"],
+       f"repintar la original no pisa lo que otra ventana acaba de guardar ({r})")
+
     print("  guardada antes de que se apuntara el Kit: vale la fecha")
     ruta = C._rutas(raiz, CID, p2)["meta"]
     meta = G._leer_json(ruta)

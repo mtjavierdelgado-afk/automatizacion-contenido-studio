@@ -512,7 +512,7 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `GET` | `/api/publicar/estado` | Si hay clave de Upload-Post (y de donde sale). Nunca la clave. |
 | `GET` | `/api/publicar/horarios` | El mejor día y hora de cada red con lo propio (o el punto de partida |
 | `GET` | `/api/publicar/informe` | El informe del mes de un proyecto, para el cliente: {proyecto, mes}. |
-| `GET` | `/api/publicar/lo-que-funciono` | Los posts que mejor fueron: {proyecto?, dias, red?, por, cuantos}. |
+| `GET` | `/api/publicar/lo-que-funciono` | Los posts que mejor fueron: {proyecto?, dias, red?, por, cuantos, desde?, hasta?}. |
 | `GET` | `/api/publicar/metricas-auto` | La configuracion, la ultima vuelta, la proxima y lo que gasta. Los avisos |
 | `PUT` | `/api/publicar/metricas-auto` | Guarda la eleccion (tras confirmar el coste en pantalla). |
 | `POST` | `/api/publicar/metricas-auto/ahora` | Una vuelta ya, en segundo plano (puede tardar minutos). |

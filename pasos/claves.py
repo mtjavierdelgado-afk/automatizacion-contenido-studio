@@ -579,6 +579,25 @@ def espejar_env(datos=None):
     return FICHERO_ENV
 
 
+# ------------------------------------------- una sola clave de YouTube
+# LA MISMA CLAVE DE GOOGLE SIRVE PARA LAS DOS COSAS (rama cierre-studio,
+# 22-12-2026): medir busquedas en Publicar (aqui, `youtube.clave`) y leer
+# cuentas en Automatizar (`lectura_redes.json`, `youtube_clave`). Se pedia dos
+# veces. Cada sitio manda sobre el suyo y, si no tiene, usa la del otro; nada
+# se copia, asi que quitarla de donde esta la quita de los dos.
+
+def clave_youtube_propia():
+    """La del almacen (o la del .env): "" si no hay."""
+    return str((leer().get("youtube") or {}).get("clave") or "").strip()
+
+
+def clave_youtube_de_cuentas():
+    """La que se puso en «Analizar cuentas»: "" si no hay."""
+    carpeta = os.environ.get("ESTUDIO_SECRETOS") or CARPETA_SECRETOS
+    datos = _leer_json(os.path.join(carpeta, "lectura_redes.json"), {}) or {}
+    return str(datos.get("youtube_clave") or "").strip()
+
+
 # ----------------------------------------------------------------- resumen
 
 def tapar(clave):
@@ -637,9 +656,11 @@ def resumen(datos=None):
             "puesta": bool(datos["uploadpost"]["clave"]),
             "cola": tapar(datos["uploadpost"]["clave"]),
         },
+        # `prestada`: no hay aqui, pero se usa la de «Analizar cuentas»
         "youtube": {
-            "puesta": bool(datos["youtube"]["clave"]),
-            "cola": tapar(datos["youtube"]["clave"]),
+            "puesta": bool(datos["youtube"]["clave"] or clave_youtube_de_cuentas()),
+            "cola": tapar(datos["youtube"]["clave"] or clave_youtube_de_cuentas()),
+            "prestada": bool(not datos["youtube"]["clave"] and clave_youtube_de_cuentas()),
         },
         "vidiq": {
             "puesta": bool(datos["vidiq"]["clave"]),

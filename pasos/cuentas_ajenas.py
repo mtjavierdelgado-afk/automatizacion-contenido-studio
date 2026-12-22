@@ -129,9 +129,16 @@ def _claves():
     return datos if isinstance(datos, dict) else {}
 
 
+def _clave_youtube(c):
+    """La de aqui y, si no hay, la de «YouTube (búsquedas SEO)»: es la misma
+    clave de Google (rama cierre-studio, 22-12-2026). No se copia."""
+    return c.get("youtube_clave") or CLAVES.clave_youtube_propia()
+
+
 def claves_publicas():
     """Lo que la pantalla puede ver: si cada una está puesta y sus 4 últimos."""
     c = _claves()
+    yt = _clave_youtube(c)
     caduca = ""
     if c.get("meta_token") and c.get("meta_token_al"):
         try:
@@ -140,7 +147,9 @@ def claves_publicas():
         except ValueError:
             caduca = ""
     return {
-        "youtube": {"puesta": bool(c.get("youtube_clave")), "cola": CLAVES.tapar(c.get("youtube_clave"))},
+        # `prestada`: no hay aqui, pero se usa la de las busquedas SEO
+        "youtube": {"puesta": bool(yt), "cola": CLAVES.tapar(yt),
+                    "prestada": bool(yt and not c.get("youtube_clave"))},
         "meta": {"puesta": bool(c.get("meta_token")), "cola": CLAVES.tapar(c.get("meta_token")),
                  "ig_id": str(c.get("ig_id") or ""), "ig_usuario": str(c.get("ig_usuario") or ""),
                  "caduca": caduca,
@@ -384,8 +393,8 @@ def plan(raiz, red, usuario, cuantos=30):
     pub = claves_publicas()
     vias = []
     if red == "youtube":
-        vias.append({"fuente": "youtube_api", "gratis": True, "lista": bool(c.get("youtube_clave")),
-                     "motivo": "" if c.get("youtube_clave") else "falta la clave de YouTube"})
+        vias.append({"fuente": "youtube_api", "gratis": True, "lista": pub["youtube"]["puesta"],
+                     "motivo": "" if pub["youtube"]["puesta"] else "falta la clave de YouTube"})
     if red == "instagram":
         lista = bool(c.get("meta_token") and c.get("ig_id"))
         vias.append({"fuente": "instagram_oficial", "gratis": True, "lista": lista,
@@ -473,7 +482,7 @@ def leer(raiz, red, usuario, cuantos=30, forzar=False, avance=None, pagar=False)
             if _simular():
                 resultado = SIM.leer(fuente, red, usuario, cuantos)
             elif fuente == "youtube_api":
-                resultado = F.youtube(c.get("youtube_clave"), usuario, cuantos, bases=bases)
+                resultado = F.youtube(_clave_youtube(c), usuario, cuantos, bases=bases)
             elif fuente == "instagram_oficial":
                 resultado = F.instagram(c.get("meta_token"), c.get("ig_id"), usuario, cuantos,
                                         _version_meta(), bases=bases)
@@ -843,7 +852,7 @@ def probar_conexiones():
         fichas.append({"proveedor": proveedor, "estado": estado, "mensaje": mensaje})
 
     pruebas = (
-        ("lectura_youtube", c.get("youtube_clave"), "no hay clave de YouTube para leer cuentas"),
+        ("lectura_youtube", _clave_youtube(c), "no hay clave de YouTube para leer cuentas"),
         ("lectura_instagram", c.get("meta_token"), "no hay token de Meta para leer cuentas de Instagram"),
         ("lectura_apify", c.get("apify_token"), "no hay token de Apify (el servicio de pago, de respaldo)"),
     )

@@ -1231,6 +1231,28 @@ def _asignar_cartas(escenas, p, texto=""):
     """
     forzadas = {e["id"]: str(_ajustes_unidad(p, f"escena:{e['id']}").get("carta")
                              or "") for e in escenas}
+    if sin_personas(p):
+        # SIN PERSONAS (rama direccion-al-dia): su escalera y nada mas. Ver
+        # `encuadres.ESCALERA_SIN_GENTE` y `_prompt_visual`. Y si la direccion
+        # del plano ya dice el encuadre, esa carta (`carta_por_direccion`): una
+        # carta a mano sigue mandando.
+        for escena in escenas:
+            if forzadas.get(escena["id"]):
+                continue
+            ajustes = {} if escena.get("linea_gv") else _ajustes_unidad(p, f"escena:{escena['id']}")
+            pedida = encuadres.carta_por_direccion(direccion_vigente(ajustes, escena))
+            if pedida:
+                forzadas[escena["id"]] = pedida
+        cartas = encuadres.repartir(
+            escenas, semilla=p.get("semilla", 0),
+            forzadas={k: v for k, v in forzadas.items() if v}, sin_gente=True)
+        for escena in escenas:
+            escena["sin_personas"] = True
+            carta = cartas.get(escena["id"])
+            if carta:
+                escena["carta"] = carta["id"]
+                escena["encuadre"] = carta["encuadre"]
+        return cartas
     # DIAGRAMAS POR CONTENIDO (rama diagramas-por-contenido). Solo con el ajuste
     # guardado: sin el, `extra` sale vacio y el reparto es la llamada de siempre.
     # En ilustracion, el «diagrama» deja de salir por sorteo y sale en los
@@ -1581,7 +1603,7 @@ def planificar(proyecto, params, inventario=None, replantear=False,
     # lo que hace que escribir uno ensucie SU plano y no los 299.
     for escena in escenas:
         ajustes = {} if escena.get("linea_gv") else _ajustes_unidad(p, f"escena:{escena['id']}")
-        linea = " ".join(str(ajustes.get("direccion") or "").split())
+        linea = direccion_vigente(ajustes, escena)
         if linea:
             escena["direccion"] = linea
         else:
@@ -1914,6 +1936,80 @@ def _cartelas_por_texto(p):
     return indice
 
 
+def _ancla_ajena(ficha, escena):
+    """Si la cartela se decidio contra OTRO texto que el de este plano.
+
+    Sin ancla (las de antes) no se sabe, y se sigue colocando por numero."""
+    ancla = _texto_clave({"narracion": (ficha or {}).get("ancla")})
+    if not ancla:
+        return False
+    texto = _texto_clave(escena)
+    # Una frase que contiene a la otra NO es ajena: es el mismo plano con otro
+    # borde (cartela fundida, un vecino quitado delante, un plano partido).
+    return not texto or (f" {texto} " not in f" {ancla} "
+                         and f" {ancla} " not in f" {texto} ")
+
+
+def _voz_corregida(ficha, escena, escenas):
+    """Si el plano dice casi lo mismo que el ancla y esa frase YA NO SE DICE en
+    ningun sitio: es la misma frase con una palabra corregida, no otra.
+
+    Lo segundo es lo que la separa de dos frases paralelas («la primera capa
+    es…», «la segunda capa es…»): si la del ancla sigue en el video, la cartela
+    va alli. Y si otro plano se le parece mas, la corregida es esa."""
+    ancla = _texto_clave({"narracion": (ficha or {}).get("ancla")})
+    textos = [t for t in map(_texto_clave, escenas) if t]
+    if not ancla or f" {ancla} " in f" {' '.join(textos)} ":
+        return False
+
+    def parecido(texto):
+        return difflib.SequenceMatcher(None, ancla.split(), texto.split(),
+                                       autojunk=False).ratio()
+
+    propio = parecido(_texto_clave(escena))
+    return propio >= 0.7 and propio >= max(map(parecido, textos), default=0)
+
+
+def _empieza_aqui(ancla, escenas, indice):
+    """Si el texto `ancla` lo dicen ENTERO los planos seguidos desde `indice`.
+
+    Que el primer plano sea el comienzo no basta: un plano corto («Pero.») es
+    el comienzo de media docena de frases del video."""
+    dicho = ""
+    for escena in escenas[indice:]:
+        texto = _texto_clave(escena)
+        if not texto:
+            return False
+        dicho = f"{dicho} {texto}".strip()
+        if len(dicho) >= len(ancla):
+            return f"{dicho} ".startswith(f"{ancla} ")
+        if not ancla.startswith(dicho + " "):
+            return False
+    return False
+
+
+def _cartelas_por_inicio(escenas, por_texto, puestas):
+    """Las cartelas cuyo texto ya no es el de ningun plano, en el plano donde
+    EMPIEZA ese texto. -> {id: ficha}
+
+    Con otro corte el texto de una cartela (un bloque) se reparte en varios
+    planos; el primero es donde la voz empieza a decirlo, y ahi va. Solo se
+    usa un plano libre, y una cartela que ya se coloco no se repite.
+    """
+    colocadas = {id(f) for f in puestas.values()}
+    salida = {}
+    for ancla, ficha in por_texto.items():
+        if id(ficha) in colocadas:
+            continue
+        for indice, escena in enumerate(escenas):
+            if escena.get("id") in puestas or escena["id"] in salida:
+                continue
+            if _empieza_aqui(ancla, escenas, indice):
+                salida[escena["id"]] = ficha
+                break
+    return salida
+
+
 def _marcar_cartelas(escenas, beats, p):
     """Marca los planos que son CARTELA en vez de imagen. Devuelve el resumen.
 
@@ -1928,7 +2024,7 @@ def _marcar_cartelas(escenas, beats, p):
     Un plano que se hace cartela pierde su prompt y sus assets: no se genera.
     """
     por_texto = _cartelas_por_texto(p)
-    plan = {}
+    plan, apartadas = {}, []
     for indice, escena in enumerate(escenas):
         # POR LO QUE DICE EL PLANO, Y SI NO POR SU NUMERO.
         #
@@ -1945,8 +2041,23 @@ def _marcar_cartelas(escenas, beats, p):
         ficha = por_texto.get(_texto_clave(escena))
         if not isinstance(ficha, dict):
             ficha = _ajustes_unidad(p, f"escena:{escena['id']}").get("cartela")
+            # CON ANCLA DE OTRA FRASE NO VA POR SU NUMERO (21-12-2026). Pasó en
+            # la clase C6M01: decididas sobre el corte de 30 planos (un plano =
+            # un bloque), al pasar a 71 ningun plano decia el bloque entero y
+            # las tres cayeron por numero en frases ajenas («El problema es que
+            # sea el unico» mientras la voz hablaba de las esquinas). Si la
+            # ficha sabe contra que texto se decidio y no es este, se coloca
+            # abajo por donde EMPIEZA ese texto (`_cartelas_por_inicio`).
+            if (isinstance(ficha, dict) and _ancla_ajena(ficha, escena)
+                    and not _voz_corregida(ficha, escena, escenas)):
+                apartadas.append((escena["id"], ficha))
+                ficha = None
         if isinstance(ficha, dict) and ficha.get("plantilla"):
             plan[escena["id"]] = ficha
+    for sid, ficha in _cartelas_por_inicio(escenas, por_texto, plan).items():
+        plan[sid] = ficha
+    sin_sitio = sorted({sid for sid, f in apartadas
+                        if id(f) not in {id(x) for x in plan.values()}})
     idioma = _idioma_hablado(escenas)
     # CUANTOS PLANOS OCUPA CADA UNA, ANTES DE REPARTIR. Una cartela cuyas
     # palabras se dicen a caballo de dos planos consume dos del reparto, y el
@@ -1955,6 +2066,8 @@ def _marcar_cartelas(escenas, beats, p):
     ocupacion = cartelas.ocupacion_de(escenas, plan, idioma=idioma,
                                       planos=cartelas.PLANOS_MAXIMOS)
     puestas, avisos = cartelas.repartir(escenas, plan, ocupacion=ocupacion)
+    avisos = [f"{sid}: no sale, su frase ya no la dice ningun plano"
+              for sid in sin_sitio] + avisos
     for escena in escenas:
         ficha = puestas.get(escena["id"])
         if not ficha:
@@ -2414,7 +2527,34 @@ def _marcar_edicion(escena, beat, relato, principal, modo, bases_rel):
         escena.pop("base", None)
 
 
+def sin_personas(p):
+    """Si este video no lleva personas en sus imagenes (param `sin_personas`
+    de assets). Sin el param, todo como siempre."""
+    return bool((p or {}).get("sin_personas"))
+
+
+#: Lo que se pega al final de cada plano de un video `sin_personas`. Va al
+#: final, despues del SHOT TYPE, para que sea lo ultimo que lee el generador.
+SIN_PERSONAS = ("No people anywhere in the frame: no person, no figure, no "
+                "silhouette of a person, no hands, no faces, no reflections of "
+                "people. Only the place and its objects.")
+
+
 def _prompt_visual(escena, beat, catalogo, modo="ilustracion"):
+    """El prompt de un plano. Ver `_prompt_visual_base`; con `sin_personas`
+    se le quita el reparto y se le pega la prohibicion al final."""
+    if escena.get("sin_personas"):
+        # SE QUITA EN EL PLANO, no en una copia: el plano es el que luego decide
+        # que hojas de reparto se adjuntan y de que assets depende, y una hoja
+        # adjunta es una persona que el generador dibuja (y tokens que se pagan)
+        if escena.get("personajes"):
+            escena["personajes"] = []
+        escena.pop("primer_termino", None)
+        return _unir(_prompt_visual_base(escena, beat, catalogo, modo=modo), SIN_PERSONAS)
+    return _prompt_visual_base(escena, beat, catalogo, modo=modo)
+
+
+def _prompt_visual_base(escena, beat, catalogo, modo="ilustracion"):
     """Descripcion del plano para el modelo de imagen.
 
     La frase narrada entra SIEMPRE, y es lo mas importante de esta funcion. El
@@ -2744,6 +2884,36 @@ def _unir(base, trozo):
 MARCA_OTRO_SITIO = "EN OTRO SITIO:"
 
 
+def huella_de_frase(escena):
+    """La frase de un plano, normalizada: para saber si una direccion es SUYA.
+
+    Ver `direccion_vigente`. Vacia si el plano no tiene narracion."""
+    escena = escena or {}
+    # `narracion_imagen` primero: un plano partido (insertar) o que absorbio a
+    # otro (quitar) cambia su `narracion`, pero su direccion se escribio --y se
+    # compara al planificar, antes de partir o juntar-- con la frase entera
+    frase = escena.get("narracion_imagen") or escena.get("narracion") or ""
+    return " ".join(str(frase).split()).lower()
+
+
+def direccion_vigente(ajustes, escena):
+    """La direccion guardada de un plano si es de ESA frase, o "" si es de otra.
+
+    La escribe `direccion` por id de plano, y un id se reutiliza cuando cambia
+    el corte. Junto a ella va `direccion_de`, la frase para la que se escribio
+    (desde el 21-12-2026); si no casa con la frase de ahora, la direccion es de
+    otro momento del video y pintarla da una imagen que no va con la voz. Sin
+    `direccion_de` (las de antes) se usa como siempre: el prompt de los videos
+    hechos sale identico.
+    """
+    linea = " ".join(str((ajustes or {}).get("direccion") or "").split())
+    de = (ajustes or {}).get("direccion_de")
+    if linea and de and huella_de_frase(escena) and \
+            " ".join(str(de).split()).lower() != huella_de_frase(escena):
+        return ""
+    return linea
+
+
 def _en_otro_sitio(escena):
     """Si este plano declara su propio sitio y el del tramo no debe anteponerse."""
     linea = " ".join(str((escena or {}).get("direccion") or "").split())
@@ -2759,6 +2929,16 @@ def _en_otro_sitio(escena):
 #: smiling» y la mitad «hard fixed stare». La familia que comia un mes con cinco
 #: gramos de oro salia enfadada.
 _TONO_DEL_PLANO = re.compile(r"\(\s*TONO\s*:\s*([a-zA-Zaeiou]+)\s*\)", re.I)
+
+
+def hora_de_la_luz(luz):
+    """La hora del dia de una linea de luz, sin sus lamparas (rama
+    direccion-al-dia). «night, soft ceiling light, warm floor lamp…» -> «night»;
+    «late afternoon golden hour sun through the window plus warm lamps» ->
+    «late afternoon golden hour sun through the window»."""
+    primera = " ".join(str(luz or "").split(",")[0].split())
+    primera = re.split(r"\s+(?:plus|with|and)\s+", primera)[0]
+    return primera.strip(" .") or " ".join(str(luz or "").split())
 
 
 #: Las palabras con las que un texto en ingles declara una cara. Las MISMAS que
@@ -2821,6 +3001,15 @@ def _con_direccion(base, escena):
     linea = " ".join(str(escena.get("direccion") or "").split())
     if not linea:
         return base
+    if escena.get("sin_personas") and linea.upper().startswith(MARCA_OTRO_SITIO):
+        # LA MARCA ES PARA NOSOTROS, NO PARA EL GENERADOR (rama
+        # direccion-al-dia): ya ha hecho su trabajo al callar el sitio del
+        # tramo, y en el prompt era una orden en castellano que nadie le explica
+        # (y un texto que puede acabar rotulado). Solo en videos sin personas,
+        # para no mover la firma de las imagenes ya pagadas (regla 1).
+        linea = linea[len(MARCA_OTRO_SITIO):].strip()
+        if not linea:
+            return base
     return _unir(base, linea)
 
 
@@ -3109,14 +3298,25 @@ def frase_de_referencia(indice, ref, modo="ilustracion"):
                   "architecture, the same walls, floor and ceiling, the same "
                   "fixed furniture, materials and colours, so that a viewer "
                   "recognises it instantly as the same place. Match its "
-                + ("palette, colour grading and lighting. " if foto else
+                + ("palette and colour grading; which lamps are on and where "
+                   "the light falls come only from the scene description below. "
+                   if ref.get("sin_personas") and foto else
+                   "palette, colour grading and lighting. " if foto else
                    "palette, line weight and lighting. ")
-                + "Everything else comes from the scene description below, and "
-                  "this is a DIFFERENT MOMENT of the story, not the same one "
-                  "from another camera: what is in the foreground, who is in "
-                  "frame, what they are doing and what the shot is about are "
-                  "whatever that description says, even when none of it appears "
-                  "in this image. Do NOT reuse its composition, framing, "
+                + ("Everything else comes from the scene description below, and "
+                   "this is a DIFFERENT MOMENT of the story, not the same one "
+                   "from another camera: what is in the foreground and what the "
+                   "shot is about are whatever that description says. If that "
+                   "image shows any person, hand or figure, leave every one of "
+                   "them out: this shot has no people. Do NOT reuse its "
+                   "composition, framing, "
+                   if ref.get("sin_personas") else
+                   "Everything else comes from the scene description below, and "
+                   "this is a DIFFERENT MOMENT of the story, not the same one "
+                   "from another camera: what is in the foreground, who is in "
+                   "frame, what they are doing and what the shot is about are "
+                   "whatever that description says, even when none of it appears "
+                   "in this image. Do NOT reuse its composition, framing, ")
                 + ("staging or poses, and never reproduce it with a small "
                    "change." if foto else
                    "staging or character poses, and never redraw it with a small "
@@ -3519,6 +3719,8 @@ def _prompt_completo(escena, referencias, estilo, feedback="", idioma="",
                                                         (escena or {}).get("luz"),
                                                         feedback) if t))
               if foto else reglas.bloque_prompt("prompt_imagen"))
+    if bloque and (escena or {}).get("sin_personas"):
+        bloque = _sin_reglas_de_personas(bloque, reglas, "foto" if foto else "ilustracion")
     if bloque:
         lineas.append(bloque)
     # CUAL es el idioma del video. La POLITICA --que lo que la produccion
@@ -3562,7 +3764,20 @@ def _prompt_completo(escena, referencias, estilo, feedback="", idioma="",
                           + descrito)
     if escena.get("prompt"):
         lineas.append(f"Scene: {escena['prompt']}.")
-    if escena.get("luz"):
+    if escena.get("luz") and escena.get("sin_personas") and escena.get("direccion"):
+        # LA LUZ DEL BLOQUE NO PISA A LA DEL PLANO (rama direccion-al-dia). La
+        # luz es del bloque entero, y la direccion de un plano puede apagar el
+        # foco y encender las lamparas a mitad de bloque: con «mandatory» el
+        # generador recibia las dos ordenes. Solo en un video sin personas por
+        # ahora, para no mover el prompt de los videos hechos (regla 1).
+        # SOLO LA HORA, no la luz entera del bloque (arbitro, ronda 4): «a
+        # glowing accent lamp in the plant corner» en el plano que dice «la
+        # lampara de la planta apagada» pesaba mas que la clausula de ignorarla.
+        lineas.append(f"Time of day of this part of the video: {hora_de_la_luz(escena['luz'])}. "
+                      f"The lamps, fixtures and light sources in this shot are only "
+                      f"the ones the scene description above names, lit or unlit "
+                      f"exactly as it says.")
+    elif escena.get("luz"):
         lineas.append(f"Time of day and lighting: {escena['luz']}. This is "
                       f"mandatory and must not drift from the previous shot.")
     lineas.append(ULTIMA_PALABRA_ROTULOS_FOTO if foto else ULTIMA_PALABRA_ROTULOS)
@@ -5028,6 +5243,13 @@ def _referencias_estilo(p, cache, escena=None):
     imagen = medios.motor("imagen_openai/imagen.py")
     rutas = [r for r in medios.reubicar_todas(p["estilo"].get("referencias"))
              if os.path.exists(r)]
+    if escena is not None and escena.get("sin_personas"):
+        # SIN PERSONAS TAMPOCO EN LA LAMINA (rama direccion-al-dia): la «cara» y
+        # los «cuerpos» del estilo son gente, y la lamina va pegada a cada
+        # plano. En la clase de la sala iban en las 71 imagenes.
+        sin_gente = [r for r in rutas if _eje_de_lamina(r) not in ("cara", "cuerpos")]
+        if sin_gente:
+            rutas = sin_gente
     if rutas and escena is not None:
         tile = moodboard.tile_para(escena, rutas, cache)
         if tile:
@@ -5236,6 +5458,8 @@ def _referencias_escena(escena, plan, dirs, p, cache, hechas, anteriores=None,
         if escena.get("set") and anterior.get("set") == escena.get("set"):
             ficha["mismo_set"] = True
             ficha["desde"] = anterior.get("camara") or ""
+        if escena.get("sin_personas"):
+            ficha["sin_personas"] = True
         referencias.append(ficha)
     # LAS DE LA NOTA VAN LAS ULTIMAS, pegadas al bloque de feedback --que es lo
     # ultimo del prompt y la posicion mas fuerte-- y detras de las de
@@ -6505,3 +6729,94 @@ def sitios_previstos(proyecto, params, escenas):
     _, _, _, meta = _palabras_narracion(proyecto, p)
     _tramos_de_beats(catalogo, meta)
     return [(beat or {}).get("set") for beat in _beats_por_escena(escenas, catalogo)]
+
+
+def _laminas_que_van(p, escena):
+    """Los nombres de las laminas de estilo que entran en el mosaico de este
+    plano (el mismo filtro que `_referencias_estilo`). Solo para mirar."""
+    rutas = [r for r in medios.reubicar_todas(p["estilo"].get("referencias"))
+             if os.path.exists(r)]
+    if escena.get("sin_personas"):
+        sin_gente = [r for r in rutas if _eje_de_lamina(r) not in ("cara", "cuerpos")]
+        rutas = sin_gente or rutas
+    return [os.path.basename(r) for r in rutas]
+
+
+#: Las reglas de la casa que solo hablan de COMO salen las personas. En un
+#: video sin personas sobran, y peor: «everyone in the frame is an ordinary
+#: person» y «every visible hand» le recuerdan al generador que meta gente.
+REGLAS_DE_PERSONAS = ("foto-gente-real-sin-posar", "foto-manos-reales")
+
+
+def _sin_reglas_de_personas(bloque, reglas, modo):
+    """El bloque de reglas sin las de personas, y la exposicion de la luz sin
+    «for skin tones» (rama direccion-al-dia)."""
+    try:
+        textos = [r.get("regla") or "" for r in (reglas.cargar(modo) or {}).get("reglas") or []
+                  if r.get("id") in REGLAS_DE_PERSONAS]
+    except Exception:  # noqa: BLE001 -- sin poder leerlas, el bloque tal cual
+        textos = []
+    for texto in textos:
+        if texto:
+            bloque = bloque.replace(texto, "")
+    bloque = bloque.replace("Exposure is set for skin tones.",
+                            "Exposure is set for the room's midtones.")
+    return re.sub(r"\s{2,}", " ", bloque).strip()
+
+
+def simular_prompts(proyecto, params, solo=None):
+    """LOS PROMPTS TAL COMO LOS RECIBIRIA EL GENERADOR, SIN PAGAR NADA (rama
+    direccion-al-dia, 21-12-2026, a peticion del dueño: «simular o recrear tus
+    prompts para asegurar que estan bien» antes de gastar).
+
+    Corta igual que la tanda (`planificar`), arma las referencias con las mismas
+    funciones y el prompt con `_prompt_completo`. No escribe en el proyecto: la
+    cache de referencias va a una carpeta temporal que se borra. La continuidad
+    se apoya en las imagenes que ya hay en la version activa (en la tanda de
+    verdad seran las nuevas). -> [{id, frase, carta, prompt, referencias}]
+    """
+    import shutil      # noqa: PLC0415
+    import tempfile    # noqa: PLC0415
+    p = _con_defectos(params)
+    plan = planificar(proyecto, p)
+    ruta_plan = medios.salida_de(proyecto, "assets", claves=("plan",),
+                                 patrones=(r"plan\.json",)) or ""
+    activa = os.path.dirname(ruta_plan) if ruta_plan else proyecto.ruta_trabajo("assets", crear=False)
+    temporal = tempfile.mkdtemp(prefix="simular_prompts_")
+    try:
+        dirs = {
+            "sets": os.path.join(activa, "assets", "sets"),
+            "reparto": os.path.join(activa, "assets", "reparto"),
+            "componentes": os.path.join(activa, "assets", "componentes"),
+            "cabeceras": os.path.join(activa, "assets", "cabeceras"),
+            "escenas": os.path.join(activa, "escenas"),
+            "cache": temporal,
+        }
+        dirs["espacio_fijo"] = ruta_imagen_del_espacio(proyecto, p)
+        dirs["bases"] = rutas_de_bases(proyecto, p)
+        salida = []
+        for escena in plan.get("escenas") or []:
+            if solo and escena.get("id") not in solo:
+                continue
+            try:
+                refs = _referencias_escena(escena, plan, dirs, p, temporal, {})
+                prompt = _prompt_completo(escena, refs, p["estilo"],
+                                          idioma=plan.get("idioma") or "",
+                                          formato=plan.get("formato") or "",
+                                          fichas_reparto=plan.get("assets"))
+            except Exception as fallo:  # noqa: BLE001 -- se dice, no se esconde
+                refs, prompt = [], f"(no se pudo armar: {fallo})"
+            salida.append({
+                "id": escena.get("id"),
+                "frase": escena.get("narracion_imagen") or escena.get("narracion") or "",
+                "carta": escena.get("carta") or "",
+                "sin_personas": bool(escena.get("sin_personas")),
+                "prompt": prompt,
+                "referencias": [{"papel": r.get("papel") or "",
+                                 "nombre": r.get("nombre") or os.path.basename(r.get("ruta") or "")}
+                                for r in refs],
+                "laminas_de_estilo": _laminas_que_van(p, escena),
+            })
+        return salida
+    finally:
+        shutil.rmtree(temporal, ignore_errors=True)

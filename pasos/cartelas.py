@@ -1823,19 +1823,27 @@ def _cuerpo(plantilla, datos, colores, diseno, duracion, animado=True, semilla=0
         piezas.append(svg)
 
     elif plantilla == "capitulo":
-        piezas.append(_fantasma(str(datos.get("numero", "")), 620,
+        # EL NUMERO GIGANTE VA ABAJO A LA DERECHA, no detras del titulo (22-12,
+        # arbitro de la clase C6M01: centrado, el «3» y el «5» chocaban con
+        # «aprendido» y «práctica» y se leian como una mancha). En vertical, el
+        # cuadro es estrecho y sigue centrado.
+        piezas.append(_fantasma(str(datos.get("numero", "")),
+                                620 if centrado else 480,
                                 colores["linea"], diseno, semilla, animado,
-                                centro=cy))
+                                x=None if centrado else cx + int(ancho * 0.31),
+                                centro=cy if centrado else cy + int(alto * 0.3)))
         lineas, tam = tipografia.encajar(
             _mayus(datos.get("texto", ""), diseno), fam, 120, True, -1,
             ancho * AIRE_TITULAR, 300, minimo=56, interlineado=1.2, lineas_max=2)
         salto = int(tam * 1.2)
         arriba = cy - (salto * len(lineas)) // 2 + tam
         if datos.get("antetitulo"):
-            piezas.append(_text(cx, arriba - tam - 56,
-                                _mayus(datos["antetitulo"], diseno), 34,
-                                colores["tenue"], diseno, negrita=False,
-                                espaciado=10, anclaje="middle"))
+            # «Parte 2 de 5» se lee en un movil (22-12, arbitro: a 34 px, fino
+            # y tenue se perdia; mas grande, con peso y en el color de la linea).
+            piezas.append(_text(cx, arriba - tam - 64,
+                                _mayus(datos["antetitulo"], diseno), 50,
+                                colores["linea"], diseno, negrita=True,
+                                espaciado=6, anclaje="middle"))
         svg, t = _escrito(cx, arriba, lineas, tam, colores["texto"], diseno,
                           t + 0.2, paso, espaciado=-1, anclaje="middle",
                           animado=animado, interlineado=1.2, registro=registro)

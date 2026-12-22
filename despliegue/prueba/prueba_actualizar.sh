@@ -88,6 +88,8 @@ case "$url" in
       echo '{"trabajos":[{"id":"t1"}]}'
     else echo '{"trabajos":[]}'; fi ;;
   */api/piloto)
+    [ -f "$PRUEBA/piloto_mudo" ] && exit 22
+    [ -f "$PRUEBA/piloto_raro" ] && { echo '{}'; exit 0; }
     if [ -f "$PRUEBA/piloto_trabajando" ]; then echo '{"cuenta":{"trabajando":1}}'
     else echo '{"cuenta":{"trabajando":0}}'; fi ;;
   */api/salud*)
@@ -141,7 +143,7 @@ tar -czf "$T/nuevo.tgz" -C "$T/fuente" repo-main
 montar() {
   local R="$T/raiz"
   rm -rf "$R" "$T/llamadas" "$T/curl_entrada" "$T/repo_privado" "$T/token" "$T/npm_roto" "$T/nueva_rota" "$T/pip_roto" "$T/binarios" \
-         "$T/etc" "$T/nginx_roto" "$T/viejo" "$T/daemon_roto" "$T/trabajo_desde" "$T/piloto_trabajando" "$T/no_contesta" "$T/parado"
+         "$T/etc" "$T/nginx_roto" "$T/viejo" "$T/daemon_roto" "$T/trabajo_desde" "$T/piloto_trabajando" "$T/piloto_mudo" "$T/piloto_raro" "$T/no_contesta" "$T/parado"
   mkdir -p "$R/app/motores/reglas" "$R/app/cache" "$R/app/despliegue/login" \
            "$R/login/node_modules/viejo" "$R/login/datos" "$R/datos" "$R/venv/bin" "$T/binarios"
   echo "print('v1')" > "$R/app/app.py"
@@ -235,6 +237,10 @@ ok '[ $codigo -eq 0 ] && grep -q "v2" "$T/raiz/app/app.py"' "y con --forzar se a
 montar; touch "$T/no_contesta"; correr; codigo=$?
 ok '[ $codigo -ne 0 ] && ! grep -q "systemctl" "$T/llamadas" && grep -q "no contesta" "$T/salida"' \
    "en marcha pero sin contestar: no se da por libre"
+for pega in piloto_mudo piloto_raro; do
+  montar; touch "$T/$pega"; correr; codigo=$?
+  ok '[ $codigo -ne 0 ] && ! grep -q "systemctl" "$T/llamadas"' "el piloto sin respuesta clara ($pega): tampoco"
+done
 montar; touch "$T/no_contesta" "$T/parado"; correr; codigo=$?
 ok '[ $codigo -eq 0 ] && grep -q "v2" "$T/raiz/app/app.py"' "y con el estudio parado se actualiza (puede ser el arreglo)"
 

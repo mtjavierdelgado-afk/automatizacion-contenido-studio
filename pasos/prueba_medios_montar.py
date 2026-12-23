@@ -556,6 +556,23 @@ def prueba_numeros():
         igual((ahora[uids[0]].get("direccion"), ahora[uids[2]].get("feedback")), ("guardada mientras cortaba", "quiero madera"),
               "al parar el corte se deshace la mudanza, no lo guardado entretanto")
 
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es) as visto:
+        _cambiar(es, uids[2], direccion="ENCIMERA DE ROBLE")
+        _otra_voz(pr, es, sin_la_primera)
+        servidor._correr_paso(_nada, ctx, "assets", [uids[2]], {"rehacer": True})
+        igual((es.params("assets")["unidades"][uids[1]].get("direccion"), es.unidades_obsoletas("assets")),
+              ("ENCIMERA DE ROBLE", [uids[1]]), "rehacer un número con otra voz no da por hecho lo pedido para la frase que tenía")
+
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es):
+        _cambiar(es, uids[3], feedback="con la nota")
+        es.adoptar("assets")
+        _otra_voz(pr, es, sin_la_primera)
+        servidor._correr_assets_de_tanda(_nada, ctx, [uids[0]], {})
+        igual([u for u in uids if (es.params("assets")["unidades"].get(u) or {}).get("feedback")], [uids[2]],
+              "y la tanda muda cada nota una sola vez")
+
     for movida in ("voz", "ritmo"):
         pr, es, uids, ctx = _con_reparto()
         with _con_motor(pr, es) as visto:

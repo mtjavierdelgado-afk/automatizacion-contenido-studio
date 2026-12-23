@@ -599,7 +599,9 @@ def _sin_ensuciar_las_demas(ctx, unidades, opciones):
     if (unidades and "dejar_viejas" not in opciones
             and (ctx.estado.entradas_movidas("assets")
                  or len(ctx.estado.unidades_obsoletas("assets")) >= len(ctx.estado.unidades_declaradas("assets")))):
-        opciones["dejar_viejas"] = [u for u in _unidades_viejas(ctx) if u not in set(unidades)]
+        # tambien la pedida: con otra voz ese numero puede ser ya otra frase, y
+        # lo que se dibuja ahora se sella igual (sale «generada»)
+        opciones["dejar_viejas"] = _unidades_viejas(ctx)
     return opciones
 
 
@@ -14433,7 +14435,10 @@ def _correr_assets_de_tanda(avisar, ctx, unidades, opciones):
     """Las imagenes de una tanda: antes, fuera las notas de una frase que ya no
     se dice (`_retirar_lo_de_otro_texto`). La cola de notas NO pasa por aqui:
     alli la nota es justo lo que se quiere dibujar."""
-    _mudar_notas(ctx)
+    # rehacer algunas con otra voz ya las muda `_correr_paso_marcado`: dos veces
+    # las dejaria en la frase de al lado
+    if not unidades or "dejar_viejas" in (opciones or {}) or not _voz_movida(ctx):
+        _mudar_notas(ctx)
     if (opciones or {}).get("tipos"):
         # las hojas y las piezas: el revisor solo mira planos
         return _correr_paso(avisar, ctx, "assets", unidades, opciones)

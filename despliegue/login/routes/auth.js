@@ -5,8 +5,8 @@
  * EL LOGIN NO LLEVA USUARIO (10-09-2026). Se manda solo la contrasena y ella
  * dice de que cuenta es (`lib/acceso.elegirCuenta`). Lo demas --sesion, CSRF,
  * limites, auditoria-- es lo que habia; lo que cambia es que el bloqueo por
- * intentos es del acceso entero y no de una cuenta, porque sin nombre no hay a
- * quien apuntarselo.
+ * intentos es de la direccion que falla y no de una cuenta, porque sin nombre
+ * no hay a quien apuntarselo (y no del acceso entero: ver lib/db.js).
  */
 const express = require('express');
 const rateLimit = require('express-rate-limit');
@@ -15,6 +15,7 @@ const config = require('../lib/config');
 const { elegirCuenta, urlPanelHostinger } = require('../lib/acceso');
 const {
   stmt, minutosDeBloqueo, registrarFallo, bloquearAcceso, limpiarBloqueo,
+  origenDe, frenoMs,
 } = require('../lib/db');
 const {
   ensureCsrfToken, verifyCsrf, requireAuth, destinoTrasLogin,
@@ -26,6 +27,7 @@ const router = express.Router();
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 20,
+  keyGenerator: (req) => origenDe(req.ip),   // en IPv6, la red y no la direccion suelta
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: {
@@ -86,7 +88,13 @@ router.post('/login', loginLimiter, verifyCsrf, async (req, res) => {
     return res.status(400).json({ ok: false, error: 'Escribe la contrasena.' });
   }
 
-  const bloqueado = minutosDeBloqueo();
+  // El freno por los fallos de todas las direcciones, ANTES de mirar el bloqueo:
+  // si mientras espera se le cierra la puerta a esta, no llega a probar.
+  const origen = origenDe(req.ip);
+  const espera = minutosDeBloqueo(origen) > 0 ? 0 : frenoMs();
+  if (espera) await new Promise((seguir) => setTimeout(seguir, espera));
+
+  const bloqueado = minutosDeBloqueo(origen);
   if (bloqueado > 0) {
     audit(req, { success: false, reason: 'acceso_bloqueado' });
     return res.status(429).json({
@@ -99,10 +107,10 @@ router.post('/login', loginLimiter, verifyCsrf, async (req, res) => {
   const user = await elegirCuenta(password, cuentas);
 
   if (!user) {
-    const intentos = registrarFallo();
+    const intentos = registrarFallo(origen);
     let error = 'Contrasena incorrecta.';
     if (intentos >= config.maxFailedAttempts) {
-      bloquearAcceso(config.lockoutMinutes);
+      bloquearAcceso(origen, config.lockoutMinutes);
       error = `Demasiados intentos fallidos. Acceso bloqueado ${config.lockoutMinutes} minutos.`;
     }
     // Sin cuentas no hay contrasena que pueda cuadrar: se apunta como lo que
@@ -125,7 +133,7 @@ router.post('/login', loginLimiter, verifyCsrf, async (req, res) => {
     ensureCsrfToken(req);
 
     stmt.registerSuccess.run(user.id);
-    limpiarBloqueo();
+    limpiarBloqueo(origen);
     audit(req, { username: user.username, userId: user.id, success: true, reason: 'ok' });
 
     req.session.save((saveErr) => {

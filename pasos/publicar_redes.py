@@ -212,7 +212,8 @@ def campos(red, texto, titulo, textos_red, ajustes, info, marcar_ia):
             c["pinterest_ai_disclosures"] = "AI_MODIFIED"
     elif red == "bluesky":
         c["bluesky_title"] = texto
-        c["bluesky_langs"] = "es"
+        # una copia en otro idioma manda el suyo, como YouTube
+        c["bluesky_langs"] = str((info or {}).get("idioma_traducido") or "").strip().lower() or "es"
     elif red == "discord":
         c["discord_title"] = texto
         mp4 = (info or {}).get("mp4") or ""

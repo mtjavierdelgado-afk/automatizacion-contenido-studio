@@ -22653,6 +22653,14 @@ def _publicar():
     return PUBLICAR
 
 
+if PUBLICAR is not None:
+    @app.exception_handler(PUBLICAR.ErrorPublicar)
+    async def _manejar_error_publicar(peticion, fallo):
+        """Uno que no pasó por `_por_publicar` (p. ej. la ficha dañada: 503) se dice
+        con su código, no como un 500 con la traza."""
+        return _respuesta_error(fallo.codigo, str(fallo))
+
+
 def _por_publicar(fn, *args, **kwargs):
     """Llama a pasos/publicar.py y convierte su fallo en un ErrorApi."""
     try:
@@ -26068,13 +26076,17 @@ def _auto_ahora():
     return _publicar().ahora_lima()
 
 
-def _auto_envios(pid):
-    """Los envíos de Publicar de un vídeo (lista vacía si no hay)."""
+def _auto_envios(pid, estricto=False):
+    """Los envíos de Publicar de un vídeo (lista vacía si no hay). `estricto`,
+    para quien DECIDE con ellos: una ficha que no se puede leer lanza, porque
+    «sin envíos» lo volvería a mandar."""
     if not pid or PUBLICAR is None:
         return []
     try:
         return list((PUBLICAR._leer_video(raiz_proyectos(), pid) or {}).get("envios") or [])
-    except Exception:                                       # noqa: BLE001
+    except Exception as fallo:                              # noqa: BLE001
+        if estricto and getattr(fallo, "codigo", 503) != 404:
+            raise
         return []
 
 
@@ -26364,7 +26376,7 @@ def _auto_enviar(raiz, ficha, quien, redes=None, cuando=None):
     # LA BARRERA, para TODOS los caminos que publican (vigía, reprogramar,
     # reinicio, el OK y reintentar una red): nunca en las cuentas de otro
     # cliente, ni un vídeo que ya salió por otro lado
-    propios = AUTO.envios_del_intento(a, _auto_envios(pid))
+    propios = AUTO.envios_del_intento(a, _auto_envios(pid, estricto=True))
     barrera = ("este vídeo ya no es de este proyecto: no lo publico en sus cuentas"
                if not hechos["cliente_ok"] else
                f"no lo publico: {hechos['salio']}" if hechos["salio"] and not propios else "")
@@ -26566,7 +26578,12 @@ def _auto_seguir(raiz, ficha, ahora_):
         if AUTO.vencido(a.get("hueco"), ahora_) and not a.get("sin_hueco"):
             _auto_mover(raiz, ficha, ahora_)
         return False
-    envios = _auto_envios(pid)
+    try:
+        envios = _auto_envios(pid, estricto=True)
+    except Exception as fallo:                              # noqa: BLE001
+        # sin saber si ya salió no se decide nada: se dice y se espera
+        _auto_avisar(raiz, ficha, "razon", str(fallo)[:300], clave="ficha_danada")
+        return False
     if paso == "espera_ok":
         dec = AUTO.reconciliar(a, envios)
         if dec["paso"]:
@@ -27085,7 +27102,7 @@ def aprobar_no_publicar(vid: str, peticion: Request, cuerpo: dict = Body(default
         ficha = _auto_ficha_o_404(vid, peticion)
         a = ficha["auto"]
         paso = a.get("paso")
-        vivos = AUTO.resumen_envios(a, _auto_envios(ficha.get("pid")))["vivas"]
+        vivos = AUTO.resumen_envios(a, _auto_envios(ficha.get("pid"), estricto=True))["vivas"]
         if paso in AUTO.SIN_PROGRAMAR and vivos:
             # algo se publicó a mano desde Publicar mientras esperaba: se retira
             ficha = _auto_cambiar(vid, rev, {"paso": "retirando",
@@ -29165,6 +29182,10 @@ def _ficha_para_cliente(registro):
     fechas = sorted(str(e.get("cuando") or "") for e in datos.get("envios") or []
                     if e.get("estado") in ("espera_ok", "programado")
                     and not e.get("sin_hora") and e.get("cuando"))
+    # sin nada programado, la que se eligió al pedir el enlace (si no ha pasado)
+    prevista = str(registro.get("fecha") or "")
+    if not fechas and prevista > P._iso_lima()[:16]:
+        fechas = [prevista]
     return {
         "video": info.get("nombre") or "", "proyecto": info.get("cliente_nombre") or "",
         "hay_video": bool(info.get("montado")), "formato": info.get("formato") or "",
@@ -29281,7 +29302,7 @@ def aprobacion_ver(pid: str, peticion: Request):
 
 @app.post("/api/publicar/videos/{pid}/aprobacion")
 def aprobacion_crear(pid: str, peticion: Request, cuerpo: dict = Body(default=None)):
-    """{dias?, nota?} -> {token (SOLO ahora), enlace, …}. Anula los anteriores."""
+    """{dias?, nota?, fecha?} -> {token (SOLO ahora), enlace, …}. Anula los anteriores."""
     ctx = _ctx_publicable(pid, peticion)
     ve = _lo_que_ve_el_cliente(ctx)
     info, huella = ve["info"], ve["huella"]
@@ -29290,7 +29311,7 @@ def aprobacion_crear(pid: str, peticion: Request, cuerpo: dict = Body(default=No
                             "la aprobación del cliente")
     cuerpo = _cuerpo(cuerpo)
     hecho = _por_aprobacion(_aprobacion().crear, raiz_proyectos(), ctx.id,
-                            cuerpo.get("dias"), cuerpo.get("nota"), huella)
+                            cuerpo.get("dias"), cuerpo.get("nota"), huella, cuerpo.get("fecha"))
     ctx.bitacora.anotar("aprobacion_enlace", "render", {"caduca": hecho["enlace"]["caduca"]})
     return {"token": hecho["token"], **_aprobacion_para_dueno(ctx)}
 

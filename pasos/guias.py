@@ -111,7 +111,7 @@ GUIAS = {
     },
     "estilo_grafico": {
         "titulo": "Indicaciones del estilo gráfico",
-        "donde": "Crear un estilo → Estilo gráfico → Indicaciones",
+        "donde": "Crear un estilo → Cómo se ve → Indicaciones",
         "usa": "pasos/estilo.py (generar_guia, y su contrato de foto), "
                "pasos/moodboard.py y el «Tipo de imagen» (estilo.modo, "
                "pasos/p6_assets.py)",
@@ -131,7 +131,7 @@ GUIAS = {
             "específico de este estilo.",
             "Las IMÁGENES que subes son la fuente principal: el sistema las mira y "
             "escribe una guía de dibujo de 260 a 400 palabras que va dentro de "
-            "cada imagen que se genera. Sube de 1 a 24 (mejor 5 o más), todas con el aspecto "
+            "cada imagen que se genera. Sube de 1 a 50 (mejor 5 o más), todas con el aspecto "
             "que quieres para el vídeo.",
             "Las indicaciones escritas MANDAN sobre las imágenes cuando chocan. "
             "Sirven para lo que una imagen no dice sola: «igual pero más cálido», "
@@ -214,7 +214,7 @@ GUIAS = {
     # -------------------------------------------------------------------- tono
     "tono": {
         "titulo": "Tono del guion",
-        "donde": "Crear un estilo → Tono del guion",
+        "donde": "Crear un estilo → Cómo se cuenta",
         "usa": "pasos/tono.py",
         "que_hace": [
             "Tu descripción se convierte en instrucciones para el redactor "
@@ -291,7 +291,7 @@ GUIAS = {
     # --------------------------------------------------------------------- voz
     "voz": {
         "titulo": "Voz de quien locuta",
-        "donde": "Crear un estilo → La voz",
+        "donde": "Crear un estilo → Cómo suena",
         "usa": "pasos/voz_descrita.py",
         "que_hace": [
             "Con tu descripción se elige una voz del catálogo en el idioma del "
@@ -635,7 +635,7 @@ GUIAS = {
             "TikTok busca por las palabras del texto y de la voz: lo que no se "
             "nombra, no se encuentra.",
             "Los emojis salen del nivel del proyecto («Emojis en los textos», en "
-            "Lo fijo del proyecto): en Vistoso, que es el de fábrica, 3 a 6 en el "
+            "Publicar → Ajustes → Textos): en Vistoso, que es el de fábrica, 3 a 6 en el "
             "texto; en Ninguno, ninguno. «✨ Más emojis» los añade a un texto ya "
             "escrito sin cambiar sus palabras.",
         ],
@@ -819,7 +819,7 @@ GUIAS = {
     },
     "tono_redes": {
         "titulo": "Tono de los textos para redes",
-        "donde": "Publicar → Cuentas y ajustes → un proyecto → Lo fijo de este proyecto",
+        "donde": "Publicar → Ajustes → Textos",
         "usa": "pasos/publicar.py (instruccion_textos)",
         "que_hace": [
             "Se le pasa a Claude cada vez que escribe los textos de un vídeo de "
@@ -869,7 +869,7 @@ GUIAS = {
     },
     "emojis_redes": {
         "titulo": "Emojis en los textos para redes",
-        "donde": "Publicar → Cuentas y ajustes → un proyecto → Lo fijo de este proyecto",
+        "donde": "Publicar → Ajustes → Textos",
         "usa": "pasos/publicar.py (bloque_emojis, emojis_de_ficha, vestir_con_emojis)",
         "que_hace": [
             "El NIVEL dice cuántos emojis pone Claude en cada red: Ninguno, "
@@ -1261,7 +1261,7 @@ GUIAS = {
     # `publicar.componer`: si cambia lo que hacen estos campos, se revisan.
     "palabra_clave": {
         "titulo": "Palabra clave (SEO)",
-        "donde": "Publicar → Cuentas y ajustes → SEO de este proyecto, y la ficha de cada vídeo",
+        "donde": "Publicar → Ajustes → SEO, y la ficha de cada vídeo",
         "usa": "pasos/publicar_seo.py (palabra_del_video, bloque_instruccion, nota, etiquetas_youtube, "
                "nombre_fichero), pasos/seo_real.py (relevancia, investigar, nota) y "
                "pasos/seo_canal.py (tu canal y Google Trends)",
@@ -1324,7 +1324,7 @@ GUIAS = {
     },
     "ubicacion_instagram": {
         "titulo": "Ubicación de Instagram",
-        "donde": "Publicar → Cuentas y ajustes → SEO de este proyecto → Instagram",
+        "donde": "Publicar → Ajustes → SEO → Instagram",
         "usa": "pasos/publicar_seo.py (campos_extra: location_id)",
         "que_hace": [
             "Instagram etiqueta el Reel con un lugar: sale en la búsqueda de ese sitio "
@@ -1353,7 +1353,7 @@ GUIAS = {
     },
     "categoria_youtube": {
         "titulo": "Categoría e idioma en YouTube",
-        "donde": "Publicar → Cuentas y ajustes → SEO de este proyecto → YouTube",
+        "donde": "Publicar → Ajustes → SEO → YouTube",
         "usa": "pasos/publicar_seo.py (campos_extra: categoryId, defaultLanguage, defaultAudioLanguage)",
         "que_hace": [
             "La categoría le dice a YouTube con qué vídeos se parece el tuyo: ayuda a "
@@ -1380,7 +1380,7 @@ GUIAS = {
     },
     "hecho_para_ninos": {
         "titulo": "«Hecho para niños» en YouTube",
-        "donde": "Publicar → Cuentas y ajustes → SEO de este proyecto → YouTube",
+        "donde": "Publicar → Ajustes → SEO → YouTube",
         "usa": "pasos/publicar_seo.py (campos_extra: selfDeclaredMadeForKids)",
         "que_hace": [
             "Es una declaración legal: el vídeo está pensado PARA que lo vean niños. "
@@ -1471,7 +1471,7 @@ GUIAS = {
             "📊 Con mis resultados: le pasa tus vídeos de este proyecto que mejor funcionaron, "
             "con las cifras guardadas en Publicar.",
             "Opus escribe como en claude.ai; Sonnet contesta antes. Usa tokens de la "
-            "suscripción, sin coste en dólares.",
+            "suscripción, sin coste en dólares (si el servidor usa una clave de API de Claude, se paga por uso).",
         ],
         "si": [
             "Empieza contándole el cliente, el objetivo y la red.",
@@ -1507,8 +1507,8 @@ GUIAS = {
         ),
     },
     "analizar_cuenta": {
-        "titulo": "Analizar una cuenta (Parrilla)",
-        "donde": "Automatizar → Analizar una cuenta",
+        "titulo": "Cuentas que te gustan",
+        "donde": "Automatizar → Cuentas que te gustan",
         "usa": "pasos/cuentas_ajenas.py y motores/lectura_redes/lectores.py",
         "que_hace": [
             "Trae los vídeos públicos de una cuenta de TikTok, Instagram o YouTube que NO es tuya "
@@ -1568,7 +1568,7 @@ GUIAS = {
     },
     "conexiones_cuentas": {
         "titulo": "Conexiones para analizar cuentas",
-        "donde": "Automatizar → Analizar una cuenta → Conexiones",
+        "donde": "Configuración → Analizar cuentas",
         "usa": "pasos/cuentas_ajenas.py (las claves van en <secretos>/lectura_redes.json)",
         "que_hace": [
             "YOUTUBE (gratis): una clave de API de Google. En console.cloud.google.com crea un "
@@ -1657,8 +1657,8 @@ _REDES_NUEVAS = {
                 "¿Cuál fue el juego de tu infancia?"),
     "pinterest": ("Pinterest", 800,
                   ["Pinterest es un BUSCADOR: título de hasta 100 caracteres y descripción "
-                   "de hasta 800.", "Sin tablero (Cuentas y ajustes → Redes de este "
-                   "proyecto) no se puede publicar."],
+                   "de hasta 800.", "Sin tablero (Publicar → Ajustes → "
+                   "Redes) no se puede publicar."],
                   ["La palabra clave al principio del título.",
                    "Qué es y para quién, con palabras que alguien buscaría. 2 a 5 hashtags."],
                   ["Frases de relleno sin palabras que se busquen."],
@@ -1695,7 +1695,7 @@ _REDES_NUEVAS = {
     "google_business": ("Google Business", 1500,
                         ["Una publicación del perfil de empresa: sale en Google Maps y en la "
                          "búsqueda local.", "Solo vídeos de hasta 30 segundos. El botón "
-                         "(Reservar, Llamar…) se elige en Cuentas y ajustes."],
+                         "(Reservar, Llamar…) se elige en Publicar → Ajustes → Redes."],
                         ["1 a 3 frases con lo que ofreces y la ZONA."],
                         ["Hashtags y emojis de más.", "La llamada a la acción: la pone el botón."],
                         "[Qué ofreces] en [zona]. [Un detalle que dé confianza].",

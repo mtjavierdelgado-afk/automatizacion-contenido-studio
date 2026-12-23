@@ -373,13 +373,13 @@ def _elegir_cuenta(cuantas):
     if not vivas and all(c.clave_rechazada for c in todas):
         raise RuntimeError(
             "OpenAI rechaza todas las claves que hay (401 Incorrect API key): "
-            "revisalas en Configuracion > Claves. Lo ya generado no se pierde.")
+            "revísala en Configuración → OpenAI. Lo ya generado no se pierde.")
     if not vivas:
         raise SinSaldo(
-            "todas las cuentas de OpenAI se han quedado sin credito, asi que "
-            "no se pueden generar mas imagenes. Recarga en "
+            "todas las cuentas de OpenAI se han quedado sin crédito, así que "
+            "no se pueden generar más imágenes. Recarga en "
             "https://platform.openai.com/settings/organization/billing y "
-            "retoma la generacion: lo ya generado NO se pierde ni se vuelve "
+            "retoma la generación: lo ya generado NO se pierde ni se vuelve "
             "a pagar.")
     if len(vivas) == 1:
         return vivas[0]
@@ -828,12 +828,12 @@ def generar(prompt, referencias, *, quality="low", tamano="apaisado",
     if not referencias:
         raise ValueError(
             "generar() necesita al menos una imagen de referencia: la API de "
-            "edicion de imagenes se llama con adjuntos, y sin ellos la peticion "
+            "edición de imágenes se llama con adjuntos, y sin ellos la petición "
             "sale con el formato equivocado y la rechaza con un error que no "
             "explica nada. Pon al menos una imagen de estilo.")
     faltan = [r for r in referencias if not os.path.exists(r)]
     if faltan:
-        raise ValueError("estas imagenes de referencia no existen: "
+        raise ValueError("estas imágenes de referencia no existen: "
                          + ", ".join(str(f) for f in faltan[:5]))
 
     # con api_key explicita se respeta esa clave (una cuenta efimera con su
@@ -969,7 +969,7 @@ def generar(prompt, referencias, *, quality="low", tamano="apaisado",
                 continue
             raise RuntimeError(
                 f"OpenAI rechaza la clave de {cuenta.nombre} (401 Incorrect API "
-                f"key): revisala en Configuracion > Claves. {ultimo_error}")
+                f"key): revísala en Configuración → OpenAI. {ultimo_error}")
         # Un 429 puede ser dos cosas MUY distintas: "vas demasiado rapido", que
         # se arregla esperando, o "no te queda saldo", que no se arregla nunca
         # por mucho que se reintente. Distinguirlas evita quemar tres esperas
@@ -986,10 +986,10 @@ def generar(prompt, referencias, *, quality="low", tamano="apaisado",
                       f"las demas", flush=True)
                 continue
             raise SinSaldo(
-                "la cuenta de OpenAI se ha quedado sin credito, asi que no se "
-                "pueden generar mas imagenes. Recarga en "
+                "la cuenta de OpenAI se ha quedado sin crédito, así que no se "
+                "pueden generar más imágenes. Recarga en "
                 "https://platform.openai.com/settings/organization/billing y "
-                "retoma la generacion: lo ya generado NO se pierde ni se vuelve "
+                "retoma la generación: lo ya generado NO se pierde ni se vuelve "
                 "a pagar.")
         if r.status_code == 429 and intento < reintentos:
             # el freno es de todas las cadenas DE ESA CUENTA: si lo pone una,
@@ -1032,8 +1032,8 @@ def generar(prompt, referencias, *, quality="low", tamano="apaisado",
 
     if r is not None and r.status_code == 429:
         raise RuntimeError(
-            "la API de imagen sigue diciendo que vamos demasiado rapido despues "
-            f"de {reintentos} esperas. Su limite que salta es el de IMAGENES DE "
+            "la API de imagen sigue diciendo que vamos demasiado rápido después "
+            f"de {reintentos} esperas. Su límite que salta es el de IMÁGENES DE "
             "ENTRADA por minuto, y cada plano manda entre 8 y 14: baja las "
             "cadenas en paralelo (params de assets, 'cadenas') o espera unos "
             f"minutos y retoma -- lo ya generado no se vuelve a pagar. {ultimo_error}")

@@ -350,7 +350,7 @@ def buscar_musica(animo="sobrio", duracion_s=0, cuantas=12, velocidad="low",
     """
     claves = _claves()
     if not claves.get("JAMENDO_CLIENT_ID"):
-        raise RuntimeError("falta la clave de Jamendo: ponla en Configuracion "
+        raise RuntimeError("falta la clave de Jamendo: ponla en Configuración "
                            "(el engranaje de arriba a la derecha)")
     etiquetas = ANIMOS.get(animo, animo) if animo else ""
     if extra:
@@ -810,7 +810,7 @@ def montar_banda(escenas, duracion_s, avisar=None, tramos=None):
         elegido = elegir_tema(candidatos, evitar=usados)
         if elegido is None:
             raise RuntimeError(f"tramo {tramo['i'] + 1}: Jamendo no ha devuelto "
-                               f"ningun tema «{tramo['animo']}» que se pueda bajar")
+                               f"ningún tema «{tramo['animo']}» que se pueda bajar")
         usados.append(str(elegido["id"]))
         puestos.append({**{k: elegido.get(k) for k in
                            ("fuente", "id", "titulo", "artista", "licencia",
@@ -928,7 +928,7 @@ def buscar_efectos(consulta, dur_min=0.2, dur_max=8.0, cuantos=15):
     """
     claves = _claves()
     if not claves.get("FREESOUND_API_KEY"):
-        raise RuntimeError("falta la clave de FreeSound: ponla en Configuracion "
+        raise RuntimeError("falta la clave de FreeSound: ponla en Configuración "
                            "(el engranaje de arriba a la derecha)")
     respuesta = requests.get(
         "https://freesound.org/apiv2/search/text/", timeout=45,

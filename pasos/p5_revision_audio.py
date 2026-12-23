@@ -300,7 +300,7 @@ def _normalizar(params, estricto=True):
         opciones["tiempo_max_s"] = int(opciones["tiempo_max_s"] or 0)
     except (TypeError, ValueError):
         if estricto:
-            raise ValueError("tiempo_max_s tiene que ser un numero entero")
+            raise ValueError("tiempo_max_s tiene que ser un número entero")
         opciones["tiempo_max_s"] = 0
     if estricto and 0 < opciones["tiempo_max_s"] < 30:
         raise ValueError("tiempo_max_s tiene que ser al menos 30 "
@@ -368,7 +368,7 @@ def reescribir_bloque(bloque, comentarios, modelo=MODELO_TEXTO, cwd=None,
 
     nuevo = _limpiar_respuesta(crudo)
     if not nuevo:
-        return texto, "el CLI de claude devolvio una respuesta vacia", sobre
+        return texto, "el CLI de claude devolvió una respuesta vacía", sobre
     # una reescritura que multiplica o divide el bloque suele ser el modelo
     # explicando en vez de reescribiendo: mejor quedarse con el original. Se
     # compara sobre el texto HABLADO: un bloque con anotaciones tiene mas

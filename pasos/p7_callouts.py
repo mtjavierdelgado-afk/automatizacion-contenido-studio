@@ -1384,7 +1384,7 @@ def previsualizar(ruta_png, ruta_svg, destino, ruta_fija=None, mov=None,
             os.replace(ruta_html, guardado)
         except OSError:
             guardado = ruta_html
-        raise RuntimeError(f"{fallo} (pagina: {guardado}; imagen: "
+        raise RuntimeError(f"{fallo} (página: {guardado}; imagen: "
                            f"{medios.url_de_fichero(ruta_png)})") from None
     os.remove(ruta_html)
     return destino
@@ -1446,8 +1446,8 @@ def _comprobar_previa(destino):
         return
     if min(esquina) > 200:
         raise RuntimeError(
-            f"la previa salio en blanco ({esquina}): Edge ha fotografiado una "
-            f"pagina de error en vez del cuadro")
+            f"la previa salió en blanco ({esquina}): Edge ha fotografiado una "
+            f"página de error en vez del cuadro")
 
 
 def _es_senal(color):

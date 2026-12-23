@@ -297,7 +297,7 @@ def _normalizar(params, estricto=True):
             opciones[clave] = int(opciones[clave])
         except (TypeError, ValueError):
             if estricto:
-                raise ValueError(f"{clave} tiene que ser un numero entero")
+                raise ValueError(f"{clave} tiene que ser un número entero")
             opciones[clave] = PARAMS_POR_DEFECTO[clave]
         if estricto and opciones[clave] < minimo:
             raise ValueError(f"{clave} tiene que ser al menos {minimo}")
@@ -310,7 +310,7 @@ def _normalizar(params, estricto=True):
         opciones["tiempo_max_s"] = int(opciones["tiempo_max_s"])
     except (TypeError, ValueError):
         if estricto:
-            raise ValueError("tiempo_max_s tiene que ser un numero entero")
+            raise ValueError("tiempo_max_s tiene que ser un número entero")
         opciones["tiempo_max_s"] = PARAMS_POR_DEFECTO["tiempo_max_s"]
     if estricto and 0 < opciones["tiempo_max_s"] < 30:
         raise ValueError("tiempo_max_s tiene que ser al menos 30 "
@@ -335,7 +335,7 @@ def _normalizar(params, estricto=True):
     estructura = str(opciones.get("estructura") or "").strip().lower()
     if estructura not in ESTRUCTURAS:
         if estricto:
-            raise ValueError("estructura: vacia (la de siempre) o «clase»")
+            raise ValueError("estructura: vacía (la de siempre) o «clase»")
         estructura = ""
     opciones["estructura"] = estructura
     opciones["variante_idioma"] = str(opciones.get("variante_idioma") or "").strip().lower()
@@ -1911,7 +1911,7 @@ def _pedir(instruccion, opciones, trabajo, avisar, tramo, mensaje, prevision,
     # es posible si alguien cambia la condicion de reintento, y entonces vale
     # mas devolver lo mejor que hubiera que reventar sin explicacion
     if mejor is None:
-        raise RuntimeError("el paso de guion no llego a obtener ninguna respuesta")
+        raise RuntimeError("el paso de guion no llegó a obtener ninguna respuesta")
     return mejor[0], mejor[1], posibles, list(motivos_mejor)
 
 
@@ -1984,8 +1984,8 @@ def _redactar(proyecto, params, avisar):
     transcript, metadatos, de_donde = fuentes.material_de(proyecto)
     if not transcript:
         raise RuntimeError(
-            "no hay material para el guion: el paso «Origen» no ha dejado "
-            "nada. Escribe o pega de que va este video y vuelve a lanzarlo")
+            "no hay material para el guion: escríbelo en el Encargo y "
+            "vuelve a intentarlo")
 
     # NO HAY «VIDEO DE ORIGEN» aparte del material: el material es uno y es el
     # que se escribio. `origen` se queda --el prompt tiene su seccion-- para el

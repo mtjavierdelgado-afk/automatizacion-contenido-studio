@@ -509,7 +509,9 @@ def preparar_reintento(raiz, vid, forzar_seguir=False, solo_si_tipo=None):
                     raise ErrorPiloto("este vídeo no está parado: no hay nada que retomar", 409)
                 v.update(estado="en_cola", mensaje="esperando su turno (retomado)",
                          porque="", donde="", trabajo="", terminado="", cancelar=False,
-                         saltar=(v.get("tipo_parada") or "") if forzar_seguir else "")
+                         # retomado SOLO: el permiso que ya le diste sigue en pie
+                         saltar=((v.get("tipo_parada") or "") if forzar_seguir
+                                 else (v.get("saltar") or "") if solo_si_tipo else ""))
                 _guardar(raiz, datos)
                 return dict(v)
     raise ErrorPiloto("ese vídeo ya no está en el piloto", 404)
@@ -539,6 +541,22 @@ def arrancar(raiz, vid, **campos):
                 _guardar(raiz, datos)
                 return dict(v)
     return None
+
+
+def parar_en_cola(raiz, vid, mensaje):
+    """en_cola -> cancelado, de una vez y SOLO si sigue en cola (la pareja de
+    `arrancar`). -> la ficha, o None si ya no estaba en cola"""
+    _vid(vid)
+    with _LOCK:
+        datos = _leer(raiz)
+        for v in datos["videos"]:
+            if v.get("id") == vid:
+                if v.get("estado") != "en_cola":
+                    return None
+                v.update(estado="cancelado", terminado=ahora(), mensaje=str(mensaje)[:400])
+                _guardar(raiz, datos)
+                return dict(v)
+    raise ErrorPiloto("ese vídeo ya no está en el piloto", 404)
 
 
 def al_arrancar(raiz):

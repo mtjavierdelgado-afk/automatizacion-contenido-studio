@@ -384,7 +384,7 @@ def desde_descripcion(proyecto, descripcion, modelo=None, esfuerzo=None,
 
     descripcion = " ".join(str(descripcion or "").split())
     if len(descripcion) < 8:
-        raise ValueError("describe el tono con algo mas de detalle: con dos "
+        raise ValueError("describe el tono con algo más de detalle: con dos "
                          "palabras las instrucciones se las inventa enteras")
 
     modelo = cli_claude.normalizar_modelo(modelo, estricto=False,

@@ -2073,7 +2073,7 @@ def probar_cuentas_cli(cliente):
     respuesta, ficha = cliente.post(f"/api/claves/cli/{segundo}/salir")
     igual(respuesta.status_code, 409,
           "cerrar la sesion por defecto del CLI da 409, no la cierra")
-    ok("terminal" in json.dumps(ficha),
+    ok("sesión principal" in json.dumps(ficha, ensure_ascii=False),
        f"y dice por que: es la misma con la que el usuario tiene su consola: {ficha}")
 
     cliente.put("/api/claves", {"claude_cli": {"cuentas": []}})
@@ -9263,7 +9263,7 @@ def probar_el_piloto():
     servidor._piloto_portadas = lambda avisar, ctx, raiz, vid, aj, tope_usd=None: pedidos.setdefault(
         "portadas", []).append((vid, aj["portadas"]))
     servidor._estilos_para_parrilla = lambda peticion: [{"id": "e1", "nombre": "Estilo", "cliente": sin}]
-    servidor._piloto_cupo_lleno = lambda tope: pedidos["cupo"]
+    servidor._piloto_cupo_lleno = lambda tope, **_k: pedidos["cupo"]
 
     peticion = servidor._SinPeticion()
 
@@ -9448,6 +9448,12 @@ def probar_el_piloto():
 
             def clave_de(self, c):
                 return c["etiqueta"]
+
+            def agotado(self, _ficha, _ahora=None):
+                return False
+
+            def pago_por_uso(self, _c):
+                return False
 
             def leer_cupo(self):
                 return {"a": {"ventanas": {"five_hour": {"uso": 0.97}}},

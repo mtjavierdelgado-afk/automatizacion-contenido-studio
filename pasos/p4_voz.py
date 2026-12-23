@@ -190,12 +190,12 @@ def normalizar_emociones(emociones):
         nombre, _, nivel = etiqueta.partition(":")
         if nombre not in EMOCIONES:
             raise ValueError(
-                f"emocion no soportada por Cartesia: {nombre!r}. "
-                f"Validas: {', '.join(EMOCIONES)}")
+                f"emoción no soportada por Cartesia: {nombre!r}. "
+                f"Válidas: {', '.join(EMOCIONES)}")
         if nivel and nivel not in NIVELES:
             raise ValueError(
-                f"nivel de emocion no soportado: {nivel!r} (en {etiqueta!r}). "
-                f"Validos: {', '.join(NIVELES)} o sin nivel")
+                f"nivel de emoción no soportado: {nivel!r} (en {etiqueta!r}). "
+                f"Válidos: {', '.join(NIVELES)} o sin nivel")
         etiqueta = nombre if not nivel else f"{nombre}:{nivel}"
         if etiqueta not in limpias:
             limpias.append(etiqueta)
@@ -222,7 +222,7 @@ def normalizar_velocidad(velocidad):
     except ValueError:
         pass
     raise ValueError(f"velocidad no soportada: {velocidad!r}. "
-                     f"Validas: {', '.join(VELOCIDADES)} o un numero -1.0 .. 1.0")
+                     f"Válidas: {', '.join(VELOCIDADES)} o un número -1.0 .. 1.0")
 
 
 def construir_controles(velocidad=None, emociones=None):
@@ -336,7 +336,7 @@ def resolver_params(params):
     modelo = str(elegir("modelo", MODELO_POR_DEFECTO)).strip()
     if modelo not in MODELOS:
         raise ValueError(f"modelo de voz desconocido: {modelo!r}. "
-                         f"Validos: {', '.join(MODELOS)}")
+                         f"Válidos: {', '.join(MODELOS)}")
     idioma = str(elegir("idioma", IDIOMA_POR_DEFECTO)).strip().lower()
 
     emociones_crudas = crudos.get("emociones")
@@ -356,8 +356,8 @@ def resolver_params(params):
     try:
         hueco = float(elegir("hueco_minimo", HUECO_POR_DEFECTO))
     except (TypeError, ValueError):
-        raise ValueError(f"hueco_minimo debe ser un numero de segundos, "
-                         f"llego {crudos.get('hueco_minimo')!r}")
+        raise ValueError(f"hueco_minimo debe ser un número de segundos, "
+                         f"llegó {crudos.get('hueco_minimo')!r}")
     if hueco < 0:
         raise ValueError("hueco_minimo no puede ser negativo")
 
@@ -855,10 +855,10 @@ def _toma_por_contexto(trozos, cfg, progreso):
 
     crudo = b"".join(pcm)
     if not crudo:
-        raise RuntimeError("Cartesia devolvio la toma sin audio")
+        raise RuntimeError("Cartesia devolvió la toma sin audio")
     if not palabras:
         # el audio ha llegado entero, asi que esta cobrado: tampoco es gratis
-        raise _cortada(RuntimeError("Cartesia devolvio audio sin marcas de "
+        raise _cortada(RuntimeError("Cartesia devolvió audio sin marcas de "
                                     "palabra: sin marcas no se puede "
                                     "sincronizar el montaje"),
                        enviados, pcm, palabras)
@@ -880,7 +880,7 @@ def _cortada(fallo, enviados, pcm, palabras):
     except Exception:                                    # noqa: BLE001
         caracteres_cobrados = len
     return TomaCortada(
-        f"la conexion con Cartesia se ha cortado con la toma a medias "
+        f"la conexión con Cartesia se ha cortado con la toma a medias "
         f"({segundos:.1f} s de audio recibidos): {fallo}",
         caracteres=sum(caracteres_cobrados(t) for t in enviados), secciones=len(enviados),
         audio_s=segundos, palabras=len(palabras))
@@ -964,9 +964,9 @@ def _toma_real(texto, cfg, progreso):
 
     pcm = b"".join(trozos)
     if not pcm:
-        raise RuntimeError("Cartesia devolvio la toma sin audio")
+        raise RuntimeError("Cartesia devolvió la toma sin audio")
     if not palabras:
-        raise RuntimeError("Cartesia devolvio audio sin marcas de palabra: "
+        raise RuntimeError("Cartesia devolvió audio sin marcas de palabra: "
                            "sin marcas no se puede sincronizar el montaje")
     return motor.wav_desde_pcm(pcm), len(pcm) / (SR * 2), palabras
 
@@ -1094,19 +1094,25 @@ def sintetizar_bloques(bloques, destino, cfg, avisar=None,
         try:
             wav, duracion, palabras = _toma_por_contexto(trozos, cfg, progreso)
         except TomaCortada as fallo:
+            # LO PARASTE TÚ: no se ha cortado nada (A11 del 22-12-2026). El
+            # gasto de lo que llegó ya lo ha apuntado el medidor
+            if type(fallo.__cause__).__name__ == "Cancelado":
+                raise fallo.__cause__ from None
             # CON AUDIO YA RECIBIDO NO HAY RESPALDO (D4): Cartesia ha cobrado
             # lo que genero, y grabar el texto entero otra vez de una sola
             # tirada lo pagaba dos veces -- y ademas sin secciones, asi que
             # regrabar por tramos dejaba de funcionar en ese video --. Se para
             # aqui y se dice; el gasto del intento ya lo ha apuntado el medidor.
             raise RuntimeError(
-                f"La conexion con Cartesia se ha cortado a mitad de la voz "
-                f"(habian llegado {fallo.audio_s:.1f} s de audio). Lo que "
-                f"llego ya lo ha cobrado Cartesia y queda apuntado en el "
+                f"La conexión con Cartesia se ha cortado a mitad de la voz "
+                f"(habían llegado {fallo.audio_s:.1f} s de audio). Lo que "
+                f"llegó ya lo ha cobrado Cartesia y queda apuntado en el "
                 f"gasto; no se vuelve a grabar sola para no pagarla dos veces. "
                 f"Vuelve a generar la voz cuando quieras reintentarlo. "
                 f"({fallo})") from fallo
         except Exception as fallo:  # noqa: BLE001
+            if type(fallo).__name__ == "Cancelado":
+                raise
             # Que el camino nuevo falle SIN haber recibido nada (no se ha
             # cobrado) no puede dejar sin voz al video: se cae al de siempre,
             # que es el mismo texto de una sola vez.
@@ -1723,10 +1729,10 @@ def plan_regrabado(meta, efectivos, seccion_pedida=None):
     secciones = [{"id": s["id"], "bloques": list(s.get("bloques") or [])}
                  for s in (meta.get("secciones") or []) if s.get("id")]
     if not secciones:
-        raise RuntimeError("la toma no esta partida en secciones: hay que "
+        raise RuntimeError("la toma no está partida en secciones: hay que "
                            "volver a generar el audio entero")
     if seccion_pedida and seccion_pedida not in {s["id"] for s in secciones}:
-        raise RuntimeError(f"la toma no tiene ninguna seccion {seccion_pedida!r}")
+        raise RuntimeError(f"la toma no tiene ninguna sección {seccion_pedida!r}")
     ids = [b["id"] for b in efectivos]
     if not ids:
         raise RuntimeError("el guion no tiene bloques")
@@ -1735,7 +1741,7 @@ def plan_regrabado(meta, efectivos, seccion_pedida=None):
     # entero. Ahi no hay tramo que coser, hay que grabar la toma de nuevo.
     comunes = [bid for bid in ids if bid in seccion_de]
     if not comunes:
-        raise RuntimeError("el guion de ahora no comparte ningun bloque con la "
+        raise RuntimeError("el guion de ahora no comparte ningún bloque con la "
                            "toma: hay que volver a generar el audio entero")
     for indice, bid in enumerate(ids):
         if bid in seccion_de:
@@ -1843,7 +1849,7 @@ def regrabar_seccion(bloques, seccion_id, cfg, meta, destino, peticion="",
     avisa = _avisador(avisar)
     grabadas = {s["id"]: s for s in (meta.get("secciones") or [])}
     if seccion_id not in grabadas:
-        raise RuntimeError(f"la toma no tiene ninguna seccion {seccion_id!r}")
+        raise RuntimeError(f"la toma no tiene ninguna sección {seccion_id!r}")
     lista = ([{"id": s["id"], "bloques": list(s["bloques"])} for s in secciones]
              if secciones is not None else
              [{"id": s["id"], "bloques": s["bloques"]} for s in grabadas.values()])
@@ -1852,7 +1858,7 @@ def regrabar_seccion(bloques, seccion_id, cfg, meta, destino, peticion="",
                               seccion["bloques"])
     dentro = set(seccion["bloques"])
     if seccion.get("t_in") is None:
-        raise RuntimeError(f"la seccion {seccion_id} no tiene audio que sustituir")
+        raise RuntimeError(f"la sección {seccion_id} no tiene audio que sustituir")
 
     nuevos = [dict(b) for b in bloques]
     # 1. el microcambio, si se ha pedido
@@ -1886,8 +1892,13 @@ def regrabar_seccion(bloques, seccion_id, cfg, meta, destino, peticion="",
         wav_nuevo, _dur, marcas_nuevas = _toma_simulada(trozo, cfg)
     else:
         avisa(0.35, f"grabando {seccion_id} ({len(trozo.split())} palabras)")
-        wav_nuevo, _dur, marcas_nuevas = _toma_por_contexto(
-            [trozo], cfg, progreso)
+        try:
+            wav_nuevo, _dur, marcas_nuevas = _toma_por_contexto(
+                [trozo], cfg, progreso)
+        except TomaCortada as fallo:
+            if type(fallo.__cause__).__name__ == "Cancelado":
+                raise fallo.__cause__ from None           # lo paraste tú (A11)
+            raise
     marcas_nuevas = pronunciacion.devolver(marcas_nuevas, lista_pron)
 
     # 2b. EL AIRE ENTRE LOS BLOQUES DE LA SECCION. La toma entera lo recibe de

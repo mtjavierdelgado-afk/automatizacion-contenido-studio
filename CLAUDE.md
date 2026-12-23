@@ -92,6 +92,7 @@ cambies a ciegas: dilo en tu conversación para que el dueño lo coordine.
 
 | Rama abierta | Ficheros reservados | Desde |
 |---|---|---|
+| `medios-22dic` | **Los fallos medios y leves de la revisión integral** (22-12): sale de `graves-22dic`, así que va a main DESPUÉS de ella. Son unos 100 arreglos pequeños repartidos por casi todo el Studio; ninguno mueve firmas de vídeos hechos. **Propios:** `pasos/prueba_medios_*.py`, `pruebas/recorrido/medios_*.py`, `docs/novedades/2026-12-23-medios.md` (nuevos). **Por zonas:** `web/app.js`, `web/estilo.css`, `web/aprobar.js`, `app.py`, `pasos/` (guion, voz, imágenes, sonido, parrilla, piloto, publicar, guías, asistente), `web/graficas_editor.js` (solo el aviso de titular largo, «Ajustar» y la numeración de «Punto»), `despliegue/asvs`, `docs/MANUAL.md` y `README.md`. Quien necesite una de estas zonas, que lo diga en su hilo: aquí se une main antes de cerrar | 23-12-2026 |
 
 Quien abre una rama la apunta aquí (en `main`, regla 8); quien la une a `main`,
 la quita.

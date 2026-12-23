@@ -24416,6 +24416,9 @@ def _piloto_opciones(encargo):
     # «Personas: no» de la Parrilla (rama direccion-al-dia)
     if encargo.get("sin_personas") is True:
         salida["sin_personas"] = True
+    # «Diagramas: …» de la Parrilla
+    if encargo.get("diagramas"):
+        salida["diagramas"] = encargo["diagramas"]
     if isinstance(encargo.get("visuales"), list) and encargo["visuales"]:
         salida["visuales"] = encargo["visuales"][:400]
         # LOS ESTADOS DEL ESPACIO (rama piloto-estados, 07-11): viajan con las

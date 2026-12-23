@@ -925,7 +925,8 @@ GUIAS = {
             "si ya está en el formato, marca «Ya está en el formato» y se guarda tal cual.",
             "«Uso: exacto» respeta la locución palabra por palabra (solo ortografía): al "
             "pasarlo al Encargo se marca «Esto YA es el guion» y el redactor no la "
-            "reescribe. «Uso: adaptar» toma el original como guía y la locución se "
+            "reescribe. Solo si no cuadra con la duración pedida la recorta o la alarga: "
+            "la ficha del guion te lo avisa antes. «Uso: adaptar» toma el original como guía y la locución se "
             "escribe para la red; el redactor del Studio la vuelve a contar con el tono "
             "del estilo.",
             "«Pasar al Encargo» lee la sección PARA EL ENCARGO: el Material va al "
@@ -988,6 +989,11 @@ GUIAS = {
             "palabras pueden no estar. Si no casan, la Parrilla lo avisa y el guion "
             "visual no se aprueba solo. También se escribe en el campo «Entra con» del "
             "guion visual. No cambia ninguna imagen: solo cuándo entra.",
+            "«Texto en pantalla:» todavía no se pone solo en el vídeo: añádelo después en "
+            "«✨ Elementos de esta imagen».",
+            "Lo que va detrás de «Voz:» se lee en voz alta; las notas («Música: …», «Nota: …», "
+            "«(pausa)») se quedan fuera y la ficha dice cuáles. Vale también «Locución:», "
+            "«Voz en off:», «Visual 2:» o «ESC. 2».",
         ],
         "si": [
             "Una línea de cabecera por dato: «Uso:», «Formato:», «Duración:»…",

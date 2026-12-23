@@ -111,7 +111,7 @@ def prueba_parrilla():
     igual([len(v["visual"]) for v in enc.get("visuales") or []], [1, 2], "y las líneas «Visual:», por escena")
     sin = P.encargo_de(P.leer_guion(guion.replace("Imágenes: guion\n", "")))
     ok("imagenes" not in sin and sin.get("visuales"), "sin la línea, las líneas viajan pero no se elige nada")
-    ok(any("Lo que dice el guion" in a for a in sin["avisos"]), "y se avisa de que no se usarán")
+    ok(any("Lo que dice el guion" in a for a in sin["notas"]), "y una nota (no un aviso: salía en todos los guiones) dice que no se usarán")
     for linea in ("Imágenes: … (opcional: «guion» si cada imagen sigue su línea «Visual:»; si no, quita la línea)",
                   "Imágenes: voz | guion  (opcional)"):
         ok(not P.leer_guion("X — t\n" + linea + "\n").get("imagenes"),

@@ -33051,6 +33051,8 @@ function bloqueEncargoParrilla(g) {
   if ((e.avisos || []).length) {
     bloque.appendChild(h('ul', { clase: 'avisos-encargo' }, e.avisos.map(a => h('li', { clase: 'meta' }, a))));
   }
+  /* lo leído, sin alarma: cuántas escenas y qué dibujarán las imágenes */
+  (e.notas || []).forEach(n => bloque.appendChild(h('div', { clase: 'pista nota-encargo' }, n)));
   // con qué estilo: los del proyecto primero; si no tiene, todos
   const lista = estilosParaPasarParrilla();
   const estilo = h('select', { onchange: ev => { PAR.estiloElegido = ev.target.value; pintarModulo(); } },
@@ -33201,6 +33203,8 @@ async function pasarAlEncargoParrilla(g, indice, estiloId) {
   e.imagenes = ['guion', 'voz'].includes(r.imagenes) ? r.imagenes : '';
   /* «Personas: no» del guion (rama direccion-al-dia); un guion sin ella la quita */
   if (r.sin_personas === true) e.sin_personas = true; else delete e.sin_personas;
+  /* y «Diagramas:» del guion: sin ella manda el estilo */
+  e.diagramas = r.diagramas || '';
   e.visuales = Array.isArray(r.visuales) ? r.visuales : [];
   e.estados_espacio = (r.estados && typeof r.estados === 'object' && !Array.isArray(r.estados)) ? r.estados : {};
   /* la portada propuesta en el guion (rama portada-en-guion): viaja con el

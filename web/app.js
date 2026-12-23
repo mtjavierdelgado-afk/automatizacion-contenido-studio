@@ -13901,7 +13901,10 @@ function accionDeLasImagenes() {
     /* LAS HOJAS DE PERSONAJE NO SE CUENTAN HASTA CORTAR LOS PLANOS (no se sabe
        quién sale): se avisa, y así el total no sube por sorpresa (D19). */
     const sinPersonas = (((v.fichas.assets || {}).params) || {}).sin_personas === true;
-    if (n && !coste.hojas_reparto && !sinPersonas) plan += ' · +1 imagen por personaje, si sale alguno';
+    if (n && !coste.hojas_reparto && !sinPersonas) {
+      const conGente = Number(coste.usd_con_personajes) || 0;
+      plan += ` · +1 imagen por personaje, si sale alguno${conGente ? ` (hasta ${usdCorto(conGente)})` : ''}`;
+    }
     return { plan, botones: [botonDeBarra(h('button', { onclick:
       () => lanzarTandaLight('video') }, `Generar las imágenes${n ? ` · ${n}` : ''}${precio}`),
       { ayuda: unirAyuda(ayudaDiapositivas(false, false, quedaVideo), plan), disabled: quedaVideo === false })] };

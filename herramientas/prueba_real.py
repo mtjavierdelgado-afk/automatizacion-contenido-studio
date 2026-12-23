@@ -386,7 +386,10 @@ def main():
                 hecha(parte)
                 continue
             _c, antes = api.get(f"/api/proyectos/{pid}/coste")
-            t = {"prometido": float(((plan.get("coste") or {}).get("usd_por_generar")) or 0),
+            # si aun no se sabe quien sale, la pantalla dice tambien hasta donde
+            # puede llegar con personajes: eso es lo prometido
+            coste = plan.get("coste") or {}
+            t = {"prometido": float(coste.get("usd_con_personajes") or coste.get("usd_por_generar") or 0),
                  "antes": float(antes.get("total_usd") or 0), "t0": time.time()}
             codigo, lanzada = api.post(f"/api/proyectos/{pid}/generar", {"tanda": tanda, "modo": "pendientes"})
             tid = lanzada.get("trabajo_id") or (lanzada.get("trabajo") or {}).get("id")

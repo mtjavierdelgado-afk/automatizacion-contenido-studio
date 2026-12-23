@@ -9015,7 +9015,7 @@ def _precio_de_una_imagen(ctx):
     params = ctx.estado.params("assets") or {}
     calidad = str(params.get("calidad") or "low")
     precio = AJUSTES.precio_por_imagen(calidad, modo=PASOS_MODULOS.p6_assets.modo_de(
-        params.get("estilo")))
+        params.get("estilo")), **_con_referencias(_plan_para_el_precio(ctx)))
     return calidad, round(float((precio or {}).get("usd") or 0.0), 4)
 
 
@@ -10020,7 +10020,8 @@ def _usd_por_imagen(ctx):
     try:
         # CON SU MODO: un plano de foto no cuesta lo que uno de ilustracion
         return round(float(AJUSTES.usd_por_imagen(
-            calidad, modo=PASOS_MODULOS.p6_assets.modo_de(assets.get("estilo"))) or 0.0), 4)
+            calidad, modo=PASOS_MODULOS.p6_assets.modo_de(assets.get("estilo")),
+            **_con_referencias(_plan_para_el_precio(ctx))) or 0.0), 4)
     except Exception:                                       # noqa: BLE001
         return 0.0
 
@@ -20386,6 +20387,52 @@ def _planos_previstos(ctx):
 _CORTES_DE_PRUEBA = {}
 
 
+#: El plan de ese corte de prueba, uno por video: de el salen las referencias
+#: que llevara cada plano y las hojas de personaje que hay que dibujar.
+_PLAN_DE_PRUEBA = {}
+
+
+def _plan_para_el_precio(ctx):
+    """El plan de este video o, sin ninguno, el del corte de prueba. -> plan o {}"""
+    try:
+        plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+        if plan.get("escenas"):
+            return plan
+        return dict(_PLAN_DE_PRUEBA.get(str(ctx.proyecto.raiz)) or {}) if _planos_cortando_la_voz(ctx) else {}
+    except Exception:                                       # noqa: BLE001
+        return {}
+
+
+def _referencias_por_plano(plan):
+    """Cuantas imagenes adjuntas lleva de media un plano que se paga. -> float o None
+
+    La lamina del estilo, la hoja de cada personaje que sale y el plano anterior
+    de su sitio (o la base, si se edita): lo que monta `_referencias_escena`."""
+    p6 = PASOS_MODULOS.p6_assets
+    escenas = [e for e in (plan or {}).get("escenas") or [] if e.get("id")]
+    pagan = [e for e in _escenas_que_pagan({"escenas": escenas}) if not e.get("componente")]
+    if not pagan:
+        return None
+    por_id = {e["id"]: e for e in escenas}
+    orden = [e["id"] for e in escenas]
+    total = 0
+    for escena in pagan:
+        antes = orden[:orden.index(escena["id"])]
+        total += 1 + len(set(escena.get("personajes") or []))
+        total += 1 if escena.get("editar_base") else len(p6.continuidad_de(escena, antes, por_id))
+    return total / len(pagan)
+
+
+def _con_referencias(plan):
+    """Lo que se le pasa al cotizador, o {} si no se sabe: entonces, la mediana
+    de siempre. Solo sube o baja el precio de un video CON personajes: sin
+    ellos la mediana ya es de videos como el."""
+    if not any(e.get("personajes") for e in (plan or {}).get("escenas") or []):
+        return {}
+    cuantas = _referencias_por_plano(plan)
+    return {"referencias": cuantas} if cuantas else {}
+
+
 def _planos_cortando_la_voz(ctx):
     """Los planos que saldrian cortando la voz que ya existe, sin escribir nada.
 
@@ -20426,8 +20473,12 @@ def _planos_cortando_la_voz(ctx):
                           if not cartelas.sin_imagen(e) and not e.get("sigue_a")]
             if len(_CORTES_DE_PRUEBA) > 64:
                 _CORTES_DE_PRUEBA.clear()
+                _PLAN_DE_PRUEBA.clear()
             _CORTES_DE_PRUEBA[clave] = {"total": len(escenas), "con_imagen": len(con_imagen),
                                         "origen": "cortando la voz de este video"}
+            _PLAN_DE_PRUEBA[str(ctx.proyecto.raiz)] = {"escenas": escenas,
+                                                       "assets": plan.get("assets") or {},
+                                                       "clave": clave}
         return dict(_CORTES_DE_PRUEBA[clave])
     except Exception:                                        # noqa: BLE001
         return None
@@ -20622,7 +20673,9 @@ def _coste_previsto(ctx, pestanas, modo="pendientes"):
     assets = ctx.estado.params("assets") or {}
     calidad = str(assets.get("calidad") or "low").lower()
     modo_imagen = PASOS_MODULOS.p6_assets.modo_de(assets.get("estilo"))
-    usd_imagen = light.usd_por_imagen(calidad, modo=modo_imagen)
+    plan_precio = _plan_para_el_precio(ctx) if "video" in pestanas else {}
+    precio = AJUSTES.precio_por_imagen(calidad, modo=modo_imagen, **_con_referencias(plan_precio))
+    usd_imagen = float(precio["usd"])
     tarifas = COSTE.tarifas()
     usd_caracter = float(((tarifas.get("tts") or {}).get("usd_por_caracter")) or 0.0)
 
@@ -20676,7 +20729,6 @@ def _coste_previsto(ctx, pestanas, modo="pendientes"):
         if huecos > por_generar:
             por_generar, imagenes = huecos, max(imagenes, hechas + huecos)
             usd_imagenes = round(imagenes * usd_imagen, 3)
-    precio = AJUSTES.precio_por_imagen(calidad, modo=modo_imagen)
     ficha = {"imagenes": imagenes, "calidad": calidad,
              "usd_por_imagen": usd_imagen, "usd_imagenes": usd_imagenes,
              "precio_de": precio.get("fuente"),
@@ -20687,6 +20739,14 @@ def _coste_previsto(ctx, pestanas, modo="pendientes"):
              "usd_tts_por_generar": round(usd_tts_por_generar, 4), "modo": modo,
              "usd_total": round(usd_imagenes + usd_tts, 3),
              "planos": planos}
+    if por_generar and not hechas and not (assets.get("catalogo") or {}) and not assets.get("sin_personas"):
+        # AUN NO SE SABE QUIEN SALE: el reparto lo saca Claude dentro de la misma
+        # tanda, y con gente se pagan sus hojas y cada plano lleva mas adjuntas.
+        # Se dice hasta donde puede llegar, con dos personajes en cada plano
+        con_gente = AJUSTES.precio_por_imagen(calidad, modo=modo_imagen, referencias=4)["usd"]
+        hasta = round((por_generar + 2) * con_gente + usd_tts_por_generar, 3)
+        if hasta > ficha["usd_por_generar"]:
+            ficha["usd_con_personajes"] = hasta
     # LO QUE SIGUE EN OTRA CALIDAD: no entra en lo que cuesta esta tanda (no se
     # redibuja), viaja al lado para que la pantalla lo diga y lo pregunte
     if "video" in pestanas:
@@ -20709,7 +20769,7 @@ def _coste_previsto(ctx, pestanas, modo="pendientes"):
 def _hojas_de_reparto(ctx, rehara=frozenset()):
     """(personajes del reparto en el plan, cuantos ya tienen su hoja dibujada
     y la tanda no la va a volver a dibujar)."""
-    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    plan = _plan_para_el_precio(ctx)
     reparto = [(k, str(f.get("nombre") or k.split(":", 1)[-1]))
                for k, f in (plan.get("assets") or {}).items()
                if isinstance(f, dict) and f.get("tipo") == "reparto"]

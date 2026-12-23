@@ -11637,7 +11637,7 @@ async function rehacerSubtitulosLight() {
   }
 }
 
-async function lanzarTandaLight(tanda, modo, avisado) {
+async function lanzarTandaLight(tanda, modo, avisado, sinDibujar) {
   const v = APP.light.video;
   if (!v.pid) return;
   const pid = v.pid;
@@ -11654,19 +11654,19 @@ async function lanzarTandaLight(tanda, modo, avisado) {
     // lo tecleado en el último segundo entra en lo que se genera (y se paga)
     await guardarBloquesPendientesLight();
     if (v.pedido && v.pedido.pid === pid && v.pedido.reloj) await volcarEncargoLight(v.pedido);
-    await lanzarTandaLightYa(tanda, modo, v, pid);
+    await lanzarTandaLightYa(tanda, modo, v, pid, sinDibujar);
   } finally {
     delete LANZANDO_TANDA[pid];
     repintarBarra();
   }
 }
 
-async function lanzarTandaLightYa(tanda, modo, v, pid) {
+async function lanzarTandaLightYa(tanda, modo, v, pid, sinDibujar) {
   limpiarError(CLAVE_VIDEO_LIGHT);
   try {
     const datos = await pedir(`${API.proyecto(pid)}/generar`, {
       method: 'POST',
-      cuerpo: { tanda, modo: modo || 'pendientes' },
+      cuerpo: Object.assign({ tanda, modo: modo || 'pendientes' }, sinDibujar ? { sin_dibujar: true } : {}),
     });
     const tid = datos.trabajo_id || (datos.trabajo || {}).id;
     if (!tid) throw new Error('el servidor no ha devuelto ningún trabajo');
@@ -11989,7 +11989,9 @@ async function refrescarPlanLight(tanda, forzar, modo) {
   PLANES_LIGHT.ultima[clave] = Date.now();
   try {
     const plan = await pedir(`${API.proyecto(pid)}/generar?tanda=${tanda}`
-      + (guardado !== tanda ? `&modo=${encodeURIComponent(modo)}` : ''));
+      + (guardado !== tanda ? `&modo=${encodeURIComponent(modo)}` : '')
+      // montar es montar con lo que hay: las viejas viajan aparte, en `coste.viejas`
+      + (tanda === 'render' ? '&sin_dibujar=1' : ''));
     /* EL PLAN ES DEL VIDEO QUE LO PIDIO. Si mientras contestaba se abrio otro,
        guardarlo aqui le ponia a ese el precio y el aviso de calidad del de
        antes. */
@@ -11999,7 +12001,8 @@ async function refrescarPlanLight(tanda, forzar, modo) {
        bucle, porque esto se llama durante el pintado. */
     const huella = x => {
       const coste = (x || {}).coste || {};
-      return `${(x || {}).tareas}|${coste.usd_por_generar}|${(coste.otra_calidad || {}).imagenes || 0}`;
+      return `${(x || {}).tareas}|${coste.usd_por_generar}|${(coste.otra_calidad || {}).imagenes || 0}`
+        + `|${(coste.viejas || {}).imagenes || 0}|${((coste.viejas || {}).planos || []).map(x => x.id + x.motivo).join()}`;
     };
     const antes = huella(v.planes[guardado]);
     v.planes[guardado] = plan;
@@ -13859,6 +13862,22 @@ function accionDeLaVoz() {
 
 /* EL PASO DE LAS IMÁGENES, desde la voz (y desde el guion con la voz al día):
    generarlas, ponerlas al día o, si ya lo están, ir a mirarlas. */
+/* CAMBIAR IMÁGENES QUE YA ESTÁN SE PREGUNTA (23-12-2026): el botón es lo
+   primero que se ve y se pulsaba sin saber que no hacía falta. Lo que falta
+   por dibujar no pregunta: ahí no se pierde nada y el precio va en el botón. */
+function seguirRedibujando(n, usd) {
+  const v = viejasDelVideo();
+  if (!n || !v.n) return true;
+  return window.confirm(`${preguntaDeRedibujar(n, usd)} ¿Redibujar?`);
+}
+
+/* Lo que pasa si se redibuja, dicho igual en los dos sitios que lo preguntan. */
+function preguntaDeRedibujar(n, usd) {
+  return (n === 1 ? 'Se vuelve a dibujar 1 imagen' : `Se vuelven a dibujar ${n} imágenes`)
+    + ` (≈ ${usdCorto(usd)}): ${n === 1 ? 'la de ahora se cambia por otra' : 'las de ahora se cambian por otras'}. `
+    + 'No hace falta para montar: con las que ya tienes, el vídeo se monta gratis.';
+}
+
 function accionDeLasImagenes() {
   const v = APP.light.video;
   refrescarPlanLight('video');
@@ -13887,8 +13906,8 @@ function accionDeLasImagenes() {
        apagado y con el motivo. */
     const dibujando = COLA_IMG.pid === v.pid && (!!COLA_IMG.actual || COLA_IMG.cola.length > 0);
     return { plan, botones: [botonDeBarra(h('button', { onclick:
-      () => lanzarTandaLight('video') }, etiqueta + precio),
-      { disabled: dibujando,
+      () => { if (seguirRedibujando(n, usd)) lanzarTandaLight('video'); } }, etiqueta + precio),
+      { disabled: dibujando, secundario: viejasDelVideo().n > 0,
         ayuda: dibujando ? 'Se están dibujando las imágenes de tus notas, una detrás de otra. '
           + 'Cuando acaben, se pueden poner al día las demás.'
           : unirAyuda(ayudaDiapositivas(hayMp4Light(), true, quedaVideo), plan) })] };
@@ -14541,7 +14560,7 @@ function avisoImagenObsoleta(escena) {
   const v = videoAbierto();
   return h('div', { clase: 'aviso-obsoleta' },
     h('div', { clase: 'fila' },
-      h('span', { clase: 'pastilla obsoleto' }, 'Obsoleto'),
+      h('span', { clase: 'pastilla obsoleto' }, 'Por actualizar'),
       h('span', { clase: 'meta' }, escena.linea_cambiada ? 'este dibujo se hizo con otra línea «Visual:»' : 'este dibujo se hizo para otra frase'),
       h('span', { clase: 'crece' }),
       h('button', {
@@ -14845,6 +14864,9 @@ function vistaPreviaLight() {
     + 'todas juntas desde la barra de abajo.'));
   const otraCalidad = avisoOtraCalidadLight();
   if (otraCalidad) caja.appendChild(otraCalidad);
+  refrescarPlanLight('render');
+  const viejas = trabajoVideoLight() ? null : avisoImagenesViejas(true);
+  if (viejas) caja.appendChild(viejas);
 
   if (PREVIA.error) {
     caja.appendChild(cajaError(PREVIA.error));
@@ -15069,11 +15091,11 @@ function barraDeLasImagenes(mandos) {
   /* «MONTAR EL VÍDEO» SIGUE A MANO, como estaba en los mandos: al lado y en
      secundario cuando lo principal es otra cosa (con notas sin aplicar se
      puede pulsar y pregunta antes: notas del dueño, 24-10-2026). */
-  const montarAlLado = () => {
+  const montarAlLado = principal => {
     const boton = botonRenderizarLight();
     if (!boton) return [];
     const b = boton.tagName === 'BUTTON' ? boton : boton.querySelector('button');
-    if (b) b.className = 'secundario-barra';
+    if (b && !principal) b.className = 'secundario-barra';
     return [boton];
   };
   if (aplicar) {
@@ -15086,7 +15108,9 @@ function barraDeLasImagenes(mandos) {
   if (quedaTandaLight('video') === true) {
     const n = obsoletasConocidas();
     const accion = accionDeLasImagenes();
-    accion.botones = [...montarAlLado(), ...(accion.botones || [])];
+    // con solo imágenes viejas, lo principal es montar: redibujarlas no hace falta
+    const soloViejas = viejasDelVideo().n > 0;
+    accion.botones = soloViejas ? [...(accion.botones || []), ...montarAlLado(true)] : [...montarAlLado(), ...(accion.botones || [])];
     return barraDeAccion(Object.assign({}, accion, { encima: mandos,
         estado: { e: 'aviso', texto: n ? `${n} ${n === 1 ? 'imagen por actualizar' : 'imágenes por actualizar'}` : 'Imágenes por poner al día' } }));
   }
@@ -16119,9 +16143,8 @@ function confirmarMontarConNotas() {
   const delRevisor = notas.filter(x => x.autor === 'revisor').length;
   return window.confirm(`Quedan ${n} ${n === 1 ? 'nota' : 'notas'} sin aplicar`
     + (delRevisor ? ` (${delRevisor} del revisor de imágenes)` : '')
-    + '. Se monta el vídeo sin aplicarlas: las notas se quedan apuntadas y las '
-    + 'puedes aplicar después (si alguna imagen ha quedado vieja, antes te decimos '
-    + 'cuánto cuesta dibujarla). ¿Montar así?');
+    + '. Se monta el vídeo sin aplicarlas, gratis y con las imágenes de ahora: las '
+    + 'notas se quedan apuntadas y las puedes aplicar después. ¿Montar así?');
 }
 
 /* LAS FLECHAS DEL TECLADO. Pasar de escena es el gesto que se repite
@@ -16163,23 +16186,19 @@ function vistaVideoLight() {
      de «Obsoleto» abajo: se leía como «he regenerado y no cambia nada»
      (10-10-2026). */
   if (videoObsoletoLight() && !trabajoVideoLight()) {
-    /* Y SI MONTAR VA A DIBUJAR IMÁGENES (guion o voz cambiados), se dice con
-       su precio: el aviso empuja a pulsar, así que no puede callarse lo que se
-       paga. Sale del plan del servidor, la misma cifra que el botón. */
-    const coste = (((v.planes || {}).render || {}).coste) || {};
-    const porDibujar = Number(coste.imagenes_por_generar) || 0;
+    const porDibujar = Number(((((v.planes || {}).render || {}).coste) || {}).imagenes_por_generar) || 0;
     /* EN EL MÓVIL, UNA LÍNEA QUE SE ABRE (arreglos-crear-movil): la barra ya
        dice «Vídeo obsoleto» y este aviso, abierto, empujaba el reproductor
-       una pantalla abajo. El precio, si lo hay, va en la línea. */
+       una pantalla abajo. */
     caja.appendChild(avisoPlegable('video-obsoleto',
-      'Este vídeo es de ANTES de tus últimos cambios'
-        + (porDibujar ? ` · se dibujarán ${plural(porDibujar, 'imagen', 'imágenes')}, ≈ ${usdCorto(Number(coste.usd_por_generar) || 0)}` : ''),
-      'Este vídeo es de ANTES de tus últimos cambios (por ejemplo, imágenes rehechas '
-      + 'en «Imágenes»): lo que ves aquí todavía no los lleva. «Montar el vídeo», en la '
-      + 'barra de abajo, lo vuelve a montar con ellos.'
-      + (porDibujar ? ` Ojo: además se dibujarán ${plural(porDibujar, 'imagen', 'imágenes')} que han quedado `
-        + `viejas (≈ ${usdCorto(Number(coste.usd_por_generar) || 0)}).` : ' No se dibuja ninguna imagen.')));
+      'Este vídeo es de ANTES de tus últimos cambios',
+      'Este vídeo es de ANTES de tus últimos cambios: lo que ves aquí todavía no los lleva. '
+      + (porDibujar ? `Para montarlo falta dibujar ${plural(porDibujar, 'imagen', 'imágenes')}: «Montar el vídeo», en la barra `
+        + 'de abajo, te dice el precio y te pregunta antes.'
+        : '«Montar el vídeo», en la barra de abajo, lo pone al día con las imágenes que ya tienes: es gratis.')));
   }
+  const viejas = trabajoVideoLight() ? null : avisoImagenesViejas();
+  if (viejas) caja.appendChild(viejas);
 
   /* LAS TILDES ROTAS DE LOS SUBTÍTULOS («TÃº»): la voz de este vídeo llegó
      de Cartesia mal leída. Ya se enseña bien en pantalla, pero el MP4 lleva
@@ -16290,6 +16309,60 @@ function vistaVideoLight() {
   return caja;
 }
 
+/* LAS IMÁGENES VIEJAS, EN SU SITIO: UN AVISO QUE SE PUEDE CERRAR (23-12-2026).
+   El dueño: «veo ese mensaje y lo más seguro es que sí le daría para rehacer,
+   y posiblemente con eso esté empeorando o dañando cosas». Antes iba pegado a
+   «Montar el vídeo», que las redibujaba. Ahora montar es siempre gratis con lo
+   que hay, y esto dice cuáles son, POR QUÉ salen viejas, que no hace falta
+   hacer nada, y deja cerrarlo dándolas por buenas. */
+function viejasDelVideo() {
+  const v = videoAbierto();
+  const viejas = ((((v.planes || {}).render || {}).coste) || {}).viejas || {};
+  return { n: Number(viejas.imagenes) || 0, usd: Number(viejas.usd) || 0, planos: viejas.planos || [] };
+}
+
+function avisoImagenesViejas(enImagenes) {
+  const { n, usd, planos } = viejasDelVideo();
+  if (!n) return null;
+  const motivos = {};
+  planos.forEach(x => { (motivos[x.motivo] = motivos[x.motivo] || []).push(x.id); });
+  const buenas = planos.filter(x => !x.nota).length;
+  const una = n === 1;
+  const cuerpo = h('div', { clase: 'imagenes-viejas' },
+    h('div', {}, h('b', {}, una ? 'Hay 1 imagen que salió antes de tus últimos cambios. ' : `Hay ${n} imágenes que salieron antes de tus últimos cambios. `),
+      'No tienes que hacer nada: el vídeo se monta gratis con ', una ? 'ella.' : 'ellas.'),
+    h('ul', {}, Object.keys(motivos).map(m => h('li', {},
+      h('span', {}, `${motivos[m].slice(0, 12).join(', ')}${motivos[m].length > 12 ? ` y ${motivos[m].length - 12} más` : ''}: `), m))),
+    h('div', { clase: 'fila' },
+      buenas ? conAyuda('Se quedan como están y este aviso se va. No se paga nada ni se vuelve a montar.',
+        h('button', { clase: 'mini', onclick: () => darPorBuenas() }, una ? 'Darla por buena' : 'Darlas por buenas')) : null,
+      enImagenes ? null : h('button', { clase: 'mini fantasma', onclick: () => irAPasoDelCarril('imagenes') }, 'Verlas'),
+      conAyuda('Dibuja otra vez solo esas imágenes y monta el vídeo. Las de ahora se cambian por otras. Se pregunta antes.',
+        h('button', { clase: 'mini fantasma', onclick: () => montarElVideoLight(true, true) },
+          `Redibujar${una ? 'la' : 'las'} y montar · ≈ ${usdCorto(usd)}`))));
+  return avisoPlegable('imagenes-viejas',
+    `${una ? '1 imagen salió' : `${n} imágenes salieron`} antes de tus cambios · no hace falta hacer nada`, cuerpo);
+}
+
+async function darPorBuenas() {
+  const v = videoAbierto();
+  const pid = v.pid;
+  if (v.dandoPorBuenas) return;
+  v.dandoPorBuenas = true;
+  try {
+    const r = await pedir(`${API.proyecto(pid)}/imagenes/dar-por-buenas`, { method: 'POST', cuerpo: {} });
+    const n = (r.planos || []).length, m = (r.con_nota || []).length;
+    toast(`${plural(n, 'imagen dada', 'imágenes dadas')} por buena${n === 1 ? '' : 's'}: no se redibuja nada`
+      + (m ? `. ${m === 1 ? 'Una se queda' : `${m} se quedan`} porque ${m === 1 ? 'tiene' : 'tienen'} una nota tuya sin aplicar` : ''));
+    if (videoAbierto().pid === pid) {
+      await refrescarFichasLight();
+      await Promise.all([refrescarPlanLight('render', true), refrescarPlanLight('video', true)]);
+      pintarLight();
+    }
+  } catch (err) { toast(err.message, true); }
+  v.dandoPorBuenas = false;
+}
+
 /* LA BARRA DEL VÍDEO (rediseño de Crear): aplicar las notas del vídeo,
    montarlo (con los cambios del montaje o porque quedó viejo) o, con todo al
    día, mandarlo a Publicar.
@@ -16323,28 +16396,20 @@ function barraDelVideo() {
       botones: [...(montar ? [montar] : []), botonAplicarRepaso()] });
   }
   const cambios = cambiosDelMontaje();
-  const coste = ((((v.planes || {}).render) || {}).coste) || {};
-  const porDibujar = Number(coste.imagenes_por_generar) || 0;
   // el de la tanda: nada mientras no llega el plan (no se promete «gratis»)
   const precio = precioDeMontarLight();
   const ocupado = !!(cambios.est && (cambios.est.aplicando || cambios.est.montandoAnimo));
-  /* CON MP4 Y CAMBIOS DEL MONTAJE: aplicarlos, gratis siempre. Si además hay
-     imágenes viejas, montar con ellas es OTRO botón, con su precio y su
-     pregunta. Sin MP4 no se mira esto: el botón de abajo monta el vídeo con
-     los cambios dentro (antes, con solo el ánimo pedido, montaba la música y
-     no el vídeo). */
+  /* CON MP4 Y CAMBIOS DEL MONTAJE: aplicarlos, gratis siempre. Las imágenes
+     viejas no van aquí: tienen su aviso, con su precio (`avisoImagenesViejas`).
+     Sin MP4 no se mira esto: el botón de abajo monta el vídeo con los cambios
+     dentro (antes, con solo el ánimo pedido, montaba la música y no el
+     vídeo). */
   if (cambios.hay && hayMp4Light()) {
     const botones = [];
-    if (porDibujar) {
-      botones.push(botonDeBarra(h('button', { onclick: () => montarElVideoLight(true) }, `Montar el vídeo${precio}`), {
-        secundario: true, disabled: ocupado || !v.audio,
-        ayuda: unirAyuda(`Dibuja antes ${porDibujar} ${porDibujar === 1 ? 'imagen que ha quedado vieja' : 'imágenes que han quedado viejas'} `
-          + '(se paga, y se pregunta antes) y monta el vídeo con todo, también los cambios del montaje.', plan) }));
-    }
     botones.push(botonDeBarra(h('button', { onclick: () => montarCambiosDelMontaje() }, `${textoMontarCambios(cambios)} · gratis`), {
       disabled: ocupado,
       ayuda: 'Monta el vídeo una sola vez con todo lo cambiado en los ajustes del montaje. '
-        + 'Ninguna imagen: gratis.' + (porDibujar ? ' Las imágenes viejas se quedan como están.' : '') }));
+        + 'Ninguna imagen: gratis.' + (viejasDelVideo().n ? ' Las imágenes viejas se quedan como están.' : '') }));
     return barraDeAccion({ estado: { e: 'aviso', texto: `${cambios.n ? `${cambios.n} ${cambios.n === 1 ? 'cambio' : 'cambios'}` : 'Cambios'} del montaje sin aplicar` },
       plan: 'vuelve a mezclar o a montar, sin dibujar ninguna imagen', botones });
   }
@@ -22722,7 +22787,7 @@ async function montarCambiosDelMontaje() {
 }
 
 /* LO QUE CUESTA MONTAR EL VÍDEO POR LA TANDA ('render', pendientes), para el
-   texto del botón: « · ≈ 0,40 $» si dibuja imágenes viejas, « · gratis» si no,
+   texto del botón: « · ≈ 0,40 $» si FALTA alguna por dibujar, « · gratis» si no,
    y NADA mientras no ha llegado el plan (no se promete gratis sin saberlo). */
 function precioDeMontarLight() {
   const plan = (APP.light.video.planes || {}).render;
@@ -22739,13 +22804,15 @@ function precioDeMontarCambios() {
 }
 
 /* MONTAR EL VÍDEO POR LA TANDA ('render', pendientes): el primer montaje, o
-   el de un vídeo que ha quedado viejo. Si por el camino hay que DIBUJAR
-   imágenes viejas, se dice cuántas y cuánto y se pregunta: este botón no paga
-   en silencio. El plan se pide de nuevo antes de decidir (el de la pantalla
-   puede tener unos segundos). Con `conAnimo` lleva dentro el ánimo pedido, si
-   lo hay (se monta antes su banda): lo piden los botones que montan «con los
-   cambios»; el de Imágenes no, y el ánimo sigue pendiente. */
-async function montarElVideoLight(conAnimo) {
+   el de un vídeo que ha quedado viejo. GRATIS CON LAS IMÁGENES QUE HAY, aunque
+   alguna sea de antes de un cambio (`sin_dibujar`, 23-12-2026). Solo se paga si
+   FALTA alguna por dibujar o si se pide redibujar las viejas (`conViejas`), y
+   entonces se dice cuántas y cuánto y se pregunta. El plan se pide de nuevo
+   antes de decidir (el de la pantalla puede tener unos segundos). Con
+   `conAnimo` lleva dentro el ánimo pedido, si lo hay (se monta antes su banda):
+   lo piden los botones que montan «con los cambios»; el de Imágenes no, y el
+   ánimo sigue pendiente. */
+async function montarElVideoLight(conAnimo, conViejas) {
   const v = APP.light.video;
   const pid = v.pid;
   if (!pid || MONTANDO_LIGHT[pid] || trabajoVideoLight()) return;
@@ -22757,19 +22824,22 @@ async function montarElVideoLight(conAnimo) {
     const plan = (v.planes || {}).render;
     if (!plan) { toast('No se ha podido saber qué cuesta montarlo: vuelve a probar en un momento', true); return; }
     const coste = plan.coste || {};
-    const n = Number(coste.imagenes_por_generar) || 0;
-    if (n && !window.confirm(`Para montar el vídeo hay que dibujar antes ${n} `
-      + `${n === 1 ? 'imagen que ha quedado vieja' : 'imágenes que han quedado viejas'}: `
+    const viejas = viejasDelVideo();
+    const faltan = Number(coste.imagenes_por_generar) || 0;
+    if (conViejas && !faltan && !viejas.n) { toast('Ya no queda ninguna imagen por actualizar'); return; }
+    if (faltan && !window.confirm(`Para montar el vídeo hay que dibujar antes ${plural(faltan, 'imagen', 'imágenes')}: `
       + `≈ ${usdCorto(Number(coste.usd_por_generar) || 0)}. ¿Seguir?`)) return;
+    if (!faltan && conViejas && !window.confirm(`${preguntaDeRedibujar(viejas.n, viejas.usd)} ¿Redibujar y montar?`)) return;
+    const lanzar = () => lanzarTandaLight('render', 'pendientes', false, !faltan && !conViejas);
     const modo = { tipo: 'video', pid, diferir: true };
     const est = estadoAjustes(modo);
     if (conAnimo && est.animoPedido && !est.montandoAnimo) {
       await montarAnimoPedido(modo, est, async () => {
-        if (videoAbierto().pid === pid && !trabajoVideoLight()) await lanzarTandaLight('render', 'pendientes');
+        if (videoAbierto().pid === pid && !trabajoVideoLight()) await lanzar();
       });
       return;
     }
-    await lanzarTandaLight('render', 'pendientes');
+    await lanzar();
   } finally {
     delete MONTANDO_LIGHT[pid];
     repintarBarra();
@@ -27586,7 +27656,7 @@ function loQueTeNecesita() {
   const c = PUB.cola || {};
   const deHoy = (c.de_hoy || []).concat((c.esperan_ok || []).filter(e => !(c.de_hoy || []).some(x => x.id === e.id)));
   return { filas: deHoy.concat((c.fallidos || []).filter(e => !deHoy.some(x => x.id === e.id))),
-    listos: (c.listos || []).filter(quedaPorPublicar) };
+    listos: (c.listos || []).filter(sinPublicar) };
 }
 
 function tarjetaInicioSaludo() {
@@ -27616,6 +27686,7 @@ function tarjetaInicioCifras() {
   const c = PUB.cola || {};
   const r = INI.resumen;
   const prog = programadosDeLaSemana();
+  const porPublicar = loQueTeNecesita().listos;
   const vistas = (INI.vistas7 || []).reduce((suma, p) => suma + (Number((p.metricas || {}).vistas) || 0), 0);
   const cifra = (que, valor, cambio, clase) => h('div', { clase: `cifra-inicio ${clase || ''}` },
     h('span', { clase: 'meta' }, que), h('b', {}, valor), h('span', { clase: 'cambio' }, cambio));
@@ -27625,8 +27696,8 @@ function tarjetaInicioCifras() {
       prog.length ? `el próximo, ${cuandoLegible(prog[0].cuando)}` : 'esta semana'),
     cifra('Vistas 7 días', INI.vistas7 ? numeroCorto(vistas) : '…',
       INI.vistas7 ? (INI.vistas7.length ? `${plural(INI.vistas7.length, 'publicación', 'publicaciones')} con cifras` : 'sin cifras todavía') : ''),
-    cifra('Para publicar', PUB.cola ? String((c.listos || []).filter(quedaPorPublicar).length) : '…',
-      (c.listos || [])[0] ? recortar(c.listos[0].nombre || c.listos[0].pid, 40) : 'nada pendiente'));
+    cifra('Para publicar', PUB.cola ? String(porPublicar.length) : '…',
+      porPublicar[0] ? recortar(porPublicar[0].nombre || porPublicar[0].pid, 40) : 'nada pendiente'));
 }
 
 function tarjetaInicioNecesitan() {
@@ -28332,6 +28403,13 @@ function estadoDeListo(v) {
   const elegidas = (v.redes_elegidas || []).length ? v.redes_elegidas : Object.keys(v.envios || {});
   const todas = elegidas.every(r => ['publicado', 'a_mano'].includes((v.envios || {})[r]));
   return todas ? 'publicado' : 'medias';
+}
+
+/* Lo que espera a que TÚ lo publiques: ni lo programado (ya sale solo) ni lo
+   que falló (sale aparte, con su arreglo). Lo cuentan igual «Te necesitan» y
+   «Para publicar» del Inicio: cada una decía un número. */
+function sinPublicar(v) {
+  return !v.ilegible && ['sin', 'medias'].includes(estadoDeListo(v));
 }
 
 /* Lo que cuenta «Por publicar» (E8b): antes sumaba también lo publicado en todas. */

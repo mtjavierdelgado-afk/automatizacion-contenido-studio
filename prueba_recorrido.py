@@ -3409,7 +3409,8 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
     han quedado viejas y un ajuste del montaje cambiado, «Montar el vídeo con 1
     cambio · gratis» del Encargo lanzaba la tanda del vídeo, que las redibuja
     y se paga, sin preguntar. Ahora aplica (`POST /montaje/aplicar`, ni una
-    imagen) y montar con las imágenes viejas es otro botón con su precio, que
+    imagen). Y desde el 23-12-2026 montar es gratis SIEMPRE con las imágenes
+    que hay: redibujar las viejas es un botón de su aviso, con su precio, que
     pregunta antes. Aquí no se lanza nada de verdad: las dos peticiones se
     cortan y el plan de la tanda dice que hay 3 imágenes por dibujar."""
     pid, api = datos["video"], datos["api"]
@@ -3420,8 +3421,12 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
     pedidas = []
     falso = {"animo": ""}
     plan_viejo = {"tareas": 3, "segundos": 120, "coste": {
-        "imagenes": 3, "imagenes_por_generar": 3, "imagenes_hechas": 0,
-        "usd_por_generar": 0.25, "usd_total": 0.25}}
+        "imagenes": 0, "imagenes_por_generar": 0, "imagenes_hechas": 0, "faltan": 0,
+        "usd_por_generar": 0, "usd_total": 0,
+        "viejas": {"imagenes": 3, "usd": 0.25, "planos": [
+            {"id": "S001", "motivo": "la voz dice ahora otra frase", "nota": False},
+            {"id": "S002", "motivo": "la voz dice ahora otra frase", "nota": False},
+            {"id": "S003", "motivo": "tiene una nota sin aplicar", "nota": True}]}}}
 
     def al_pedir(ruta):
         req = ruta.request
@@ -3469,11 +3474,15 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
         pg.js("await refrescarPlanLight('render', true); repintarBarra();")
         pg.p.wait_for_timeout(600)
         ok(pg.visible(".barra-accion button", "Montar el vídeo con 1 cambio · gratis")
-           and pg.visible(".barra-accion button", "Montar el vídeo · ≈ 0,25 $"),
-           "en Vídeo: aplicar los cambios (gratis) y, aparte, montar con las imágenes viejas con su precio")
+           and not pg.visible(".barra-accion button", "≈"),
+           "en Vídeo, la barra solo ofrece montar los cambios, gratis")
+        ok(pg.visible(".imagenes-viejas", "No tienes que hacer nada")
+           and pg.visible(".imagenes-viejas", "S001, S002")
+           and pg.visible(".imagenes-viejas button", "Darlas por buenas"),
+           "las imágenes viejas van en su aviso: cuáles, por qué, que no hace falta nada y «Darlas por buenas»")
         pg.aceptar = False
         antes = len(pg.dialogos)
-        pg.pulsar(".barra-accion button", "Montar el vídeo · ≈")
+        pg.pulsar(".imagenes-viejas button", "Redibujarlas y montar · ≈ 0,25 $")
         pg.p.wait_for_timeout(1500)
         ok(len(pg.dialogos) > antes and "3 imágenes" in pg.dialogos[-1],
            f"el de pago pregunta antes, con cuántas imágenes y su precio ({pg.dialogos[antes:]})")
@@ -3481,8 +3490,8 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
            f"y diciendo que no, no lanza nada ({pedidas})")
         pg.aceptar = True
         # (6) SIN MP4 Y CON SOLO EL ÁNIMO PEDIDO: el botón monta el VÍDEO, con
-        # el ánimo dentro (antes montaba la música y ahí se quedaba), y como
-        # hay imágenes viejas, pregunta antes
+        # el ánimo dentro (antes montaba la música y ahí se quedaba), gratis
+        # con las imágenes que hay y sin preguntar
         _r, hechos = api.get(f"/api/trabajos?proyecto={pid}")
         falso["animo"] = next((t.get("id") for t in hechos.get("trabajos") or []
                                if t.get("estado") == "listo"), "")
@@ -3492,15 +3501,15 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
               " v.fichas.render = Object.assign({}, v.fichas.render, { salidas: {} });"
               " v.vista = 'video'; pintarLight(); await refrescarPlanLight('render', true); repintarBarra();")
         pg.p.wait_for_timeout(800)
-        ok(pg.visible(".barra-accion button", "Montar el vídeo · ≈ 0,25 $")
+        ok(pg.visible(".barra-accion button", "Montar el vídeo · gratis")
            and not pg.visible(".barra-accion button", "Montar el vídeo con"),
-           "sin MP4 y con el ánimo pedido, la barra ofrece montar el vídeo, con su precio")
+           "sin MP4 y con el ánimo pedido, la barra ofrece montar el vídeo, gratis")
         antes = len(pg.dialogos)
-        pg.pulsar(".barra-accion button", "Montar el vídeo · ≈")
+        pg.pulsar(".barra-accion button", "Montar el vídeo · gratis")
         pg.p.wait_for_timeout(4000)
-        ok(len(pg.dialogos) > antes, "pregunta antes (hay imágenes viejas que dibujar)")
+        ok(len(pg.dialogos) == antes, "no pregunta nada: no paga nada")
         ok(any("/musica/animo" in u for u, _d in pedidas)
-           and any("/generar" in u and '"render"' in d for u, d in pedidas),
+           and any("/generar" in u and '"render"' in d and "sin_dibujar" in d for u, d in pedidas),
            f"y monta la música con el ánimo y DESPUÉS el vídeo ({[u.rsplit('/', 2)[-2:] for u, _d in pedidas]})")
         # el 409 de mentira de arriba se apunta en la consola como cualquier
         # tanda que no se puede lanzar: ese no es un fallo de la pantalla

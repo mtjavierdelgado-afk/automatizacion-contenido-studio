@@ -507,7 +507,7 @@ cada palabra se ilumina al sonar y pulsar una salta ahí.
 
 ## Imágenes
 
-Un plano por cada trozo del guion. Arriba, **la tira de planos** (⚠ obsoleta,
+Un plano por cada trozo del guion. Arriba, **la tira de planos** (⚠ por actualizar,
 📝 con nota, ✓ revisada): pulsa uno para ir a él. Debajo de la imagen, **Lo
 que dice la voz** y **⬇ Descargar** / **⬇ Descargar todas**; **🎬 Esta imagen**
 (su movimiento y su 2.5D, gratis) y la nota: escribe qué le cambiarías y pulsa
@@ -566,6 +566,13 @@ del guion**.
 **Una imagen rehecha no entra en el MP4 hasta volver a montarlo**: el carril
 marca el Vídeo y la barra ofrece **Montar el vídeo · gratis**.
 
+**Imágenes que salieron antes de tus cambios.** Si después de dibujar cambias la
+voz, un rótulo o una línea «Visual:», sale un aviso con cuáles son y por qué.
+**No tienes que hacer nada**: el vídeo se monta gratis con ellas. **Darlas por
+buenas** cierra el aviso sin pagar ni volver a montar (las que tienen una nota
+tuya sin aplicar se quedan en la lista). **Redibujarlas** se paga, cambia esas
+imágenes por otras y pregunta antes con el precio.
+
 **Si OpenAI la rechaza** (su filtro no dibuja marcas, logos ni personajes con
 derechos):
 
@@ -588,15 +595,17 @@ redibujarla con el texto dentro, y se paga al aplicarla.
 ## Vídeo
 
 - **Montar el vídeo** (barra) junta imágenes, voz, subtítulos, música y
-  efectos en el MP4, sin pagar imágenes ya hechas.
+  efectos en el MP4. **Es gratis siempre que todas las imágenes estén hechas**,
+  aunque alguna sea de antes de un cambio. Solo se paga, y te pregunta antes,
+  si falta alguna por dibujar.
 - **Ajustes del montaje**: 🎵 Música, 💬 Subtítulos, 🏷️ Logo, ✨ Efectos y
   🎬 Movimiento y efectos. **Es el mismo panel que en el Encargo, y se comporta
   igual en los dos sitios: tocar un ajuste lo guarda pero NO monta nada.** La
   fila dice «· sin aplicar todavía», sale la franja **Hay N cambios del montaje
   sin aplicar**, y solo el botón de la barra **Montar el vídeo con N cambios ·
   gratis** los monta, todos de una vez (si solo cambió la mezcla, en segundos).
-  Ese botón no dibuja ninguna imagen: si hay imágenes viejas, al lado sale
-  **Montar el vídeo · ≈ X**, que las dibuja y pregunta antes. Lo cambiado y sin
+  Ese botón no dibuja ninguna imagen: las viejas tienen su propio aviso (ver
+  «Imágenes que salieron antes de tus cambios»). Lo cambiado y sin
   montar se queda apuntado aunque salgas o recargues la página.
   En un vídeo nuevo, lo que elijas va al borrador y entra en el primer montaje.
   - **Música**: cuánto se oye (Suave, Normal, Alta) y su ajuste fino, elegir un
@@ -1119,6 +1128,23 @@ botón («Subir y convertir», «Pedir a Claude», «Escribir desde mis resultad
 «Convertir con Claude» o «Guardar en la Parrilla») y lo que gasta. Escribir
 guiones va con tu suscripción de Claude: no cuesta dinero aparte (salvo con clave
 de API de Claude, ver «Lo que cuesta dinero y lo que no»).
+
+**Lo que el Studio entiende en un guion:**
+
+- **La voz de cada escena**: «Voz:», «- Voz:», «Voz en off:» o «Locución:». Y las
+  escenas como «ESCENA 2», «ESC. 2», «Escena #2» o «ESCENA DOS».
+- **Lo que no se lee en voz alta**: «Música: …», «Nota: …» y «(pausa de 1
+  segundo)». Te dice qué líneas no ha usado; si alguna es locución, ponla dentro
+  de las comillas de «Voz:».
+- **«Diagramas:»** en la cabecera: ninguna, solo_si_lo_pide, equilibrada o
+  didactica. Sin la línea, manda el estilo.
+- **«Texto en pantalla:»** es una indicación, no se pone solo: los rótulos se
+  eligen en el vídeo.
+- **«Uso: exacto»** no cambia ni una palabra. Si el texto no cabe en la duración
+  que pides, te lo dice antes de empezar y te propone otra.
+- **Precios y medidas**: «S/ 1,200», «US$ 350» o «5 °C» se dicen con palabras en
+  la voz; en los subtítulos sale lo que escribiste.
+- **Si añades un guion con un código que ya existe**, te pregunta antes.
 
 ### Conversar con Claude
 

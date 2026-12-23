@@ -8666,17 +8666,92 @@ def aceptar_imagen_obsoleta(pid: str, sid: str):
                    if str(e.get("id") or "") == sid), None)
     if not escena:
         raise ErrorApi(404, f"no hay ningún plano {sid} en este vídeo")
+    if not _apuntar_que_vale(ctx, version, escena):
+        raise ErrorApi(404, f"{sid} no tiene ficha de imagen")
+    # Y TAMPOCO SE OFRECE REDIBUJARLO: quitaba la tarjeta, pero la tanda
+    # siguiente lo volvia a pagar igual (23-12-2026)
+    with _cerrojo_de_cadena(ctx.id), _COLA_LOCK:
+        if not _cola_dibujando(ctx) and not _trabajo_que_toca(ctx, _PASOS_CON_IMAGENES) \
+                and any(v["id"] == sid and not v["nota"] for v in _viejas_con_motivo(ctx)):
+            _sellar_como_buenas(ctx, [sid])
+    return {"ok": True, "id": sid}
+
+
+#: Los pasos que llevan las imagenes dentro.
+_PASOS_CON_IMAGENES = ("assets", "callouts", "render")
+
+
+def _apuntar_que_vale(ctx, version, escena):
+    """Escribe en la ficha del dibujo contra QUE texto (y que linea «Visual:»)
+    se acepto. -> bool (False si no hay ficha)"""
     ruta = os.path.join(ctx.proyecto.ruta_paso("assets", version),
-                        "escenas", f"{sid}.json")
+                        "escenas", f"{escena['id']}.json")
     ficha = PASOS_MODULOS.medios.leer_json(ruta, {}) or {}
     if not ficha:
-        raise ErrorApi(404, f"{sid} no tiene ficha de imagen")
+        return False
     ficha["vale_para"] = escena.get("narracion") or ""
     if (escena.get("linea_gv") or {}).get("visual"):
         ficha["vale_linea"] = escena["linea_gv"]["visual"]
     ficha["obsoleta"] = False
     PASOS_MODULOS.medios.escribir_json(ruta, ficha)
-    return {"ok": True, "id": sid}
+    return True
+
+
+@app.post("/api/proyectos/{pid}/imagenes/dar-por-buenas")
+def dar_por_buenas(pid: str, cuerpo: dict = Body(default=None)):
+    """{planos?: ["S001", ..]} -> {ok, planos, con_nota}. Ni una imagen.
+
+    «Estas imagenes viejas me valen» (23-12-2026): se vuelven a sellar con lo
+    de ahora para que nadie las ofrezca redibujar. Sin `planos`, todas las que
+    la pantalla dice que estan viejas. Las que tienen una nota sin aplicar se
+    quedan fuera: esa nota pide justo un dibujo nuevo.
+
+    Lo que ya estaba montado con ellas SIGUE montado: el sello de los rotulos y
+    del montaje lleva dentro el de la imagen, asi que se mueve a la vez."""
+    ctx = contexto(pid)
+    version = ctx.proyecto.version_activa("assets")
+    if not version:
+        raise ErrorApi(409, "todavía no hay imágenes de este vídeo")
+    pedidos = _cuerpo(cuerpo).get("planos")
+    if pedidos is not None and (not isinstance(pedidos, list)
+                                or not all(isinstance(x, str) for x in pedidos)):
+        raise ErrorApi(400, "'planos' tiene que ser una lista de planos")
+    with _cerrojo_de_cadena(ctx.id), _COLA_LOCK:
+        if _cola_dibujando(ctx) or _trabajo_que_toca(ctx, _PASOS_CON_IMAGENES):
+            raise ErrorApi(409, "este vídeo se está generando: espera a que termine")
+        viejas = [v for v in _viejas_con_motivo(ctx)
+                  if pedidos is None or v["id"] in set(pedidos)]
+        con_nota = [v["id"] for v in viejas if v["nota"]]
+        buenas = [v["id"] for v in viejas if not v["nota"]]
+        if buenas:
+            plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+            por_id = {str(e.get("id")): e for e in plan.get("escenas") or []}
+            for sid in buenas:
+                _apuntar_que_vale(ctx, version, por_id[sid])
+            _sellar_como_buenas(ctx, buenas)
+            ctx.bitacora.anotar("imagenes_dadas_por_buenas", "assets", {"planos": buenas})
+    return {"ok": True, "planos": buenas, "con_nota": con_nota}
+
+
+def _sellar_como_buenas(ctx, planos):
+    """Vuelve a sellar esos planos en `assets` y, en los rotulos y el montaje,
+    lo que ya estaba al dia ANTES: aceptar una imagen no puede dejar por montar
+    un video que ya la lleva."""
+    unidades = {f"escena:{s}" for s in planos}
+    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    unidades |= set(_con_sus_continuaciones(sorted(unidades), plan))
+    abajo = {}
+    for paso in ("callouts", "render"):
+        if ctx.proyecto.version_activa(paso):
+            sucias = set(ctx.estado.unidades_obsoletas(paso))
+            abajo[paso] = (ctx.estado.al_dia(paso),
+                           [u for u in ctx.estado.unidades_declaradas(paso) if u not in sucias])
+    motivo = "sus imágenes se dieron por buenas"
+    ctx.estado.adoptar("assets", unidades=sorted(unidades), motivo=motivo,
+                       quien="pantalla", sellar_paso=False)
+    for paso, (al_dia, frescas) in abajo.items():
+        ctx.estado.adoptar(paso, unidades=frescas, motivo=motivo,
+                           quien="pantalla", sellar_paso=al_dia)
 
 
 # ------------------------------------------------ QUITAR UNA IMAGEN (unir-planos)
@@ -12347,6 +12422,9 @@ def aplicar_montaje(pid: str):
     with _CERROJO_MONTAJE:
         if _trabajo_que_toca(ctx, ("callouts", "render")):
             raise ErrorApi(409, "el vídeo ya se está montando")
+        cortar = ctx.estado.entradas_movidas("assets")
+        if cortar and _trabajo_que_toca(ctx, "assets"):
+            raise ErrorApi(409, "se están dibujando imágenes de este vídeo: móntalo cuando terminen")
         marca = _montaje_pendiente(ctx)
         solo_mezcla = _solo_falta_mezclar(ctx) or bool(
             marca and marca.get("mezcla") and ctx.estado.al_dia("render")
@@ -12361,7 +12439,7 @@ def aplicar_montaje(pid: str):
                       else ["callouts", "render"])
             trabajo_id = ctx.gestor.lanzar("montaje", _correr_rehacer_montaje, ctx,
                                            tareas, solo_mezcla, paso="render",
-                                           toca=["callouts", "render"])
+                                           toca=["callouts", "render"] + (["assets"] if cortar else []))
             _registrar_trabajo(trabajo_id, ctx.id)
         _olvidar_montaje_pendiente(ctx)
     return {"trabajo_id": trabajo_id, "trabajo": ctx.gestor.estado(trabajo_id),
@@ -13146,7 +13224,12 @@ def _rasterizar_vista(svg, sid, W, H):
 
 
 def _correr_rehacer_montaje(avisar, ctx, tareas, solo_montar=False):
-    """Rehace lo que se pida del montaje (rotulos, banda sonora, MP4). Gratis."""
+    """Rehace lo que se pida del montaje (rotulos, banda sonora, MP4). Gratis.
+
+    Con una voz regrabada, antes se vuelve a cortar (tambien gratis): las capas
+    se montaban sobre el corte de antes y las imagenes caian fuera de sitio."""
+    if "callouts" in tareas:
+        _cortar_sin_dibujar(avisar, ctx)
     _regenerar_tras_repaso(avisar, ctx, tareas, "pendientes", solo_montar)
     return {"tareas": tareas}
 
@@ -19529,6 +19612,14 @@ TANDAS_LIGHT = [
 TANDAS_LIGHT_POR_ID = {t["id"]: t for t in TANDAS_LIGHT}
 
 
+#: MONTAR CON LO QUE HAY (23-12-2026). Lo que la tanda del MP4 NO corre cuando
+#: se le pide `sin_dibujar`: todo lo que sirve para dibujar. Queda ponerse al
+#: dia con la voz (volver a cortar, `_cortar_sin_dibujar`), las capas y el
+#: montaje: gratis siempre, aunque haya imagenes viejas.
+SIN_DIBUJAR = frozenset({"escenarios", "guia_estilo", "corte", "plan_cartelas",
+                         "direccion", "piezas", "assets"})
+
+
 def _sin_de_la_tanda(datos):
     """Las tareas que esta tanda NO corre, aunque la receta las de por puestas.
 
@@ -19542,7 +19633,8 @@ def _sin_de_la_tanda(datos):
     """
     ficha = TANDAS_LIGHT_POR_ID.get(
         str((datos or {}).get("tanda") or "").strip().lower()) or {}
-    return set(ficha.get("sin") or ())
+    return set(ficha.get("sin") or ()) | (
+        set(SIN_DIBUJAR) if (datos or {}).get("sin_dibujar") else set())
 
 
 # ------------------------------------------------- lo que lleva cada video
@@ -20599,14 +20691,111 @@ def _plan_de_generacion(ctx, pestanas, modo="pendientes", datos=None):
                           ctx, pestana,
                           [{"id": t["id"]} for t in pendientes])})
         total += segundos
+    coste = _coste_previsto(ctx, pestanas, modo)
+    if (datos or {}).get("sin_dibujar"):
+        coste = _coste_sin_dibujar(ctx, coste)
     return {
         "pestanas": list(pestanas), "modo": modo,
         "fases": fases,
         "segundos": round(total, 1),
         "tareas": sum(len(f["pendientes"]) for f in fases),
-        "coste": _coste_previsto(ctx, pestanas, modo),
+        "coste": coste,
         "impedimentos": [i for f in fases for i in f["impedimentos"]],
     }
+
+
+def _planos_sin_su_imagen(ctx):
+    """Los planos del corte de ahora que no tienen fichero. -> (pagan, libres)
+
+    `libres` son la segunda mitad de un plano largo: copia la primera, no se
+    paga. Sin ella en disco no se puede montar, y con ella hecha se arregla
+    sola (`_cortar_sin_dibujar`)."""
+    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    carpetas = [os.path.join(c, "escenas") for c in _carpetas_de_assets(ctx)]
+    pagan, libres = [], []
+    for escena in plan.get("escenas") or []:
+        if PASOS_MODULOS.cartelas.sin_imagen(escena):
+            continue
+        if any(os.path.exists(os.path.join(c, f"{escena['id']}.png")) for c in carpetas):
+            continue
+        (libres if escena.get("sigue_a") else pagan).append(str(escena["id"]))
+    return pagan, libres
+
+
+def _viejas_con_motivo(ctx):
+    """Los planos con imagen que una tanda normal volveria a dibujar (y a
+    pagar), y POR QUE salen viejos. -> [{id, motivo, nota}]
+
+    Se dice el motivo porque casi siempre la imagen vale: lo mas corriente es
+    que haya cambiado el rotulo que va encima (C6M01, 23-12-2026: diez imagenes
+    buenas «viejas» solo por eso)."""
+    rehara = _unidades_que_rehara(ctx)
+    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    sin_imagen = set(_planos_sin_su_imagen(ctx)[0])
+    con_nota = {str(n["plano"]) for n in _notas_de_imagenes(ctx)}
+    salida = []
+    for escena in _escenas_que_pagan(plan):
+        sid = str(escena["id"])
+        if f"escena:{sid}" not in rehara or sid in sin_imagen:
+            continue
+        vieja = _obsolescencia(ctx, escena)
+        if sid in con_nota:
+            motivo = "tiene una nota sin aplicar"
+        elif vieja.get("linea_cambiada"):
+            motivo = "cambió su línea «Visual:»"
+        elif vieja:
+            motivo = "la voz dice ahora otra frase"
+        else:
+            motivo = ("lo que se oye es lo mismo: cambió su rótulo, su descripción o una nota "
+                      "después de dibujarla")
+        salida.append({"id": sid, "motivo": motivo, "nota": sid in con_nota})
+    return salida
+
+
+def _coste_sin_dibujar(ctx, coste):
+    """El coste de la tanda del MP4 cuando monta con lo que hay: 0, con las
+    viejas dichas aparte. Si FALTA alguna imagen no hay montaje gratis que
+    ofrecer y se devuelve el coste de siempre, con `faltan`."""
+    faltan = len(_planos_sin_su_imagen(ctx)[0])
+    if not ctx.proyecto.version_activa("assets") or faltan:
+        return dict(coste, faltan=faltan or coste.get("imagenes_por_generar") or 0)
+    return dict({k: v for k, v in coste.items() if k != "otra_calidad"},
+                faltan=0, imagenes=0, imagenes_hechas=0, imagenes_por_generar=0,
+                usd_por_generar=0.0, usd_total=0.0, usd_imagenes=0.0,
+                viejas={"imagenes": coste.get("imagenes_por_generar") or 0,
+                        "usd": coste.get("usd_por_generar") or 0.0,
+                        "planos": _viejas_con_motivo(ctx)})
+
+
+def _avisar_del_corte(avisar):
+    """El `avisar` de volver a cortar antes de montar: son segundos y no mueve
+    la barra. Conserva la cancelacion en el acto."""
+    def tramo(valor, mensaje="", *_, **__):
+        avisar(None, "poniendo los planos al día con la voz" + (f" · {mensaje}" if mensaje else ""))
+    tramo.al_cancelar = getattr(avisar, "al_cancelar", None)
+    return tramo
+
+
+def _cortar_sin_dibujar(avisar, ctx):
+    """Pone los planos al dia con la voz SIN dibujar ni pagar nada, y para si a
+    alguno le falta su imagen.
+
+    Solo corta si lo que leyo el corte ha cambiado (una voz regrabada): montar
+    las capas sobre el corte de antes dejaria las imagenes fuera de sitio."""
+    if ctx.estado.entradas_movidas("assets"):
+        avisar = _avisar_del_corte(avisar)
+        _correr_paso(avisar, ctx, "assets", [], {"solo_cortar": True})
+        libres = _planos_sin_su_imagen(ctx)[1]
+        if libres:
+            _correr_paso(avisar, ctx, "assets", [f"escena:{s}" for s in libres],
+                         {"solo_pedidas": True})
+    pagan, libres = _planos_sin_su_imagen(ctx)
+    faltan = pagan or libres
+    if faltan:
+        raise RuntimeError(
+            "no se ha montado ni se ha pagado nada: con la voz de ahora, "
+            f"{'un plano se queda' if len(faltan) == 1 else f'{len(faltan)} planos se quedan'} sin imagen "
+            f"({', '.join(faltan[:8])}). Dibújalas en «Imágenes» (ahí ves su precio) y vuelve a montar")
 
 
 #: Las tandas lanzadas de un video, con lo prometido y cuando empezaron y
@@ -20661,6 +20850,8 @@ def _correr_cadena(avisar, ctx, pestanas, modo, datos, plan):
     # dentro de cada pestana, que es lo que impide un «9 de 8».
     total_publico = sum(len(f["pendientes"]) for f in plan["fases"])
     hechas_antes = 0
+    if (datos or {}).get("sin_dibujar"):
+        _cortar_sin_dibujar(avisar, ctx)
     for ficha in plan["fases"]:
         pestana = ficha["pestana"]
         desde = float(ficha["desde"]) / total
@@ -20789,11 +20980,22 @@ def _cerrojo_de_cadena(pid):
         return _CERROJOS_CADENA.setdefault(str(pid), threading.RLock())
 
 
+def _solo_en_la_del_mp4(tanda):
+    """`sin_dibujar` es montar con lo que hay: en otra tanda no significa nada."""
+    if str(tanda or "").strip().lower() != "render":
+        raise ErrorApi(400, "'sin_dibujar' es solo para la tanda 'render'")
+    return True
+
+
 @app.get("/api/proyectos/{pid}/generar")
 def plan_de_generacion(pid: str, tanda: str = Query(default=""),
                        pestanas: str = Query(default=""),
-                       modo: str = Query(default="pendientes")):
+                       modo: str = Query(default="pendientes"),
+                       sin_dibujar: int = Query(default=0)):
     """Lo que va a hacer, cuanto tarda y cuanto cuesta. NO lanza nada.
+
+    `sin_dibujar=1` (solo con `tanda=render`): montar con las imagenes que hay.
+    El coste sale a cero y las viejas viajan aparte, en `coste.viejas`.
 
     Es lo que se lee al lado del boton antes de pulsarlo. Una cifra inventada en
     la pantalla y otra distinta durante la generacion serian dos mentiras, y la
@@ -20806,6 +21008,8 @@ def plan_de_generacion(pid: str, tanda: str = Query(default=""),
              "pestanas": [p for p in pestanas.split(",") if p.strip()] or None}
     if not tanda and not datos["pestanas"]:
         datos.pop("pestanas")
+    if sin_dibujar:
+        datos["sin_dibujar"] = _solo_en_la_del_mp4(tanda)
     modo = str(modo or "pendientes").strip().lower()
     if modo not in ("todo", "pendientes"):
         raise ErrorApi(400, f"modo desconocido: {modo!r}. Usa 'todo' o 'pendientes'")
@@ -20850,6 +21054,10 @@ def generar_video(pid: str, cuerpo: dict = Body(default=None)):
     modo = str(datos.get("modo") or "pendientes").strip().lower()
     if modo not in ("todo", "pendientes"):
         raise ErrorApi(400, f"modo desconocido: {modo!r}. Usa 'todo' o 'pendientes'")
+    if datos.get("sin_dibujar"):
+        datos["sin_dibujar"] = _solo_en_la_del_mp4(datos.get("tanda"))
+        if modo == "todo":
+            raise ErrorApi(400, "'sin_dibujar' monta lo pendiente: no va con modo 'todo'")
     elegidas = _con_origen(ctx, _pestanas_pedidas(datos))
 
     # MIRAR-Y-LANZAR, DENTRO DEL CERROJO. Comprobar fuera no vale: entre la
@@ -20901,8 +21109,13 @@ def generar_video(pid: str, cuerpo: dict = Body(default=None)):
         if plan["impedimentos"]:
             primero = plan["impedimentos"][0]
             raise ErrorApi(409, primero["que"], {"impedimentos": plan["impedimentos"]})
+        faltan = plan["coste"].get("faltan")
+        if datos.get("sin_dibujar") and faltan:
+            raise ErrorApi(409, f"{faltan} {'plano no tiene' if faltan == 1 else 'planos no tienen'} "
+                                "imagen todavía: dibújalas en «Imágenes» y vuelve a montar")
         recetas = _recetas()
-        producidos = set()
+        # volver a cortar tambien escribe en las imagenes
+        producidos = {"assets"} if datos.get("sin_dibujar") else set()
         for ficha in plan["fases"]:
             for tarea in ficha["tareas"]:
                 producidos.add(recetas.TAREAS_POR_ID[tarea["id"]]["paso"])

@@ -531,6 +531,18 @@ class Estado:
             return False
         return not self._unidades_obsoletas(paso_id)
 
+    def entradas_movidas(self, paso_id):
+        """Si lo que este paso leyo ha cambiado desde su ultima pasada, sin
+        contar que unidades quedan por rehacer. -> bool
+
+        Es la mitad de `al_dia`, y hace falta suelta: «hay imagenes viejas» y
+        «hay que volver a cortar con la voz nueva» son cosas distintas, y solo
+        la segunda la necesita quien monta con las imagenes que hay."""
+        self._validar(paso_id)
+        self._sincronizar()
+        datos = self._doc["pasos"][paso_id]
+        return datos.get("activa") is not None and datos.get("firma") != self._firma(paso_id)
+
     def params(self, paso_id):
         """Copia de los parametros editables del paso."""
         return copy.deepcopy(self._datos(paso_id).get("params", {}))
@@ -1151,7 +1163,7 @@ class Estado:
                 self._guardar()
 
     def adoptar(self, paso_id, unidades=None, motivo="", quien="analisis",
-                rehacer=()):
+                rehacer=(), sellar_paso=True):
         """Acepta las entradas nuevas SIN rehacer: lo que hay sigue valiendo.
 
         POR QUE EXISTE
@@ -1179,6 +1191,9 @@ class Estado:
             justo la degradacion silenciosa que este sistema no se permite.
 
         unidades=None conserva todas las declaradas. Con una lista, solo esas.
+
+        `sellar_paso=False` acepta SOLO esas unidades: si al paso le falta otra
+        cosa (volver a cortar con la voz nueva, montar), le sigue faltando.
         """
         self._validar(paso_id)
         with self._lock:
@@ -1207,18 +1222,23 @@ class Estado:
                 mapa[unidad] = registro
                 conservadas.append(unidad)
             datos["unidades"] = mapa
+            # aceptada quiere decir que ya no hay que rehacerla, tampoco si
+            # alguien la habia invalidado a mano
+            datos["invalidadas"] = sorted(set(datos.get("invalidadas", []))
+                                          - set(conservadas))
             if a_rehacer:
                 pendientes = set(datos.get("invalidadas", [])) | a_rehacer
                 datos["invalidadas"] = sorted(pendientes)
             # La firma del PASO se refresca siempre: el paso acepta las entradas
             # nuevas. Que siga o no obsoleto lo decide _unidades_obsoletas, que
             # es lo que mira las unidades que quedan por rehacer.
-            datos["firma"] = self._firma(paso_id)
-            datos["firma_propia"] = self._firma(paso_id, propias=False)
+            if sellar_paso:
+                datos["firma"] = self._firma(paso_id)
+                datos["firma_propia"] = self._firma(paso_id, propias=False)
             historico = datos.setdefault("conservado", [])
             historico.append({
                 "fecha": ahora(), "motivo": str(motivo or ""), "quien": str(quien),
-                "firma_antes": antes, "firma_despues": datos["firma"],
+                "firma_antes": antes, "firma_despues": datos.get("firma"),
                 "version": datos.get("activa"),
                 "unidades": conservadas, "rehacer": sorted(a_rehacer),
             })

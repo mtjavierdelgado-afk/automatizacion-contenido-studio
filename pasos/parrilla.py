@@ -1783,7 +1783,7 @@ def leer(raiz, cid, gid):
 
 
 def crear_matriz(raiz, cid, nombre, origen=None):
-    nombre = " ".join(str(nombre or "").split())[:120] or f"Matriz del {ahora()[:10]}"
+    nombre = " ".join(str(nombre or "").split())[:120] or f"Guiones del {ahora()[:10]}"
     with _lock(_cid(cid)):
         datos = _leer(raiz, cid)
         m = {"id": "m" + uuid.uuid4().hex[:8], "nombre": nombre, "creada": ahora(),
@@ -1815,7 +1815,7 @@ def _matriz_destino(datos, mid, nombre, origen):
     if mid:
         return _matriz(datos, mid)
     m = {"id": "m" + uuid.uuid4().hex[:8],
-         "nombre": " ".join(str(nombre or "").split())[:120] or f"Matriz del {ahora()[:10]}",
+         "nombre": " ".join(str(nombre or "").split())[:120] or f"Guiones del {ahora()[:10]}",
          "creada": ahora(), "origen": origen or {}, "guiones": []}
     datos["matrices"].append(m)
     return m

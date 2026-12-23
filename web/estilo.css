@@ -678,6 +678,8 @@ button.pastilla { cursor: pointer; }
   background: color-mix(in srgb, var(--aviso) 7%, transparent);
 }
 .aviso-obsoleta .meta { display: block; margin-top: 3px; }
+.imagenes-viejas ul { margin: 6px 0 8px; padding-left: 18px; }
+.imagenes-viejas .fila { gap: 8px; flex-wrap: wrap; }
 .pastilla.error { color: var(--malo); border-color: var(--malo-borde); }
 .pastilla.ejecutando { color: var(--acento); border-color: var(--acento-borde); }
 .cabecera-paso .titulo { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }

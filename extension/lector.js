@@ -267,6 +267,21 @@
           while (c && c !== document.documentElement && !c.querySelector(CUENTAS)) c = c.parentElement;
           caja = c && c !== document.documentElement && !c.closest('[data-e2e="anchoring-chrome-host"]') && deEste(c) ? c : null;
         }
+        /* la página de UN vídeo con el reproductor nuevo (medido el 23-12): sus cifras también van en la
+           capa. Vale solo si la capa es de ESTE vídeo: la misma descripción ENTERA que dan las etiquetas
+           de la página (con «Parte 1» y «Parte 2» no basta el principio), su mismo autor y ningún enlace
+           a otro vídeo. Si algo no cuadra, sus cifras no se cogen */
+        const capaDelVideo = document.querySelectorAll('[data-e2e="anchoring-chrome-host"]');
+        if (!caja && ogVale && descripcion && capaDelVideo.length === 1 && seVe(capaDelVideo[0])) {
+          const capa = capaDelVideo[0];
+          const suya = limpio(textoEn(capa, '[data-e2e="video-desc"]'));
+          const arroba = ((location.pathname.match(/^\/(@[^/]+)/) || [])[1] || '').toLowerCase();
+          /* (las menciones de dentro de la descripción no son el autor) */
+          const autores = [...capa.querySelectorAll('a[href]')].filter(a => !a.closest('[data-e2e="video-desc"]'))
+            .map(a => ((a.getAttribute('href') || '').replace(/^https?:\/\/[^/]+/, '').match(/^\/(@[^/?#]+)\/?(?:[?#]|$)/) || [])[1]).filter(Boolean);
+          if (suya === descripcion && arroba && autores.some(x => x.toLowerCase() === arroba) && deEste(capa)
+            && capa.querySelector(CUENTAS)) caja = capa;
+        }
       }
       /* el reproductor nuevo (medido el 12-11 en el inicio): UNA sola capa con las cifras y la
          descripción del vídeo que suena, aparte de la lista de vídeos */

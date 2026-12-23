@@ -1992,7 +1992,11 @@ def ejecutar(proyecto, params, avisar=None, unidades=None):
             trayecto = camara.trayecto_de(
                 escena, indice, del_plano, semilla=semilla,
                 cifras=[c["palabra"] for c in cifras],
-                gancho=montaje["gancho"], base=entrada)
+                gancho=montaje["gancho"], base=entrada,
+                # una flecha o un circulo puestos a mano senalan un sitio de la
+                # PANTALLA: si la camara se va a otra zona, senalarian otra cosa
+                entera=elementos_video.senala(
+                    elementos_video.de_plano_o_marca(p, uid, escena, es_vertical(salida))))
             if trayecto:
                 entrada["trayecto"] = trayecto
         # sin 2.5D donde salen personas: deforma las caras (ver camara.tiene_personas)

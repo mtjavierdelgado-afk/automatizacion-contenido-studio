@@ -8458,6 +8458,12 @@ async function cargarVideoLight(pid) {
     v.fichas = {};
     for (const ficha of (proyecto.pasos || [])) v.fichas[ficha.id] = ficha;
     alDiaConElMontaje(pid);
+    /* EL PLAN SE PIDE DE NUEVO al releer: con el freno de 3 s, reabrir un vídeo
+       enseguida dejaba sus botones con el precio de antes, o sin él, hasta el
+       siguiente repintado (23-12-2026). */
+    for (const clave of Object.keys(PLANES_LIGHT.ultima)) {
+      if (clave.startsWith(`${pid}:`)) delete PLANES_LIGHT.ultima[clave];
+    }
     // los bloques se vuelven a leer: lo de «cómo estaban al empezar» ya no vale
     _bloquesAlEditarLight = {};
     // la copia del encargo se rehace de los params que acaban de llegar: lo
@@ -23616,13 +23622,14 @@ function editorSubtitulos(modo, est, repintar) {
  * no una tabla de aquí: el montaje de los cortos y hasta cuántos segundos es
  * corto viven en un solo sitio. */
 const NIVELES_MOVIMIENTO = [
-  ['sobrio', 'Sobrio', 'Lo de siempre: un acercamiento lento, casi quieto.'],
+  ['sobrio', 'Sobrio', 'Un acercamiento lento, casi quieto. Con «Cambio cada pocos segundos», además se desliza a otra zona en las imágenes largas.'],
   ['vivo', 'Vivo', 'El zoom se nota, hay paneos y los planos largos cambian de encuadre a mitad.'],
   ['dinamico', 'Dinámico', 'Como vivo, más un golpe de zoom en la palabra clave y cortes secos entre planos.']];
 const ESTILOS_SUB_MONTAJE = [
   ['clasicos', 'Clásicos', 'Los de siempre: abajo, en su caja.'],
   ['redes', 'De redes', 'Grandes, de dos a cuatro palabras, con la palabra que se dice resaltada en el color del estilo.']];
 const INTERRUPTORES_MONTAJE = [
+  ['reencuadres', 'Cambio cada pocos segundos', 'Cuando una imagen dura mucho, cada 4 segundos como máximo (3 en Dinámico) la cámara va a un detalle, a otra zona o vuelve a abrir. Con la misma imagen, sin coste. Los mapas y los textos dibujados se ven enteros.'],
   ['gancho', 'Gancho del primer segundo', 'El primer plano entra con un zoom rápido y la primera frase sale grande en el centro.'],
   ['cifras', 'Cifras clave en pantalla', 'Cuando la voz dice una cifra con su unidad («ochenta y cuatro centímetros»), sale grande: «84 cm».'],
   ['barra', 'Barra de progreso', 'Una línea fina arriba que avanza con el vídeo.'],
@@ -23640,7 +23647,7 @@ function datosMontaje() {
    el de siempre, según la duración del encargo. */
 function montajeAutomatico(e, datos) {
   const corto = Number(e.duracion_objetivo_s) <= Number(datos.duracion_corta_s || 0);
-  return Object.assign({}, corto ? datos.montaje_cortos : datos.montaje_siempre);
+  return Object.assign({}, corto ? datos.montaje_cortos : (datos.montaje_largos || datos.montaje_siempre));
 }
 
 function esCortoElEncargo(e, datos) {
@@ -24219,8 +24226,8 @@ function editorMontaje(modo, est, repintar) {
       } }, 'Volver a lo automático'));
     }
     pie.appendChild(h('span', { clase: 'meta' }, esCortoElEncargo(modo.e, datos)
-      ? 'Automático en un vídeo de hasta 2 minutos: vivo, subtítulos de redes, gancho, cifras y barra.'
-      : 'Automático en un vídeo largo: lo de siempre.'));
+      ? 'Automático en un vídeo de hasta 2 minutos: vivo, subtítulos de redes, gancho, cifras, barra y un cambio cada pocos segundos.'
+      : 'Automático en un vídeo largo: lo de siempre, con un cambio en pantalla cada pocos segundos.'));
   } else if (est.montaje.montado && est.montaje.pendiente) {
     pie.appendChild(h('span', { clase: 'meta' }, '· sin aplicar todavía: se monta con el botón de la barra de abajo'));
   } else {

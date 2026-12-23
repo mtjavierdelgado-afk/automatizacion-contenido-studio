@@ -670,6 +670,32 @@ HOSTILES = {
     "https://www.tiktok.com/@beto/video/333": "<body><main><div data-e2e='anchoring-chrome-host'>"
         "<strong data-e2e='like-count'>229K</strong><div data-e2e='video-desc'>vídeo de ana del inicio</div></div></main>"
         "<div><span data-e2e='browse-username'>beto</span><h1 data-e2e='browse-video-desc'>vídeo de beto</h1></div></body>",
+    # el reproductor nuevo en la página de UN vídeo (medido el 23-12): todo en la capa
+    "https://www.tiktok.com/@ana/video/666": _og("https://www.tiktok.com/@ana/video/666", "tres trucos de luz para tu sala #deco")
+        + "<body><main><div data-e2e='anchoring-chrome-host'><strong data-e2e='like-count'>745</strong>"
+        "<strong data-e2e='comment-count'>286</strong><strong data-e2e='favorite-count'>60</strong>"
+        "<strong data-e2e='share-count'>123</strong><a href='/@ana'>Ana</a>"
+        "<div data-e2e='video-desc'>tres trucos de luz para tu sala #deco</div></div></main></body>",
+    # …la Parte 1 del MISMO creador en la capa, con la barra ya en la Parte 2
+    "https://www.tiktok.com/@beto/video/778": _og("https://www.tiktok.com/@beto/video/778", "Cómo decorar una sala pequeña con poco presupuesto. Parte 2")
+        + "<body><main><div data-e2e='anchoring-chrome-host'><strong data-e2e='like-count'>229K</strong><a href='/@beto'>Beto</a>"
+        "<div data-e2e='video-desc'>Cómo decorar una sala pequeña con poco presupuesto. Parte 1</div></div></main></body>",
+    # …y dos vídeos con los mismos hashtags y nada más: el autor de la capa es otro
+    "https://www.tiktok.com/@beto/video/779": _og("https://www.tiktok.com/@beto/video/779", "#fyp #parati")
+        + "<body><main><div data-e2e='anchoring-chrome-host'><strong data-e2e='like-count'>229K</strong><a href='/@otra'>Otra</a>"
+        "<div data-e2e='video-desc'>#fyp #parati</div></div></main></body>",
+    # …y el otro autor menciona a este en su texto: una mención no es el autor
+    "https://www.tiktok.com/@beto/video/781": _og("https://www.tiktok.com/@beto/video/781", "gracias @beto #deco")
+        + "<body><main><div data-e2e='anchoring-chrome-host'><strong data-e2e='like-count'>229K</strong><a href='/@otra'>Otra</a>"
+        "<div data-e2e='video-desc'>gracias <a href='/@beto'>@beto</a> #deco</div></div></main></body>",
+    # …o la capa enlaza a otro vídeo
+    "https://www.tiktok.com/@beto/video/780": _og("https://www.tiktok.com/@beto/video/780", "#fyp #parati")
+        + "<body><main><div data-e2e='anchoring-chrome-host'><strong data-e2e='like-count'>229K</strong><a href='/@beto'>Beto</a>"
+        "<a href='/@beto/video/999'>ver</a><div data-e2e='video-desc'>#fyp #parati</div></div></main></body>",
+    # …y la capa aún con el vídeo de antes: las etiquetas dicen otra cosa y no presta nada
+    "https://www.tiktok.com/@beto/video/777": _og("https://www.tiktok.com/@beto/video/777", "lo de beto en la cocina")
+        + "<body><main><div data-e2e='anchoring-chrome-host'><strong data-e2e='like-count'>229K</strong>"
+        "<div data-e2e='video-desc'>otra cosa del inicio</div></div></main></body>",
     "https://www.tiktok.com/explore": "<body><div style='display:none'><div data-e2e='anchoring-chrome-host'>"
         "<strong data-e2e='like-count'>229K</strong><div data-e2e='video-desc'>vídeo de ana del inicio</div></div></div></body>",
     "https://www.tiktok.com/@beto": "<body><div style='display:none'><div data-e2e='anchoring-chrome-host'>"
@@ -887,6 +913,18 @@ def prueba_lector_hostil():
     t = res["https://www.tiktok.com/@ana/video/111"]
     igual((t["autor"], t["texto"], t["cifras"]), ("ana", "mi vídeo", {"me_gusta": "12", "guardados": "4", "vistas": "38.7K"}),
           "TikTok: las vistas de la miniatura de ESTE vídeo, no de la de al lado")
+    tn = res["https://www.tiktok.com/@ana/video/666"]
+    igual((tn["autor"], tn["texto"], tn["cifras"], tn.get("aviso") or ""),
+          ("ana", "tres trucos de luz para tu sala #deco",
+           {"me_gusta": "745", "comentarios": "286", "compartidos": "123", "guardados": "60"}, ""),
+          "TikTok: el reproductor nuevo en la página de un vídeo, con sus cuatro cifras")
+    to = res["https://www.tiktok.com/@beto/video/777"]
+    igual((to["autor"], to["texto"], to["cifras"]), ("beto", "lo de beto en la cocina", {}),
+          "TikTok: si la capa es de otro vídeo, sus cifras no se cogen")
+    for n, que in ((778, "la Parte 1 del mismo creador"), (779, "otro creador con los mismos hashtags"),
+                   (781, "otro creador que menciona a este"), (780, "una capa que enlaza a otro vídeo")):
+        o = res[f"https://www.tiktok.com/@beto/video/{n}"]
+        ok(o["autor"] == "beto" and o["cifras"] == {} and "Parte 1" not in o["texto"], f"TikTok: {que}, tampoco")
     tf = res["https://www.tiktok.com/following"]
     igual((tf["autor"], tf["texto"], tf["cifras"], tf["url"]),
           ("beto", "el que se ve", {"me_gusta": "5"}, "https://www.tiktok.com/@beto/video/222"),

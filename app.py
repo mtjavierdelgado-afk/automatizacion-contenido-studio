@@ -12362,6 +12362,7 @@ def datos_del_montaje():
     ficha = trans.catalogo_para_pantalla(None)
     ficha.update({
         "montaje_cortos": camara.normalizar_montaje(camara.MONTAJE_CORTOS),
+        "montaje_largos": camara.montaje_de_largo(None),
         "montaje_siempre": dict(camara.MONTAJE_DE_SIEMPRE),
         "duracion_corta_s": camara.DURACION_CORTA_S,
         "niveles": list(camara.NIVELES),
@@ -12398,7 +12399,7 @@ def leer_montaje(pid: str):
 
 @app.put("/api/proyectos/{pid}/montaje")
 def cambiar_montaje(pid: str, cuerpo: dict = Body(default=None)):
-    """{montaje?: {movimiento, subtitulos, gancho, cifras, barra}, transiciones?: [..]}
+    """{montaje?: {movimiento, subtitulos, gancho, cifras, barra, reencuadres}, transiciones?: [..]}
 
     Solo se escribe lo que cambia, y lo que vuelve a ser lo de siempre QUITA la
     clave (regla 1). Deja pendientes las capas y el montaje; se aplica con
@@ -21732,7 +21733,7 @@ def _montaje_pedido_al_crear(datos):
 
     {"montaje": dict|None, "transiciones": [..]|None, "ritmo": "estilo"|None}.
     `montaje` None es «no ha dicho nada»: un video corto nace entonces con el
-    de los cortos (`camara.MONTAJE_CORTOS`) y uno largo con el de siempre.
+    de los cortos (`camara.MONTAJE_CORTOS`) y uno largo con el de los largos.
     """
     camara = PASOS_MODULOS.camara
     opciones = datos.get("opciones") if isinstance(datos.get("opciones"), dict) else {}
@@ -21772,7 +21773,7 @@ def _montaje_al_crear(ctx, datos, pedido):
     Un video de hasta 2 minutos nace con el montaje de los cortos (movimiento
     vivo, subtitulos de redes, gancho, cifras y barra) y en ritmo rapido si su
     estilo va mas lento, salvo que el encargo diga otra cosa. Uno largo, con lo
-    de siempre; y uno largo con «Estructura del guion: clase», con movimiento
+    de siempre mas los reencuadres (nada quieto mas de cuatro segundos); y uno largo con «Estructura del guion: clase», con movimiento
     vivo, cifras y barra encima de lo del estilo (rama formato-clase). Es un
     video nuevo: escribir aqui no deja nada obsoleto, y lo que es igual a lo de
     siempre NO se escribe (regla 1).
@@ -21795,6 +21796,12 @@ def _montaje_al_crear(ctx, datos, pedido):
     elif (montaje is None and not corto and _estructura_pedida(datos) == "clase"
           and _clase_aplica(datos)):
         montaje = camara.montaje_de_clase(
+            (ctx.estado.params("callouts") or {}).get("montaje"))
+    elif montaje is None:
+        # UN LARGO: lo de siempre (o lo de su estilo), sin ninguna imagen quieta
+        # mas de cuatro segundos (rama cambio-en-pantalla). Un encargo que no dice
+        # cuanto dura tambien entra aqui.
+        montaje = camara.montaje_de_largo(
             (ctx.estado.params("callouts") or {}).get("montaje"))
     guardar = camara.para_guardar(montaje) if montaje is not None else None
     if guardar:

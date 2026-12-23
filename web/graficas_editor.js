@@ -235,6 +235,8 @@
       E.doc.nombre = '';
       E.convertida = false;
     }
+    // un tamaño que esta página no conoce no se abre: saldría en 4:5 y se guardaría mal
+    if (!formatoDe(E.cat, E.doc.formato)) throw new Error('Esta gráfica usa un tamaño que esta página aún no conoce: recárgala (F5) y ábrela otra vez.');
     E.origen = Object.assign({}, E.doc.origen || {});
     E.nacida = !!E.origen.nacida;
     if (o.docInicial) {
@@ -246,7 +248,7 @@
       // «Duplicar»: el mismo diseño, que se guarda como una pieza nueva
       E.piezaId = '';
       E.convertida = false;
-      E.origen = { plantilla: E.origen.plantilla, sello: '', guardado: '', nacida: true };
+      E.origen = Object.assign({ plantilla: E.origen.plantilla, sello: '', guardado: '', nacida: true }, E.origen.mia ? { mia: E.origen.mia } : {});
       E.nacida = true;
       E.doc.nombre = `${E.doc.nombre || 'Pieza'} (copia)`.slice(0, 80);
     }
@@ -299,7 +301,14 @@
   const capas = () => ED.doc.laminas[ED.lamina].capas;
   const capa = id => capas().find(c => c.id === id);
   const seleccion = () => ED.sel.map(capa).filter(Boolean);
-  const formato = () => ED.cat.formatos.find(f => f.id === ED.doc.formato) || ED.cat.formatos[0];
+  /** Los 8 de siempre y los que solo usan las versiones de una red (graficas-6-redes). */
+  const formatoDe = (cat, id) => [...cat.formatos, ...(cat.formatos_red || [])].find(f => f.id === id);
+  const formato = () => formatoDe(ED.cat, ED.doc.formato) || ED.cat.formatos[0];
+  /** La versión de una red: {de, diseno…}, o null. Su tamaño no se cambia. */
+  const deRed = () => (ED.piezaId && ED.origen.red) || null;
+  /** Lo que tapa la red, en %: las cuatro franjas y lo que no es una franja (`evita`). */
+  const zonasTapadas = f => [['t', 0, 0, 100, f.zT], ['b', 0, 100 - f.zB, 100, f.zB], ['l', 0, 0, f.zL, 100], ['r', 100 - f.zR, 0, f.zR, 100],
+    ...(f.evita || []).map(z => ['e', ...z])].filter(z => z[3] && z[4]);
   const colores = () => coloresFinales(ED.cat.colores_defecto, ED.kit, ED.doc);
   const minLado = () => Math.min(formato().W, formato().H);
 
@@ -658,9 +667,7 @@
     const W = ED.lienzo.clientWidth, H = ED.lienzo.clientHeight;
     if (ED.tapa) {
       const f = formato();
-      const zonas = [['t', 0, 0, 100, f.zT], ['b', 0, 100 - f.zB, 100, f.zB], ['l', 0, 0, f.zL, 100], ['r', 100 - f.zR, 0, f.zR, 100]];
-      for (const [lado, x, y, w, h] of zonas) {
-        if (!w || !h) continue;
+      for (const [lado, x, y, w, h] of zonasTapadas(f)) {
         const z = el('div', { clase: `ce-tapa ce-tapa-${lado}` });
         Object.assign(z.style, { left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` });
         M.appendChild(z);
@@ -669,6 +676,7 @@
       const marco = el('div', { clase: 'ce-margen' });
       Object.assign(marco.style, { left: `${m.l}%`, top: `${m.t}%`, right: `${m.r}%`, bottom: `${m.b}%` });
       M.appendChild(marco);
+      if (window.GraficasRedes && (ED.verApp || ED.verCorte)) M.appendChild(window.GraficasRedes.encima(ED.cat, f, { app: ED.verApp, corte: ED.verCorte }));
     }
     const elegidas = seleccion();
     if (elegidas.length === 1 && !ED.editando) {
@@ -811,13 +819,16 @@
     const tapa = boton('Ver lo que tapa la red', { 'aria-pressed': String(ED.tapa) }, ev => {
       ED.tapa = !ED.tapa;
       ev.currentTarget.setAttribute('aria-pressed', String(ED.tapa));
+      pintarVistasDeRed();
       pintarMarcas();
     });
+    ED.vistasDeRed = el('span', { clase: 'ce-vistas-red' });
     const iman = boton('Imán y guías', { 'aria-pressed': String(ED.iman), title: 'Las capas se pegan a los bordes, al centro, al margen y a las demás (Alt al arrastrar lo suelta)' }, ev => {
       ED.iman = !ED.iman;
       ev.currentTarget.setAttribute('aria-pressed', String(ED.iman));
     });
-    avanzada.append(tapa, iman);
+    avanzada.append(tapa, ED.vistasDeRed, iman);
+    pintarVistasDeRed();
     B.appendChild(boton(ED.sencillo ? 'Edición avanzada' : 'Modo sencillo', {
       clase: 'ce-btn ce-cambiar-modo',
       title: ED.sencillo ? 'Mover cada cosa a mano, las capas, el QR y el resto de opciones' : 'Solo lo de siempre: tocar para escribir, cambiar la foto y el estilo',
@@ -825,10 +836,38 @@
     if (ED.piezaId && !ED.nacida) {
       B.appendChild(boton('Ver la versión anterior', { title: 'La pieza tal como estaba antes de pasarla a capas' }, verVersionAnterior));
     }
+    if (!ED.sencillo) B.append(...[botonDeRedes('')].filter(Boolean));
     ED.bGuardar = boton('Guardar', { clase: 'ce-btn ce-primario', title: 'Guardar y pintar el PNG y el JPG (Ctrl+S)' }, () => guardar());
     B.appendChild(ED.bGuardar);
     pintarEstado();
   }
+
+  /** Con «Ver lo que tapa la red» puesto: la app encima y el recorte del perfil, si ese tamaño los tiene. */
+  function pintarVistasDeRed() {
+    if (!ED.vistasDeRed) return;
+    const hay = ED.tapa && window.GraficasRedes ? window.GraficasRedes.vistasDe(ED.cat, formato()) : {};
+    const alterna = (campo, texto) => boton(texto, { clase: `ce-btn ce-${campo === 'verApp' ? 'ver-app' : 'ver-corte'}`, 'aria-pressed': String(!!ED[campo]) }, ev => {
+      ED[campo] = !ED[campo];
+      ev.currentTarget.setAttribute('aria-pressed', String(ED[campo]));
+      pintarMarcas();
+    });
+    ED.vistasDeRed.replaceChildren(...[hay.app ? alterna('verApp', 'La app encima') : null, hay.corte ? alterna('verCorte', 'Recorte del perfil') : null].filter(Boolean));
+  }
+
+  /** Guarda si hace falta y va a las versiones de cada red (de esta gráfica o, en una versión, de su original). */
+  async function irALasRedes() {
+    const yo = ED;
+    if (yo.guardando) return;
+    if (!yo.piezaId || sinGuardar()) await guardar();
+    if (ED !== yo || !yo.piezaId || sinGuardar()) return;       // no se guardó: el aviso ya está a la vista
+    const id = yo.piezaId, version = deRed() ? id : '';
+    cerrarYa(false);
+    yo.opc.redes({ pantalla: 'versiones', pieza: id, version });
+  }
+
+  const botonDeRedes = clase => (typeof ED.opc.redes === 'function'
+    ? boton(deRed() ? 'Ver las versiones de cada red' : (ED.sencillo ? 'Guardar y adaptar a las redes' : 'Adaptar a las redes'), { clase: `ce-btn ce-a-redes ${clase}`,
+      title: 'Guarda y prepara esta gráfica para Instagram, Facebook, TikTok y YouTube. Esta no cambia (gratis).' }, irALasRedes) : null);
 
   function cambiarZoom(paso) {
     if (!paso) ED.zoom = 0;
@@ -1077,12 +1116,15 @@
     nombre.addEventListener('input', () => { d.nombre = nombre.value.slice(0, 80); pintarEstado(); });
     nombre.addEventListener('change', () => commit());
     P.appendChild(el('label', { clase: 'ce-campo' }, el('span', {}, 'Nombre'), nombre));
-    const tam = el('select', { 'aria-label': 'Tamaño' }, ...ED.cat.formatos.map(f => el('option', { value: f.id }, `${f.nombre} · ${f.W}×${f.H}`)));
+    // la versión de una red tiene su tamaño fijo; una suelta en un tamaño de red, el suyo y los de siempre
+    const propio = ED.cat.formatos.some(x => x.id === d.formato) ? [] : [formato()];
+    const tam = el('select', { 'aria-label': 'Tamaño', disabled: !!deRed() }, ...propio.concat(deRed() ? (propio.length ? [] : [formato()]) : ED.cat.formatos).map(f => el('option', { value: f.id }, `${f.nombre} · ${f.W}×${f.H}`)));
     tam.value = d.formato;
     tam.addEventListener('change', () => cambiarFormato(tam.value));
     P.appendChild(el('label', { clase: 'ce-campo' }, el('span', {}, 'Tamaño'), tam));
     const f = formato();
     P.appendChild(el('small', { clase: 'ce-pista' }, `${f.redes}. ${f.nota}`));
+    if (deRed()) P.appendChild(el('p', { clase: 'ce-pista ce-es-version' }, 'Es la versión de una red: su tamaño no se cambia. Lo que toques aquí es solo de esta versión. Para usar otro tamaño, usa «Duplicarla aparte» en su ficha.'));
     panelCarruselPieza(P);
 
     const plantillas = ED.cat.plantillas;
@@ -1417,8 +1459,8 @@
       if (!fondo && (a.l < -0.005 * W || a.t < -0.005 * H || a.r > W * 1.005 || a.b > H * 1.005)) {
         avisos.push(`«${nombreDe(c)}» se sale de la pieza.`);
       } else if (c.tipo === 'texto' && String(c.txt || '').trim()) {
-        const zonas = [[0, 0, W, f.zT / 100 * H], [0, H - f.zB / 100 * H, W, H], [0, 0, f.zL / 100 * W, H], [W - f.zR / 100 * W, 0, W, H]];
-        if (zonas.some(([l, t, r, b]) => r > l && b > t && a.l < r && a.r > l && a.t < b && a.b > t)) {
+        const zonas = zonasTapadas(f).map(([, x, y, w, h]) => [x / 100 * W, y / 100 * H, (x + w) / 100 * W, (y + h) / 100 * H]);
+        if (zonas.some(([l, t, r, b]) => a.l < r && a.r > l && a.t < b && a.b > t)) {
           avisos.push(`«${nombreDe(c)}» queda en lo que tapa la red: mira «Ver lo que tapa la red».`);
         }
       }
@@ -1891,8 +1933,8 @@
    * redondos y se avisa de lo que se sale o queda en lo que tapa la red. */
   function cambiarFormato(nuevo) {
     const viejo = formato();
-    const f = ED.cat.formatos.find(x => x.id === nuevo);
-    if (!f || f.id === viejo.id) return;
+    const f = formatoDe(ED.cat, nuevo);
+    if (!f || f.id === viejo.id || deRed()) return;
     for (const c of ED.doc.laminas.flatMap(l => l.capas)) {
       const redonda = (c.tipo === 'forma' && c.figura === 'elipse') || (c.tipo === 'imagen' && (c.radio === 'elipse' || c.rol === 'qr' || c.nombre === 'QR')) || c.tipo === 'logo' || c.tipo === 'icono';
       if (!redonda) continue;
@@ -1904,6 +1946,7 @@
       c.y = redondo(centro - c.h / 2, 6);
     }
     ED.doc.formato = nuevo;
+    pintarVistasDeRed();
     medirLienzo();
     pintarTodo();
     commit();
@@ -2004,7 +2047,7 @@
     let enviada = firmaDoc();
     if (comoNueva) {
       // el «(copia)» va solo en lo enviado: si falla, la pieza no cambia de nombre
-      doc.origen = { plantilla: doc.origen.plantilla, sello: '', guardado: '', nacida: true };
+      doc.origen = Object.assign({ plantilla: doc.origen.plantilla, sello: '', guardado: '', nacida: true }, doc.origen.mia ? { mia: doc.origen.mia } : {});
       doc.nombre = `${doc.nombre || 'Pieza'} (copia)`.slice(0, 80);
       enviada = JSON.stringify(Object.assign(JSON.parse(enviada), { nombre: doc.nombre }));
     }
@@ -3590,11 +3633,12 @@
     ED.sPista = el('small', { clase: 'ce-pista ce-s-guarda-antes' }, 'Guarda primero para descargarla.');
     const g = grupo('Terminar',
       boton('Guardar', { clase: 'ce-btn ce-primario ce-ancho ce-s-guardar' }, () => guardar()),
+      botonDeRedes('ce-ancho'),
       ED.sPista,
       el('div', { clase: 'ce-botonera ce-s-descargas' },
         una ? pide(boton('Descargar PNG', { clase: 'ce-btn ce-s-png' }, () => bajar('png'))) : pide(boton('Descargar las imágenes (ZIP)', { clase: 'ce-btn ce-s-zip' }, () => bajar('zip'))),
         una ? pide(boton('JPG', { clase: 'ce-btn ce-s-jpg', title: 'Pesa menos' }, () => bajar('jpg'))) : pide(boton('PDF para LinkedIn', { clase: 'ce-btn ce-s-pdf' }, () => bajar('pdf')))),
-      !vertical && ED.doc.laminas.some(l => l.familia)
+      !deRed() && !vertical && ED.doc.laminas.some(l => l.familia)
         ? pide(boton(que === 'carrusel' ? 'Hacer también las historias' : 'Hacer también la historia', {
           clase: 'ce-btn ce-ancho ce-s-historia', title: 'La misma pieza en 9:16; se crea aparte y esta no cambia (gratis)' }, () => historias()))
         : null);
@@ -3849,6 +3893,9 @@
     const cuerpo = el('div', { clase: 'gc-cuerpo gc-dos' });
     const izq = el('div', { clase: 'gc-col' });
     const der = el('div', { clase: 'gc-col' });
+    S.cajaMias = el('section', { clase: 'gc-mias', hidden: true });
+    caja.appendChild(S.cajaMias);
+    pintarMias(S);
     cuerpo.append(izq, der);
     caja.appendChild(cuerpo);
     // el tamaño, en pequeño y se puede cambiar
@@ -3880,6 +3927,32 @@
     revisarCrear(S);
     const primero = S.cajaTextos.querySelector('input, textarea');
     if (primero) primero.focus();
+  }
+
+  /* «Tus plantillas» (graficas-6-redes): las que se guardaron de este tipo, antes
+   * de escribir nada. Elegir una va a su pantalla, donde solo se cambia lo suyo. */
+  async function pintarMias(S) {
+    if (typeof S.opc.redes !== 'function') return;
+    const caja = S.cajaMias;
+    if (!S.mias) {
+      try { S.mias = (await S.opc.pedir(S.opc.api(S.cid, '/plantillas'))).plantillas || []; } catch (_) { return; }
+      if (S.cerrado || S.cajaMias !== caja) return;
+    }
+    const alta = p => { const f = formatoDe(S.opc.catalogo, p.formato); return !!f && f.H / f.W > 1.7; };
+    const suyas = S.mias.filter(p => (S.que === 'carrusel' ? p.laminas > 1 : p.laminas < 2 && alta(p) === (S.que === 'historia')));
+    if (!suyas.length) return;
+    caja.replaceChildren(el('h3', {}, 'Tus plantillas'), el('p', { clase: 'ce-pista' }, 'Elige una y solo cambias el texto y la foto. O empieza de cero aquí abajo.'),
+      el('div', { clase: 'gc-mias-tira' }, ...suyas.map(p => {
+        const img = el('img', { alt: '' });
+        comoImagen(S, S.opc.api(S.cid, `/plantillas/${p.id}/miniatura.jpg?v=${encodeURIComponent(p.creada)}`)).then(d => { img.src = d; }).catch(() => {});
+        return el('button', { type: 'button', clase: 'gc-mia', 'data-plantilla': p.id, onclick: () => {
+          const escrito = S.titulo || S.tema || S.texto || S.piezas;
+          if (escrito && !window.confirm('¿Usar tu plantilla? Se pierde lo que has escrito aquí.')) return;
+          S.cerrar();
+          S.opc.redes({ pantalla: 'plantillas', plantilla: p.id });
+        } }, img, el('span', {}, p.nombre));
+      })));
+    caja.hidden = false;
   }
 
   /* «Sobre tu negocio»: qué vendes y cómo hablas, para «Escríbelo por mí».
@@ -4171,9 +4244,11 @@
 
   /* la foto: subir o una de mis vídeos */
 
-  async function fotoComoDataUrl(S, nombre) {
+  const fotoComoDataUrl = (S, nombre) => comoImagen(S, S.opc.api(S.cid, `/imagen/${encodeURIComponent(nombre)}`));
+
+  async function comoImagen(S, url) {
     const pases = S.opc.pases ? S.opc.pases() : '';
-    const r = await fetch(S.opc.api(S.cid, `/imagen/${encodeURIComponent(nombre)}`), { headers: pases ? { 'X-Estudio-Abiertos': pases } : {} });
+    const r = await fetch(url, { headers: pases ? { 'X-Estudio-Abiertos': pases } : {} });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const blob = await r.blob();
     return new Promise((ok, mal) => { const l = new FileReader(); l.onload = () => ok(l.result); l.onerror = () => mal(l.error); l.readAsDataURL(blob); });

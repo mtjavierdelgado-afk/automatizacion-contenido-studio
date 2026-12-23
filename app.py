@@ -21831,7 +21831,7 @@ MODOS_EN_LA_URL = ("light", "editor")
 #: que index.html enlaza.
 #: graficas_editor.*: el editor con capas, que solo se carga al abrirlo (rama
 #: graficas-2-editor); index.html los nombra en un atributo de <body>.
-ASSETS_SELLADOS = ("estilo.css", "app.js", "graficas_editor.js", "graficas_editor.css")
+ASSETS_SELLADOS = ("estilo.css", "app.js", "graficas_editor.js", "graficas_editor.css", "graficas_redes.js", "graficas_redes.css")
 
 
 def _sello_asset(nombre):
@@ -27609,8 +27609,14 @@ def graficas_vista(cid: str, peticion: Request, cuerpo: dict = Body(default=None
 
 @app.get("/api/graficas/{cid}/piezas")
 def graficas_piezas(cid: str, peticion: Request):
-    _ficha_de_graficas(cid, peticion)
-    return {"piezas": _por_graficas(_graficas().listar_piezas, raiz_proyectos(), cid)}
+    """Las gráficas del proyecto, la última primero. Las que se adaptaron a las
+    redes traen `redes` (sus versiones y su estado); cada versión, `red`."""
+    ficha = _ficha_de_graficas(cid, peticion)
+    piezas = _por_graficas(_graficas().listar_piezas, raiz_proyectos(), cid)
+    if GRAFICAS_REDES is not None:
+        logos = _logos_de_graficas(ficha, _por_graficas(_graficas().leer_kit, raiz_proyectos(), cid))
+        piezas = _por_graficas(GRAFICAS_REDES.agrupar, raiz_proyectos(), cid, piezas, logos)
+    return {"piezas": piezas}
 
 
 @app.post("/api/graficas/{cid}/piezas", status_code=201)
@@ -27630,10 +27636,14 @@ def graficas_cambiar_pieza(cid: str, pieza_id: str, peticion: Request, cuerpo: d
 
 
 @app.delete("/api/graficas/{cid}/piezas/{pieza_id}")
-def graficas_borrar_pieza(cid: str, pieza_id: str, peticion: Request):
+def graficas_borrar_pieza(cid: str, pieza_id: str, peticion: Request, versiones: str = "soltar"):
+    """Borra una gráfica. Si se adaptó a las redes, `versiones` dice qué pasa con
+    las suyas: `soltar` (se quedan como gráficas normales) o `borrar`."""
     _ficha_de_graficas(cid, peticion)
-    _por_graficas(_graficas().borrar_pieza, raiz_proyectos(), cid, pieza_id)
-    return {"ok": True}
+    if GRAFICAS_REDES is None:
+        _por_graficas(_graficas().borrar_pieza, raiz_proyectos(), cid, pieza_id)
+        return {"ok": True}
+    return _por_graficas(GRAFICAS_REDES.borrar, raiz_proyectos(), cid, pieza_id, versiones)
 
 
 @app.get("/api/graficas/{cid}/piezas/{pieza_id}/fichero.{extension}")
@@ -27748,7 +27758,11 @@ def _guardar_capas(cid, pieza_id, peticion, cuerpo):
     with _CERROJO_TRABAJOS_CAPAS:
         for tid in [t for t, v in _TRABAJOS_CAPAS.items() if v["fin"] and ahora - v["fin"] > _VIDA_TRABAJO_CAPAS]:
             del _TRABAJOS_CAPAS[tid]
-        if pieza_id and any(v["cid"] == cid and v["pieza"] == pieza_id and not v["fin"] for v in _TRABAJOS_CAPAS.values()):
+        en_marcha = [v for v in _TRABAJOS_CAPAS.values() if pieza_id and v["cid"] == cid and v["pieza"] == pieza_id and not v["fin"]]
+        if any(v.get("redes") for v in en_marcha):
+            # no es un conflicto (409): basta con esperar, y así lo dice el editor
+            raise ErrorApi(423, "se está adaptando a las redes: espera unos segundos y vuelve a pulsar «Guardar». Tus cambios siguen aquí")
+        if en_marcha:
             raise ErrorApi(409, "esta pieza ya se está guardando: espera a que termine")
         tid = secrets.token_hex(8)
         trabajo = {"id": tid, "cid": cid, "pieza": pieza_id or "", "estado": "pintando", "hechas": 0,
@@ -27847,7 +27861,7 @@ def graficas_trabajo_capas(cid: str, tid: str, peticion: Request):
     trabajo = _TRABAJOS_CAPAS.get(str(tid))
     if not trabajo or trabajo["cid"] != cid:
         raise ErrorApi(404, "No se guardó: el servicio se reinició a mitad. Vuelve a pulsar «Guardar».")
-    return {k: trabajo[k] for k in ("estado", "hechas", "total", "resultado", "error", "codigo")}
+    return dict({k: trabajo[k] for k in ("estado", "hechas", "total", "resultado", "error", "codigo")}, nombre=trabajo.get("nombre") or "")
 
 
 # --- El editor con capas libres (rama graficas-2-editor, 12-11-2026;
@@ -28346,6 +28360,251 @@ def graficas_crear(cid: str, peticion: Request, cuerpo: dict = Body(default=None
         return doc, avisos
     doc, avisos = _por_capas(G._con_turno, hacer)
     return {"doc": doc, "avisos": avisos}
+
+
+# --- Una gráfica, adaptada a cada red, y «Tus plantillas» (rama graficas-6-redes,
+# 22-12-2026; pasos/graficas_redes.py y pasos/graficas_mis_plantillas.py). Sin IA:
+# no cuesta dinero. No tocan ningún vídeo.
+
+try:
+    import graficas_redes as GRAFICAS_REDES  # noqa: E402
+    import graficas_mis_plantillas as GRAFICAS_MIAS  # noqa: E402
+    ERROR_GRAFICAS_REDES = ""
+except Exception as _fallo_redes:  # noqa: BLE001
+    GRAFICAS_REDES = GRAFICAS_MIAS = None
+    ERROR_GRAFICAS_REDES = f"{type(_fallo_redes).__name__}: {_fallo_redes}"
+
+
+def _contexto_redes(cid, peticion):
+    """-> (R, M, raíz, x): x es lo que piden sus módulos para montar y pintar."""
+    if GRAFICAS_REDES is None:
+        raise ErrorApi(503, f"«Adaptar a las redes» no se ha podido cargar: {ERROR_GRAFICAS_REDES}")
+    _G, _K, kit, logo, oscuro, marca = _contexto_carrusel(cid, peticion)
+    return GRAFICAS_REDES, GRAFICAS_MIAS, raiz_proyectos(), {
+        "kit": kit, "logo": logo, "oscuro": oscuro, "marca": marca, "imagen_de": _imagen_de_graficas(cid)}
+
+
+def _pedido_de_redes(cuerpo):
+    """Lo que manda la pantalla, sin nada que no se conozca -> (sitios, rehacer, opciones)."""
+    cuerpo = cuerpo if isinstance(cuerpo, dict) else {}
+    disenos = _graficas().DISENOS_RED
+    sitios = [s for s in cuerpo.get("sitios") or [] if isinstance(s, str)] if isinstance(cuerpo.get("sitios"), list) else []
+    rehacer = [d for d in cuerpo.get("rehacer") or [] if d in disenos] if isinstance(cuerpo.get("rehacer"), list) else []
+    opciones = {}
+    for d, o in (cuerpo.get("opciones") if isinstance(cuerpo.get("opciones"), dict) else {}).items():
+        if d not in disenos or not isinstance(o, dict):
+            continue
+        limpia = {}
+        if isinstance(o.get("colocacion"), bool):
+            limpia["colocacion"] = o["colocacion"]
+        if "estilo" in o:
+            if o["estilo"] is not None and (type(o["estilo"]) is not int or o["estilo"] not in GRAFICAS_CARRUSEL.FAMILIAS):
+                raise ErrorApi(400, "ese estilo no está")
+            limpia["estilo"] = o["estilo"]
+        opciones[d] = limpia
+    return sitios, rehacer, opciones
+
+
+def _trabajo_de_redes(cid, pieza_id, total, hacer):
+    """Un trabajo con barra y «Cancelar» (se sigue en `.../capas/trabajo/{id}`).
+    `hacer(trabajo, avisar, sigue)` -> el resultado. Uno a la vez por gráfica."""
+    G = _graficas()
+    ahora = time.time()
+    with _CERROJO_TRABAJOS_CAPAS:
+        for viejo in [t for t, v in _TRABAJOS_CAPAS.items() if v["fin"] and ahora - v["fin"] > _VIDA_TRABAJO_CAPAS]:
+            del _TRABAJOS_CAPAS[viejo]
+        if pieza_id and any(v["cid"] == cid and v["pieza"] == pieza_id and not v["fin"] for v in _TRABAJOS_CAPAS.values()):
+            raise ErrorApi(409, "esta gráfica ya se está guardando o adaptando: espera a que termine")
+        tid = secrets.token_hex(8)
+        trabajo = {"id": tid, "cid": cid, "pieza": pieza_id or "", "redes": True, "cancelado": False, "estado": "pintando",
+                   "hechas": 0, "total": total, "nombre": "", "resultado": None, "error": "", "codigo": 0, "fin": 0}
+        _TRABAJOS_CAPAS[tid] = trabajo
+
+    def avisar(hechas, cuantas, nombre=""):
+        trabajo.update(hechas=hechas, total=cuantas, nombre=nombre)
+
+    def correr():
+        try:
+            resultado = hacer(trabajo, avisar, lambda: not trabajo["cancelado"])
+            trabajo.update(estado="listo", resultado=resultado)
+        except GRAFICAS_REDES.Cancelado:
+            trabajo.update(estado="error", error="cancelado", codigo=499)
+        except GRAFICAS_CAPAS.ErrorConflicto as fallo:
+            trabajo.update(estado="error", error=str(fallo), codigo=409)
+        except G.ErrorGraficas as fallo:
+            trabajo.update(estado="error", error=str(fallo), codigo=404 if isinstance(fallo, G.ErrorNoEsta) else 400)
+        except Exception as fallo:                          # noqa: BLE001
+            trabajo.update(estado="error", error=f"no se ha podido terminar: {fallo}", codigo=500)
+        finally:
+            trabajo["fin"] = time.time()
+    threading.Thread(target=correr, name=f"redes-{tid}", daemon=True).start()
+    return JSONResponse({"trabajo": tid, "total": total}, status_code=202)
+
+
+@app.get("/api/graficas/redes/catalogo")
+def graficas_redes_catalogo():
+    """Los sitios de cada red («Adaptar a las redes») y qué diseño usa cada uno."""
+    if GRAFICAS_REDES is None:
+        raise ErrorApi(503, f"«Adaptar a las redes» no se ha podido cargar: {ERROR_GRAFICAS_REDES}")
+    return GRAFICAS_REDES.catalogo()
+
+
+@app.get("/api/graficas/{cid}/piezas/{pieza_id}/redes")
+def graficas_ver_redes(cid: str, pieza_id: str, peticion: Request):
+    """Las versiones por red de una gráfica (o las de su original, si es una
+    versión), con su estado. Solo lee."""
+    R, _M, raiz, x = _contexto_redes(cid, peticion)
+    estado = _por_capas(R.estado_de, raiz, cid, pieza_id, (x["logo"], x["oscuro"]))
+    with _CERROJO_TRABAJOS_CAPAS:
+        # si se está adaptando (se cerró la pantalla a medias), la barra se retoma
+        estado["trabajo"] = next((t for t, v in _TRABAJOS_CAPAS.items() if v.get("redes") and v["cid"] == cid
+                                  and v["pieza"] == estado["id"] and not v["fin"]), "")
+    return estado
+
+
+@app.post("/api/graficas/{cid}/piezas/{pieza_id}/redes", status_code=202)
+def graficas_adaptar_redes(cid: str, pieza_id: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """Hace, o pone al día, las versiones de una gráfica para los sitios marcados:
+    {sitios, rehacer?: [diseño], vistos?: {diseño: sello}, opciones?: {diseño:
+    {colocacion?, estilo?}}, original?}. Un trabajo con barra. Las retocadas a mano
+    no se tocan salvo en `rehacer`, y ahí solo si siguen como se vieron (`vistos`).
+    `original`: true vuelve a pintarla si es de antes de cambiar el Kit."""
+    R, _M, raiz, x = _contexto_redes(cid, peticion)
+    sitios, rehacer, opciones = _pedido_de_redes(cuerpo)
+    vistos = (cuerpo or {}).get("vistos")
+    vistos = {str(d): str(s) for d, s in vistos.items()} if isinstance(vistos, dict) else {}
+    original = (cuerpo or {}).get("original") is True
+    estado = _por_capas(R.estado_de, raiz, cid, pieza_id)
+    if estado["id"] != pieza_id:
+        raise ErrorApi(400, "esta ya es la versión de una red: adapta su original")
+    total = len({R.POR_SITIO[s]["diseno"] for s in sitios if s in R.POR_SITIO})
+    if not total:
+        raise ErrorApi(400, "marca al menos una red")
+
+    def hacer(_trabajo, avisar, sigue):
+        hecho = R.adaptar(raiz, cid, pieza_id, sitios, x, avisar, sigue, rehacer, opciones, vistos, original)
+        return dict(hecho, id=pieza_id)
+    return _trabajo_de_redes(cid, pieza_id, total, hacer)
+
+
+@app.delete("/api/graficas/{cid}/redes/trabajo/{tid}")
+def graficas_redes_cancelar(cid: str, tid: str, peticion: Request):
+    """«Cancelar» mientras se adapta: para antes de la siguiente; lo hecho se queda."""
+    _ficha_de_graficas(cid, peticion)
+    trabajo = _TRABAJOS_CAPAS.get(str(tid))
+    if not trabajo or trabajo["cid"] != cid or not trabajo.get("redes"):
+        raise ErrorApi(404, "ese trabajo no está")
+    trabajo["cancelado"] = True
+    return {"ok": True}
+
+
+@app.post("/api/graficas/{cid}/piezas/{pieza_id}/redes/aceptar")
+def graficas_redes_aceptar(cid: str, pieza_id: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """«Mantener la mía» y «Está bien así», sobre una versión: quita su aviso
+    hasta el próximo cambio de la original. No toca el dibujo. {huella}: la de la
+    original que se estaba viendo (`redes.huella`); si ya es otra, 409."""
+    R, _M, raiz, x = _contexto_redes(cid, peticion)
+    return _por_capas(R.aceptar, raiz, cid, pieza_id, x, str((cuerpo or {}).get("huella") or ""))
+
+
+@app.get("/api/graficas/{cid}/piezas/{pieza_id}/redes.zip")
+def graficas_redes_zip(cid: str, pieza_id: str, peticion: Request):
+    """Todas las versiones en un ZIP, con una carpeta por red."""
+    from starlette.background import BackgroundTask  # noqa: PLC0415
+    R, _M, raiz, _x = _contexto_redes(cid, peticion)
+    ruta, nombre = _descarga_capas(cid, pieza_id, peticion, R.zip_redes)
+    return FileResponse(ruta, media_type="application/zip", filename=nombre, headers={"Cache-Control": "no-store"},
+                        background=BackgroundTask(os.remove, ruta))
+
+
+@app.get("/api/graficas/{cid}/piezas/{pieza_id}/textos")
+def graficas_textos_de_pieza(cid: str, pieza_id: str, peticion: Request):
+    """Lo que enseña «Guardar como plantilla»: los textos de una gráfica y si lleva foto."""
+    _R, M, raiz, x = _contexto_redes(cid, peticion)
+    return _por_capas(M.textos_de, raiz, cid, pieza_id, x)
+
+
+@app.get("/api/graficas/{cid}/plantillas")
+def graficas_mis_plantillas(cid: str, peticion: Request):
+    """«Tus plantillas» de este proyecto, la última primero."""
+    _R, M, raiz, _x = _contexto_redes(cid, peticion)
+    return {"plantillas": _por_capas(M.listar, raiz, cid), "tope": M.MAX_PLANTILLAS}
+
+
+@app.post("/api/graficas/{cid}/plantillas", status_code=201)
+def graficas_guardar_plantilla(cid: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """«Guardar como plantilla»: {pieza, nombre, cambian: [clave de texto], foto}. La gráfica no cambia."""
+    _R, M, raiz, x = _contexto_redes(cid, peticion)
+    cuerpo = cuerpo or {}
+    return _por_capas(M.guardar, raiz, cid, str(cuerpo.get("pieza") or ""), cuerpo, x)
+
+
+@app.put("/api/graficas/{cid}/plantillas/{tid}")
+def graficas_renombrar_plantilla(cid: str, tid: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """Cambia el nombre de una plantilla: {nombre}."""
+    _R, M, raiz, _x = _contexto_redes(cid, peticion)
+    return _por_capas(M.renombrar, raiz, cid, tid, (cuerpo or {}).get("nombre"))
+
+
+@app.delete("/api/graficas/{cid}/plantillas/{tid}")
+def graficas_borrar_plantilla(cid: str, tid: str, peticion: Request):
+    """Borra una plantilla; las gráficas hechas con ella se quedan."""
+    _R, M, raiz, _x = _contexto_redes(cid, peticion)
+    _por_capas(M.borrar, raiz, cid, tid)
+    return {"ok": True}
+
+
+@app.get("/api/graficas/{cid}/plantillas/{tid}/miniatura.jpg")
+def graficas_miniatura_plantilla(cid: str, tid: str, peticion: Request):
+    """La imagen de la gráfica con la que se guardó."""
+    _R, M, raiz, _x = _contexto_redes(cid, peticion)
+    return servir_fichero(peticion, _por_capas(M.miniatura, raiz, cid, tid))
+
+
+@app.post("/api/graficas/{cid}/plantillas/{tid}/vista")
+def graficas_vista_plantilla(cid: str, tid: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """Cómo queda con {textos, foto?, encuadre?}, y con `diseno`, en esa red. No guarda nada."""
+    _R, M, raiz, x = _contexto_redes(cid, peticion)
+    G = _graficas()
+    diseno = str((cuerpo or {}).get("diseno") or "")
+    if diseno and diseno not in G.DISENOS_RED:
+        raise ErrorApi(400, "esa red no está")
+
+    def pintar(p):
+        plantilla = M._leer(raiz, cid, tid)
+        return M.vista(p, raiz, cid, plantilla, cuerpo, diseno, x)
+    png, avisos = _por_capas(G._con_turno, pintar)
+    return {"img": G._uri_jpg(G.a_jpg(png, 720, 82)), "avisos": avisos}
+
+
+@app.post("/api/graficas/{cid}/plantillas/{tid}/crear", status_code=202)
+def graficas_crear_con_plantilla(cid: str, tid: str, peticion: Request, cuerpo: dict = Body(default=None)):
+    """«Crear la gráfica» con una plantilla: {textos, foto?, encuadre?, sitios?}.
+    Un trabajo con barra que la guarda y, con `sitios`, la adapta a esas redes."""
+    R, M, raiz, x = _contexto_redes(cid, peticion)
+    G = _graficas()
+    sitios, _rehacer, _opciones = _pedido_de_redes(cuerpo)
+    plantilla = _por_capas(M._leer, raiz, cid, tid)
+    total = 1 + len({R.POR_SITIO[s]["diseno"] for s in sitios if s in R.POR_SITIO})
+
+    def hacer(trabajo, avisar, sigue):
+        avisar(0, total, "la gráfica")
+        doc, avisos = G._con_turno(lambda p: M.usar(p, plantilla, cuerpo, x))
+        if not sigue():
+            raise R.Cancelado
+        pid = GRAFICAS_CAPAS.guardar(raiz, cid, doc, None, x["logo"], x["oscuro"])["id"]
+        trabajo["pieza"] = pid
+        hecho = {"hechas": [], "saltadas": [], "tocadas": [], "fallos": []}
+        if sitios:
+            try:
+                hecho = R.adaptar(raiz, cid, pid, sitios, x, lambda h, t, n: avisar(1 + h, 1 + t, n), sigue)
+            except R.Cancelado:
+                hecho["cancelado"] = True                   # la gráfica ya está guardada: no se pierde
+            except Exception as fallo:                      # noqa: BLE001
+                hecho["fallos"] = [{"diseno": "", "nombre": "las versiones", "error": str(fallo) if isinstance(fallo, G.ErrorGraficas)
+                                    else "han fallado al pintarlas; vuelve a intentarlo"}]
+        return dict(hecho, id=pid, avisos=avisos)
+    return _trabajo_de_redes(cid, None, total, hacer)
 
 
 @app.get("/api/graficas/iconos")

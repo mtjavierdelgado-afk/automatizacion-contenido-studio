@@ -1093,6 +1093,10 @@ def sintetizar_bloques(bloques, destino, cfg, avisar=None,
         try:
             wav, duracion, palabras = _toma_por_contexto(trozos, cfg, progreso)
         except TomaCortada as fallo:
+            # LO PARASTE TÚ: no se ha cortado nada (A11 del 22-12-2026). El
+            # gasto de lo que llegó ya lo ha apuntado el medidor
+            if type(fallo.__cause__).__name__ == "Cancelado":
+                raise fallo.__cause__ from None
             # CON AUDIO YA RECIBIDO NO HAY RESPALDO (D4): Cartesia ha cobrado
             # lo que genero, y grabar el texto entero otra vez de una sola
             # tirada lo pagaba dos veces -- y ademas sin secciones, asi que
@@ -1106,6 +1110,8 @@ def sintetizar_bloques(bloques, destino, cfg, avisar=None,
                 f"Vuelve a generar la voz cuando quieras reintentarlo. "
                 f"({fallo})") from fallo
         except Exception as fallo:  # noqa: BLE001
+            if type(fallo).__name__ == "Cancelado":
+                raise
             # Que el camino nuevo falle SIN haber recibido nada (no se ha
             # cobrado) no puede dejar sin voz al video: se cae al de siempre,
             # que es el mismo texto de una sola vez.
@@ -1881,8 +1887,13 @@ def regrabar_seccion(bloques, seccion_id, cfg, meta, destino, peticion="",
         wav_nuevo, _dur, marcas_nuevas = _toma_simulada(trozo, cfg)
     else:
         avisa(0.35, f"grabando {seccion_id} ({len(trozo.split())} palabras)")
-        wav_nuevo, _dur, marcas_nuevas = _toma_por_contexto(
-            [trozo], cfg, progreso)
+        try:
+            wav_nuevo, _dur, marcas_nuevas = _toma_por_contexto(
+                [trozo], cfg, progreso)
+        except TomaCortada as fallo:
+            if type(fallo.__cause__).__name__ == "Cancelado":
+                raise fallo.__cause__ from None           # lo paraste tú (A11)
+            raise
     marcas_nuevas = pronunciacion.devolver(marcas_nuevas, lista_pron)
 
     # 2b. EL AIRE ENTRE LOS BLOQUES DE LA SECCION. La toma entera lo recibe de

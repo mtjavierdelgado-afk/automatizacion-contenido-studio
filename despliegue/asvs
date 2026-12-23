@@ -7,7 +7,7 @@
 #
 #      asvs estado       como esta todo (esto es lo que hay que mandar si pides ayuda)
 #      asvs registro     que ha dicho el estudio ultimamente
-#      asvs reiniciar    apagar y encender
+#      asvs reiniciar    apagar y encender (no corta una tanda en marcha; --forzar para hacerlo)
 #      asvs actualizar   traer la ultima version (sin tocar tus videos)
 #                        (no para una tanda en marcha; --forzar para hacerlo)
 #      asvs clave        ver o cambiar la contrasena de acceso
@@ -143,7 +143,20 @@ registro() {
   journalctl -u as-video-studio -u as-video-login -n "${1:-60}" --no-pager
 }
 
+# REINICIAR CORTA LO QUE ESTE EN MARCHA, igual que actualizar (A3 del
+# 22-12-2026), y no preguntaba. Aqui solo se niega si SABE que hay algo: con el
+# estudio parado o colgado, reiniciar es justo lo que lo arregla.
 reiniciar() {
+  local activos
+  if [ "${1:-}" != "--forzar" ]; then
+    activos="$(_trabajos_activos)"
+    if [ "${activos:-0}" -gt 0 ]; then
+      no "hay $activos trabajo(s) en marcha: reiniciar ahora lo cortaria a medias."
+      echo "  Espera a que acabe, o fuerza con:"
+      echo "      asvs reiniciar --forzar"
+      exit 1
+    fi
+  fi
   systemctl restart as-video-login as-video-studio
   sleep 2
   estado
@@ -939,7 +952,7 @@ comparar_guion() {
 case "${1:-estado}" in
   estado|"")   estado ;;
   registro)    registro "${2:-60}" ;;
-  reiniciar)   reiniciar ;;
+  reiniciar)   reiniciar "${2:-}" ;;
   actualizar)  actualizar "${2:-}" ;;
   clave)       shift; estudio-clave "$@" ;;
   token)       token "${2:-ver}" ;;

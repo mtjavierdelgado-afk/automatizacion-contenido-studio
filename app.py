@@ -3083,6 +3083,8 @@ def _consumo_de_claude(peticion):
     return {"cupo": cupo, "avisos": cc.avisos({c["clave"]: c for c in cupo}),
             "resumen": resumen, "midiendo": cc.midiendo(),
             "umbrales": {"ojo": cc.UMBRAL_OJO, "malo": cc.UMBRAL_MALO},
+            # con clave de API cada llamada se paga: la pantalla lo avisa y no dice «gratis»
+            "por_uso": _claude_por_uso(),
             "nombres": cc.NOMBRES_VENTANA, "simulado": cc.simulado(), "ahora": time.time()}
 
 
@@ -4225,7 +4227,7 @@ def _desglose_de_eventos(eventos):
     vistas = set()
     confirmadas = estimadas = 0
     voz = {"grabacion": [0, 0.0], "regrabaciones": [0, 0.0]}
-    claude = {}
+    claude, claude_usd = {}, 0.0
     for e in eventos:
         usd = float(e.get("usd") or 0.0)
         prov = e.get("proveedor")
@@ -4270,6 +4272,9 @@ def _desglose_de_eventos(eventos):
                 leida = cache
             ficha["tokens"] += int(t.get("entrada") or 0) + int(t.get("salida") or 0) + (cache - leida)
             ficha["cache"] += leida
+            # solo lo que se PAGO (clave de API); con suscripcion no trae importe
+            ficha["usd"] = round(ficha.get("usd", 0.0) + usd, 4)
+            claude_usd += usd
     return {
         "imagenes": {k: {"cuantas": v[0], "usd": round(v[1], 4)} for k, v in imagenes.items()},
         "imagenes_confirmadas": confirmadas, "imagenes_estimadas": estimadas,
@@ -4278,7 +4283,8 @@ def _desglose_de_eventos(eventos):
                          key=lambda x: -x["tokens"]),
         "claude_tokens": sum(v["tokens"] for v in claude.values()),
         "claude_cache": sum(v["cache"] for v in claude.values()),
-        "usd": round(sum(v[1] for v in imagenes.values()) + sum(v[1] for v in voz.values()), 4),
+        "claude_usd": round(claude_usd, 4),
+        "usd": round(sum(v[1] for v in imagenes.values()) + sum(v[1] for v in voz.values()) + claude_usd, 4),
     }
 
 
@@ -10439,16 +10445,17 @@ def _revisar_y_apuntar(avisar, ctx, planos=None, forzar=False):
     except Exception:                                        # noqa: BLE001
         guia = ""
     encargo = str((ctx.estado.params("guion") or {}).get("prompt_general") or "")
-    veredictos = revisor.revisar(
-        ctx.proyecto, plan, imagenes, mirar, estilo=estilo, encargo=encargo,
-        reglas=_reglas_para_revisor(estilo, plan), guia=guia,
-        formato=str(plan.get("formato") or ""),
-        avisar=avisar,
-        # las reglas del estilo, con su gravedad (pasos/reglas_estilo.py)
-        reglas_estilo=_reglas_estilo().para_revisor(_reglas_estilo().de_estilo(estilo)),
-        # las imagenes base aprobadas (tipo de relato explicito; si no, {}):
-        # los planos editados desde una se comparan con ella
-        bases=p6.rutas_de_bases(ctx.proyecto, assets))
+    with COSTE.claude_de(ctx.proyecto, "assets"):          # con clave de API se paga
+        veredictos = revisor.revisar(
+            ctx.proyecto, plan, imagenes, mirar, estilo=estilo, encargo=encargo,
+            reglas=_reglas_para_revisor(estilo, plan), guia=guia,
+            formato=str(plan.get("formato") or ""),
+            avisar=avisar,
+            # las reglas del estilo, con su gravedad (pasos/reglas_estilo.py)
+            reglas_estilo=_reglas_estilo().para_revisor(_reglas_estilo().de_estilo(estilo)),
+            # las imagenes base aprobadas (tipo de relato explicito; si no, {}):
+            # los planos editados desde una se comparan con ella
+            bases=p6.rutas_de_bases(ctx.proyecto, assets))
     resumen = revisor.apuntar(ctx.proyecto, plan, veredictos)
     ctx.bitacora.anotar("revisor_imagenes", "assets", {
         "revisados": resumen.get("revisados"), "bien": resumen.get("bien"),
@@ -10521,7 +10528,11 @@ def _max_usd_del_revisor(ctx, revisor, ajustes):
     del_piloto = ajustes.get("piloto_tope_usd")
     if del_piloto is None:
         return tope
-    queda = float(del_piloto) - _piloto_gastado(ctx) - float(ajustes.get("piloto_portada_usd") or 0.0)
+    try:
+        gastado = _piloto_gastado(ctx)
+    except _PilotoPara:
+        return 0.0                      # sin saber lo gastado, el revisor no rehace nada
+    queda = float(del_piloto) - gastado - float(ajustes.get("piloto_portada_usd") or 0.0)
     try:
         ya = float(revisor.leer_estado(ctx.proyecto).get("gastado_usd") or 0.0)
     except Exception:                                       # noqa: BLE001
@@ -20553,6 +20564,20 @@ def crear_video_light(preset_id: str, cuerpo: dict = Body(default=None)):
         proyecto = Proyecto.crear(raiz_proyectos(), nombre)
     except OSError as fallo:
         raise ErrorApi(500, f"no se ha podido crear el vídeo: {fallo}")
+    try:
+        return _vestir_video_light(proyecto, preset_id, ficha_preset, nombre, datos, lleva, montaje_pedido)
+    except Exception:
+        # NACIDO A MEDIAS, FUERA (A12 del 22-12-2026): cada reintento dejaba otro
+        # vídeo vacío en Tus proyectos. Es la carpeta que se acaba de crear aquí
+        # mismo, sin nada pagado dentro
+        with _LOCK:
+            _CONTEXTOS.pop(proyecto.id, None)
+        shutil.rmtree(proyecto.raiz, ignore_errors=True)
+        raise
+
+
+def _vestir_video_light(proyecto, preset_id, ficha_preset, nombre, datos, lleva, montaje_pedido):
+    """El vídeo recién creado con su estilo y su encargo puestos. -> la ficha"""
     ctx = contexto(proyecto.id)
     ctx.proyecto.config[CONFIG_VIDEO_LIGHT] = True
     ctx.proyecto.config[CONFIG_ESTILO_LIGHT] = preset_id
@@ -24177,11 +24202,22 @@ def _piloto_vigilar():
             anotar_global("piloto_fallo", {"vigia": str(fallo)[:300]})
 
 
-def _piloto_cupo_lleno(tope_pct):
+def _claude_por_uso():
+    """¿Claude cobra cada llamada (clave de API puesta en el servidor)? -> bool"""
+    try:
+        return CONSUMO_CLAUDE is not None and any(
+            CONSUMO_CLAUDE.pago_por_uso(c) for c in _cuentas_para_medir())
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
+def _piloto_cupo_lleno(tope_pct, esperando=False):
     """El motivo para NO arrancar un video por el cupo de Claude, o "".
 
     Con varias cuentas manda la MEJOR: el CLI pasa a la siguiente cuando una se
-    agota. Sin medida no se para (y se pide una, en segundo plano)."""
+    agota. Sin medida no se para (y se pide una, en segundo plano). `esperando`
+    (el vigia, con un video en la cola): si sigue lleno, se vuelve a medir cada
+    media hora aunque nadie use Claude, o no se enteraria de que ha vuelto."""
     cc = CONSUMO_CLAUDE
     if cc is None:
         return ""
@@ -24192,21 +24228,35 @@ def _piloto_cupo_lleno(tope_pct):
                 cc.medir_en_segundo_plano(cuenta)
         cupos = cc.leer_cupo()
         ahora_ = time.time()
-        mejor = None
+        mejor, sin_saldo = None, False
         for cuenta in cuentas:
             ficha = cupos.get(cc.clave_de(cuenta))
             if not isinstance(ficha, dict):
                 return ""                             # una cuenta sin medir: no se para
-            uso = 1.0 if ficha.get("estado") == "rejected" else 0.0
-            for v in (ficha.get("ventanas") or {}).values():
+            agotado = cc.agotado(ficha, ahora_)
+            if agotado and ficha.get("sin_saldo"):
+                sin_saldo = True
+            uso = 1.0 if agotado else 0.0
+            # CON CLAVE DE API NO HAY CUPO que llenar: las ventanas son de la
+            # suscripcion de antes (A7 del 22-12-2026). Lo que la para es el saldo
+            for v in ({} if cc.pago_por_uso(cuenta) else ficha.get("ventanas") or {}).values():
                 reinicia = v.get("reinicia")
                 if reinicia and float(reinicia) <= ahora_:
                     continue
                 uso = max(uso, float(v.get("uso") or 0))
+            if agotado and cc.pago_por_uso(cuenta) and not ficha.get("sin_saldo"):
+                uso = 0.0                             # el agotado es de la suscripcion
             mejor = uso if mejor is None else min(mejor, uso)
+        if esperando and mejor is not None and mejor * 100 >= float(tope_pct):
+            for cuenta in cuentas:
+                if not cc.midiendo() and cc.toca_medir(cuenta, esperando=True):
+                    cc.medir_en_segundo_plano(cuenta)
     except Exception:                                       # noqa: BLE001
         return ""
     if mejor is not None and mejor * 100 >= float(tope_pct):
+        if sin_saldo:
+            return ("esperando cupo de Claude: la clave de API se ha quedado sin saldo. Recárgala "
+                    "en la web de Anthropic o vuelve a tu suscripción")
         return (f"esperando cupo de Claude: va por el {mejor * 100:.0f} % y el piloto no "
                 f"arranca vídeos por encima del {int(tope_pct)} %")
     return ""
@@ -24238,20 +24288,30 @@ def _piloto_retomar_ocupados(P, raiz):
     porque el video tenia otra cosa en marcha (algo lanzado a mano, una tanda
     de notas). En cuanto termina, vuelve a la cola como con «Reintentar» --sigue
     donde iba, sin repagar lo hecho--. Las demas paradas (el tope, las
-    imagenes marcadas, los vistos buenos) siguen esperando a una persona."""
+    imagenes marcadas, los vistos buenos) siguen esperando a una persona.
+
+    Y «cupo» (A10 del 22-12-2026): a Claude se le acabo el cupo a mitad. Sigue
+    cuando vuelve, con su mismo tope, y como mucho PILOTO_CUPO_VECES veces."""
     for ficha in P.listar(raiz):
-        if ficha.get("estado") != "parado" or ficha.get("tipo_parada") != "ocupado":
+        tipo = ficha.get("tipo_parada")
+        if ficha.get("estado") != "parado" or tipo not in PILOTO_SIGUE_SOLO:
             continue
         # solo las de este proceso, y nunca uno que ya salio en Publicar
         if ficha["id"] not in _PILOTO_ESPERAS or not ficha.get("pid") \
                 or _video_salio(ficha["pid"]) or _piloto_ocupado(ficha["pid"]):
             continue
+        if tipo == "cupo" and (
+                _PILOTO_CUPO.get(ficha["id"], 0) > PILOTO_CUPO_VECES
+                or _piloto_cupo_lleno(P.ajustes_del_video(raiz, ficha)["cupo_max_pct"], esperando=True)):
+            continue
         try:
             # y SOLO si sigue parado por eso (comprobado dentro del cerrojo del
             # piloto: entre mirar y retomar alguien pudo pararlo por otra cosa)
-            if P.preparar_reintento(raiz, ficha["id"], solo_si_tipo="ocupado") is None:
+            if P.preparar_reintento(raiz, ficha["id"], solo_si_tipo=tipo) is None:
                 continue
-            P.cambiar(raiz, ficha["id"], mensaje="retomado solo: lo que tenía en marcha ya terminó")
+            P.cambiar(raiz, ficha["id"], mensaje=(
+                "retomado solo: ha vuelto el cupo de Claude" if tipo == "cupo"
+                else "retomado solo: lo que tenía en marcha ya terminó"))
         except P.ErrorPiloto:
             pass
         _PILOTO_ESPERAS.discard(ficha["id"])
@@ -24277,7 +24337,7 @@ def _piloto_una_vuelta():
     for ficha in P.siguientes(raiz, ajustes["a_la_vez"]):
         if ficha["id"] in vivos:
             continue
-        motivo = _piloto_cupo_lleno(P.ajustes_del_video(raiz, ficha)["cupo_max_pct"])
+        motivo = _piloto_cupo_lleno(P.ajustes_del_video(raiz, ficha)["cupo_max_pct"], esperando=True)
         if motivo:
             if ficha.get("mensaje") != motivo:
                 try:
@@ -24325,7 +24385,7 @@ def _piloto_correr(raiz, vid):
                     raise _PilotoPara("se están rehaciendo imágenes con tus notas en ese vídeo "
                                       "(«Abrir el vídeo» → Imágenes): el piloto sigue solo "
                                       "cuando acaben", "Imágenes", "ocupado")
-                trabajo_id = ctx.gestor.lanzar("generar:piloto", _piloto_cadena, ctx, raiz, vid,
+                trabajo_id = ctx.gestor.lanzar("generar:piloto", _piloto_cadena_medida, ctx, raiz, vid,
                                                paso="ingesta", toca=[p["id"] for p in PASOS])
         _registrar_trabajo(trabajo_id, ctx.id)
         P.cambiar(raiz, vid, trabajo=trabajo_id)
@@ -24370,17 +24430,44 @@ def _piloto_nombre_etapa(etapa):
 #: reinicio o de un despliegue la decide una persona (lo mismo que hace
 #: `piloto.al_arrancar` con lo interrumpido).
 _PILOTO_ESPERAS = set()
+#: las paradas que no esperan a nadie: siguen solas cuando pasa lo que las paro
+PILOTO_SIGUE_SOLO = ("ocupado", "cupo")
+#: vid -> cuantas veces se ha parado por el cupo a mitad, y lo mas que se retoma
+#: solo: un cupo que se agota una y otra vez lo mira una persona
+_PILOTO_CUPO = {}
+PILOTO_CUPO_VECES = 3
+
+
+def _piloto_sin_cupo(fallo):
+    """La `LimiteAgotado` que hay detras de un fallo (los pasos la envuelven), o
+    None. Por el NOMBRE de la clase y nunca por el texto: OpenAI y Cartesia
+    tambien hablan de «limit»."""
+    vistos = set()
+    while fallo is not None and id(fallo) not in vistos:
+        if type(fallo).__name__ == "LimiteAgotado":
+            return fallo
+        vistos.add(id(fallo))
+        fallo = fallo.__cause__ or fallo.__context__
+    return None
 
 
 def _piloto_parar(raiz, vid, parada):
     P = _piloto()
-    if getattr(parada, "tipo", "") == "ocupado":
+    # EL PERMISO DE «SEGUIR IGUALMENTE» NO SE PIERDE si se para sin haberlo
+    # gastado: se aparto solo (A14 del 22-12-2026) y al retomarse volvia a parar
+    # por el mismo tope que ya habias mirado
+    saltar = ""
+    if getattr(parada, "tipo", "") in PILOTO_SIGUE_SOLO:
+        saltar = str(P.leer(raiz, vid).get("saltar") or "")
+    if getattr(parada, "tipo", "") == "cupo":
+        _PILOTO_CUPO[vid] = _PILOTO_CUPO.get(vid, 0) + 1
+    if getattr(parada, "tipo", "") in PILOTO_SIGUE_SOLO:
         _PILOTO_ESPERAS.add(vid)
     else:
         _PILOTO_ESPERAS.discard(vid)
     # EL PORQUE Y EL DONDE VAN EN LA FICHA, no en «Para revisar»: al retomarlo
     # se borran (ya no son verdad), y lo apuntado para revisar se queda
-    P.cambiar(raiz, vid, estado="parado", trabajo="", terminado=ahora(), saltar="",
+    P.cambiar(raiz, vid, estado="parado", trabajo="", terminado=ahora(), saltar=saltar,
               tipo_parada=parada.tipo, porque=str(parada)[:400], donde=parada.donde[:80],
               mensaje=("Detenido: " + str(parada))[:400])
 
@@ -24517,10 +24604,23 @@ def _piloto_tanda(avisar, ctx, tanda):
 
 
 def _piloto_gastado(ctx):
+    """Lo gastado de verdad en el video, para el tope. SIN CIFRA NO SE SIGUE
+    (A6 del 22-12-2026), como en `_piloto_previsto`: contaba 0 $ y el tope
+    dejaba pasar lo que no habia podido sumar."""
     try:
         return float(medidor(ctx).total().get("total_usd") or 0.0)
-    except Exception:                                       # noqa: BLE001
-        return 0.0
+    except Exception as fallo:                              # noqa: BLE001
+        raise _PilotoPara(f"no se ha podido leer lo que ya lleva gastado este vídeo "
+                          f"({str(fallo)[:120]}): sin esa cifra el tope no protege",
+                          "Piloto → Ajustes", "tope") from None
+
+
+def _piloto_coste_para_ficha(ctx):
+    """Lo mismo, solo para ENSENARLO en la ficha: None si no se puede leer."""
+    try:
+        return round(_piloto_gastado(ctx), 3)
+    except _PilotoPara:
+        return None
 
 
 def _piloto_usd_portada_pendiente(raiz, vid, aj):
@@ -24819,7 +24919,10 @@ def _piloto_portada_ia_cabe(ctx, aj, tope_usd):
     igualmente» sobre el tope: None), o sin portada de IA pedida, si."""
     if tope_usd is None or aj.get("portadas") not in ("ambas", "ia"):
         return True
-    return _piloto_gastado(ctx) + _piloto_usd_portada(aj) <= float(tope_usd)
+    try:
+        return _piloto_gastado(ctx) + _piloto_usd_portada(aj) <= float(tope_usd)
+    except _PilotoPara:
+        return False                    # sin saber lo gastado, la del plano (gratis)
 
 
 def _piloto_portadas(avisar, ctx, raiz, vid, aj, tope_usd=None):
@@ -25015,6 +25118,12 @@ def _piloto_tope_antes_de_dibujar(ctx, raiz, vid, aj):
     return max(0.0, aj["tope_usd"] - gastado - por_dibujar - portada), portada
 
 
+def _piloto_cadena_medida(avisar, ctx, raiz, vid):
+    """La cadena, con lo que cobre Claude (clave de API) contado en este video."""
+    with COSTE.claude_de(ctx.proyecto, "render"):
+        return _piloto_cadena(avisar, ctx, raiz, vid)
+
+
 def _piloto_cadena(avisar, ctx, raiz, vid):
     """EL VIDEO ENTERO, en un trabajo. Las paradas se apuntan y no son un error."""
     P = _piloto()
@@ -25073,8 +25182,21 @@ def _piloto_cadena(avisar, ctx, raiz, vid):
         etapa("portadas", "preparando las portadas")
         _piloto_portadas(_piloto_tramo(avisar, "portadas"), ctx, raiz, vid, aj,
                          None if saltar == "tope" else aj["tope_usd"])
-    except _PilotoPara as parada:
-        P.cambiar(raiz, vid, coste_usd=round(_piloto_gastado(ctx), 3))
+    except Exception as fallo:                              # noqa: BLE001
+        # SIN CUPO DE CLAUDE A MITAD (A10 del 22-12-2026): no es un fallo del
+        # video. Se aparta y sigue solo cuando vuelve; sin SALDO (clave de API)
+        # no vuelve solo, asi que eso espera a una persona
+        limite = None if isinstance(fallo, _PilotoPara) else _piloto_sin_cupo(fallo)
+        if isinstance(fallo, _PilotoPara):
+            parada = fallo
+        elif limite is not None and not PASOS_MODULOS.medios.es_cancelado(fallo):
+            parada = (_PilotoPara(str(limite)[:300], "Configuración → Consumo de Claude")
+                      if getattr(limite, "sin_saldo", False) else
+                      _PilotoPara("se acabó el cupo de Claude a mitad: el piloto sigue solo donde iba "
+                                  "cuando vuelva", "Configuración → Consumo de Claude", "cupo"))
+        else:
+            raise
+        P.cambiar(raiz, vid, coste_usd=_piloto_coste_para_ficha(ctx))
         _piloto_parar(raiz, vid, parada)
         salida["parado"] = str(parada)
         avisar(1.0, f"el piloto se ha detenido: {parada}", "Detenido")
@@ -25082,7 +25204,7 @@ def _piloto_cadena(avisar, ctx, raiz, vid):
     final = P.leer(raiz, vid)
     estado = "revisar" if final.get("revisar") else "listo"
     P.cambiar(raiz, vid, estado=estado, etapa="fin", trabajo="", terminado=ahora(),
-              coste_usd=round(_piloto_gastado(ctx), 3), saltar="",
+              coste_usd=_piloto_coste_para_ficha(ctx), saltar="",
               mensaje=("listo para publicar" if estado == "listo"
                        else "listo para publicar, con cosas que revisar"))
     ctx.bitacora.anotar("piloto_terminado", None, {"piloto": vid, "estado": estado})
@@ -25161,8 +25283,9 @@ def _piloto_para_pantalla(ficha):
         salida["salio"] = _video_salio(ficha["pid"])
     # una parada por «ocupado» que se retoma sola (la vio nacer este proceso);
     # una de antes de un reinicio espera a «Reintentar», como todas
-    if ficha.get("estado") == "parado" and ficha.get("tipo_parada") == "ocupado":
-        salida["espera_sola"] = ficha.get("id") in _PILOTO_ESPERAS
+    if ficha.get("estado") == "parado" and ficha.get("tipo_parada") in PILOTO_SIGUE_SOLO:
+        salida["espera_sola"] = (ficha.get("id") in _PILOTO_ESPERAS
+                                 and _PILOTO_CUPO.get(ficha.get("id"), 0) <= PILOTO_CUPO_VECES)
     # TERMINADO A MANO (rama piloto-al-dia, X01 e Y05 del 12-11): fallo o se paro
     # antes del montaje, alguien lo arreglo y lo monto, y la tarjeta seguia
     # diciendo «Falló» (y ofrecia «Reintentar», que puede volver a pagar el
@@ -25176,7 +25299,11 @@ def _piloto_para_pantalla(ficha):
     if AUTO is not None and AUTO.es_automatico(ficha):
         a = ficha["auto"]
         salida["auto"] = {k: v for k, v in a.items() if k not in ("telegram", "avisado",
-                                                                  "envios_antes")}
+                                                                  "envios_antes", "aviso_pendiente")}
+        # PARARLO SUELTA SU HUECO y el piloto empieza (y paga) el guion siguiente:
+        # la pantalla lo dice al pulsar «Parar» (22-12-2026)
+        if ficha.get("estado") in ("en_cola", "trabajando"):
+            salida["auto"]["empieza_otro"] = _auto_empieza_otro(a)
         salida["auto"]["vivo"] = AUTO.estado_vivo(ficha, _auto_envios(ficha.get("pid")))
         salida["auto"]["hueco_texto"] = AUTO.bonito(a.get("hueco"))
         # ya no es «para publicar a mano»: lo lleva el automático
@@ -25271,19 +25398,29 @@ def piloto_parar(vid: str, peticion: Request):
     P = _piloto()
     ficha = _piloto_ficha_o_404(vid, peticion)
     if ficha["estado"] == "en_cola":
-        return _piloto_para_pantalla(P.cambiar(raiz_proyectos(), vid, estado="cancelado",
-                                               terminado=ahora(), mensaje="lo has parado tú"))
+        # SOLO SI SIGUE EN COLA: el vigia pudo arrancarlo entre leer y escribir, y
+        # decia «parado» mientras se hacia y se pagaba entero (A4 del 22-12-2026)
+        parada = P.parar_en_cola(raiz_proyectos(), vid, "lo has parado tú")
+        if parada is not None:
+            return _piloto_para_pantalla(parada)
+        ficha = _por_piloto(P.leer, raiz_proyectos(), vid)
     if ficha["estado"] != "trabajando":
         raise ErrorApi(409, "este vídeo no está trabajando")
+    return _piloto_para_pantalla(_piloto_cancelar(raiz_proyectos(), vid))
+
+
+def _piloto_cancelar(raiz, vid):
+    """Cancela un video que esta TRABAJANDO. -> su ficha"""
+    P = _piloto()
     # LA MARCA PRIMERO: si todavia se esta creando el video (sin trabajo), el
     # hilo la mira antes y despues de lanzarlo (`_piloto_correr`)
-    ficha = P.cambiar(raiz_proyectos(), vid, cancelar=True, mensaje="parando…")
+    ficha = P.cambiar(raiz, vid, cancelar=True, mensaje="parando…")
     if ficha.get("trabajo") and ficha.get("pid"):
         try:
             contexto(ficha["pid"]).gestor.cancelar(ficha["trabajo"])
         except (KeyError, ErrorApi):
             pass
-    return _piloto_para_pantalla(ficha)
+    return ficha
 
 
 @app.post("/api/piloto/videos/{vid}/seguir")
@@ -25318,7 +25455,11 @@ def piloto_seguir(vid: str, peticion: Request, cuerpo: dict = Body(default=None)
 def piloto_quitar(vid: str, peticion: Request):
     """Lo quita de la lista. El video, si se creo, se queda en Tus proyectos."""
     P = _piloto()
-    _piloto_ficha_o_404(vid, peticion)
+    antes = _piloto_ficha_o_404(vid, peticion)
+    if AUTO is not None and AUTO.es_automatico(antes) and antes["auto"].get("paso") in AUTO.EN_UPLOAD:
+        # la pantalla no ofrece el botón, pero una pestaña vieja sí: saldría
+        # igual en las redes y aquí ya no habría dónde pararlo (22-12-2026)
+        raise ErrorApi(409, "este vídeo ya está en Upload-Post y saldría igual: pulsa antes «No publicar»")
     ficha = _por_piloto(P.quitar, raiz_proyectos(), vid)
     return {"quitado": vid, "pid": ficha.get("pid") or ""}
 
@@ -25496,7 +25637,17 @@ def _auto_avisar(raiz, ficha, tipo, extra="", silencioso=False, clave=""):
                 viejo["viejo"] = True
         mid = TELEGRAM.enviar(texto, silencioso=silencioso)
     except Exception as fallo:                              # noqa: BLE001
-        anotar_global("piloto_auto_telegram", {"piloto": ficha["id"], "fallo": str(fallo)[:200]})
+        # QUEDA PENDIENTE y se reintenta en cada vuelta (A8 del 22-12-2026): casi
+        # todos los avisos salen UNA vez, al cambiar de paso, y con Telegram caído
+        # en ese momento no te enterabas nunca de que esperaba tu OK
+        nuevo = {"tipo": tipo, "extra": extra, "silencioso": bool(silencioso), "clave": clave,
+                 "paso": a.get("paso") or "preparando"}
+        if a.get("aviso_pendiente") != nuevo:
+            anotar_global("piloto_auto_telegram", {"piloto": ficha["id"], "fallo": str(fallo)[:200]})
+            try:
+                PILOTO.cambiar_auto(raiz, ficha["id"], {"aviso_pendiente": nuevo}, contar_rev=False)
+            except PILOTO.ErrorPiloto:
+                pass
         return
     avisado[clave] = time.time()
     mensajes.append({"mensaje": mid, "tipo": tipo, "cuando": ahora(), "texto": texto, "clave": clave})
@@ -25505,10 +25656,33 @@ def _auto_avisar(raiz, ficha, tipo, extra="", silencioso=False, clave=""):
         # abierta recibiría un «se cambió en otro sitio» falso
         actual = PILOTO.leer(raiz, ficha["id"]).get("auto") or {}
         avisado = dict(actual.get("avisado") or {}, **{clave: avisado[clave]})
-        PILOTO.cambiar_auto(raiz, ficha["id"], {"avisado": avisado, "telegram": mensajes[-10:]},
-                            contar_rev=False)
+        PILOTO.cambiar_auto(raiz, ficha["id"], {"avisado": avisado, "telegram": mensajes[-10:],
+                                                "aviso_pendiente": None}, contar_rev=False)
     except PILOTO.ErrorPiloto:
         pass
+
+
+def _auto_aviso_pendiente(raiz, ficha):
+    """Reintenta el aviso que no salió. Si el vídeo ya va por otro paso, no: lo
+    que decía ya no es verdad (el paso nuevo trae el suyo). -> la ficha al día"""
+    a = ficha.get("auto") or {}
+    p = a.get("aviso_pendiente")
+    if not isinstance(p, dict) or TELEGRAM is None or not TELEGRAM.conectado() or TELEGRAM.en_pausa():
+        return ficha
+    if p.get("paso") != (a.get("paso") or "preparando"):
+        return PILOTO.cambiar_auto(raiz, ficha["id"], {"aviso_pendiente": None}, contar_rev=False)
+    _auto_avisar(raiz, ficha, p.get("tipo"), p.get("extra") or "", bool(p.get("silencioso")),
+                 p.get("clave") or "")
+    return PILOTO.leer(raiz, ficha["id"])
+
+
+def _auto_empieza_otro(a):
+    """Si al parar este vídeo el piloto automático de su proyecto sigue
+    encendido y empezará otro para el mismo hueco. -> bool"""
+    try:
+        return bool((AUTO.leer_ficha(raiz_proyectos(), a.get("cid")) or {}).get("activo"))
+    except Exception:                                       # noqa: BLE001
+        return False
 
 
 def _auto_aviso_proyecto(raiz, cid, clave, tipo, texto, horas=24):
@@ -25787,9 +25961,43 @@ def _auto_refrescar(lotes=()):
     hilo.start()
 
 
+def _auto_terminado_a_mano(raiz, ficha, ahora_):
+    """EL AUTOMÁTICO QUE FALLÓ Y TERMINASTE TÚ (A9 del 22-12-2026). -> None si no
+    lo es; si lo es, lo mismo que `_auto_seguir`.
+
+    Seguía «detenido» para siempre: no se podía aprobar, mandaba «Nueva hora» y
+    ocupaba un hueco tras otro, también después de publicarlo desde Publicar.
+    Nunca lo publica él solo, ni en el nivel 3: pasa a esperar tu OK."""
+    a = ficha["auto"]
+    envios = _auto_envios(ficha["pid"])
+    dec = AUTO.reconciliar(dict(a, paso="espera_ok"), envios)
+    if dec["paso"]:
+        # ya lo publicaste o programaste tú desde Publicar
+        cambios = dict(AUTO.sincronizar(a, envios, ahora_, _publicar().REDES), paso=dec["paso"])
+        f = PILOTO.cambiar_auto(raiz, ficha["id"], cambios, si_paso=("preparando",))
+        if f is not None and dec["paso"] == "publicado":
+            _auto_avisar(raiz, f, "publicado", clave="publicado")
+        return dec["paso"] != "publicado"
+    if ((ficha.get("etapa") or "crear") not in _PILOTO_ANTES_DEL_MONTAJE
+            or ficha.get("id") in _PILOTO_ESPERAS or not _piloto_render_al_dia(ficha["pid"])):
+        return None
+    auto = dict(a, paso="espera_ok", rev=int(a.get("rev") or 0) + 1)
+    try:
+        auto["huella_mp4_final"] = _info_para_publicar(contexto(ficha["pid"])).get("mp4_huella") or ""
+    except Exception:                                       # noqa: BLE001
+        pass
+    # de una vez: con solo el paso cambiado, «aprobar» seguiría viéndolo a medias
+    f = PILOTO.cambiar(raiz, ficha["id"], estado="revisar", etapa="fin", trabajo="", porque="", donde="",
+                       tipo_parada="", saltar="", mensaje="lo terminaste tú a mano en el Studio", auto=auto)
+    _auto_avisar(raiz, f, "espera_ok", f"Lo terminaste a mano. Iría el {AUTO.bonito(a.get('hueco'))}.",
+                 clave="espera_ok")
+    return False
+
+
 def _auto_seguir(raiz, ficha, ahora_):
     """Los pasos 1-5 del vigía para UN vídeo automático (aunque la ficha del
     proyecto esté apagada). -> True si hay que preguntar a Upload-Post."""
+    ficha = _auto_aviso_pendiente(raiz, ficha)
     a = ficha["auto"]
     paso = a.get("paso") or "preparando"
     if paso in AUTO.PASOS_FINALES:
@@ -25815,6 +26023,10 @@ def _auto_seguir(raiz, ficha, ahora_):
         if estado in ("listo", "revisar"):
             _auto_al_terminar(raiz, ficha, ahora_)
             return False
+        if estado in ("parado", "error", "interrumpido") and pid:
+            hecho = _auto_terminado_a_mano(raiz, ficha, ahora_)
+            if hecho is not None:
+                return hecho
         if estado in ("parado", "error", "interrumpido"):
             razon = (AUTO.razones_durante(ficha) or [{"texto": "se detuvo"}])[0]
             _auto_avisar(raiz, ficha, "detenido", f"{razon['texto']}. {razon.get('que_hacer') or ''}",
@@ -26358,9 +26570,11 @@ def aprobar_no_publicar(vid: str, peticion: Request, cuerpo: dict = Body(default
             if ficha.get("estado") == "trabajando":
                 raise ErrorApi(409, "se está haciendo ahora mismo: páralo antes con «Parar»")
             ficha = _auto_cambiar(vid, rev, {"paso": "no_publicar"}, si_paso=AUTO.SIN_PROGRAMAR)
-            if ficha.get("estado") == "en_cola":
-                PILOTO.cambiar(raiz, vid, estado="cancelado", terminado=ahora(),
-                               mensaje="no se publica: lo dijiste tú")
+            if ficha.get("estado") == "en_cola" and PILOTO.parar_en_cola(
+                    raiz, vid, "no se publica: lo dijiste tú") is None:
+                # arrancó en este mismo instante: se para como cualquier otro (A4)
+                if PILOTO.leer(raiz, vid).get("estado") == "trabajando":
+                    _piloto_cancelar(raiz, vid)
         elif paso in ("programado", "reprogramando", "publicando", "fallo"):
             ficha = _auto_cambiar(vid, rev, {"paso": "retirando",
                                              "devolver_al_retirar": bool(datos.get("devolver"))},

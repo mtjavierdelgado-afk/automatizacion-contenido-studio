@@ -244,6 +244,22 @@ done
 montar; touch "$T/no_contesta" "$T/parado"; correr; codigo=$?
 ok '[ $codigo -eq 0 ] && grep -q "v2" "$T/raiz/app/app.py"' "y con el estudio parado se actualiza (puede ser el arreglo)"
 
+echo "[B3] asvs reiniciar: tampoco corta lo que este en marcha (A3, 23-12)"
+reiniciar() {
+  ASVS_RAIZ="$T/raiz" RAIZ_FALSA="$T/raiz" ASVS_BIN="$T/binarios" bash "$ASVS" reiniciar "$@" > "$T/salida" 2>&1
+}
+montar; echo 1 > "$T/trabajo_desde"; reiniciar; codigo=$?
+ok '[ $codigo -ne 0 ] && ! grep -q "systemctl restart" "$T/llamadas" && grep -q "asvs reiniciar --forzar" "$T/salida"' \
+   "con un trabajo en marcha no reinicia, y dice como forzarlo"
+montar; touch "$T/piloto_trabajando"; reiniciar; codigo=$?
+ok '[ $codigo -ne 0 ] && ! grep -q "systemctl restart" "$T/llamadas"' "ni con un video del piloto entre dos pasos"
+montar; echo 1 > "$T/trabajo_desde"; reiniciar --forzar
+ok 'grep -q "systemctl restart" "$T/llamadas"' "con --forzar si"
+montar; reiniciar
+ok 'grep -q "systemctl restart" "$T/llamadas"' "sin nada en marcha reinicia"
+montar; touch "$T/no_contesta"; reiniciar
+ok 'grep -q "systemctl restart" "$T/llamadas"' "y si el estudio esta colgado, tambien: para eso sirve"
+
 echo "[C] la version nueva no contesta: se vuelve a la anterior"
 montar; touch "$T/nueva_rota"; correr; codigo=$?
 ok '[ $codigo -ne 0 ]' "sale con error"

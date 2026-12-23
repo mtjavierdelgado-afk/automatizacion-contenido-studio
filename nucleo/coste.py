@@ -310,7 +310,11 @@ class Medidor:
         if proveedor not in PROVEEDORES:
             raise ValueError(f"proveedor desconocido: {proveedor}. "
                              f"Los proveedores son: {', '.join(PROVEEDORES)}")
-        importe = None if proveedor in SIN_DOLARES else _numero(usd)
+        # CLAUDE CON CLAVE DE API SI SE PAGA (22-12-2026): `reportar_claude` lo
+        # marca, y entonces su importe cuenta como el de cualquiera
+        sin_dolares = (proveedor in SIN_DOLARES
+                       and not (isinstance(detalle, dict) and detalle.get("pago_por_uso")))
+        importe = None if sin_dolares else _numero(usd)
         registro = {
             "id": None,
             "proveedor": proveedor,
@@ -323,7 +327,7 @@ class Medidor:
             "usd_estimado": bool(usd_estimado) and importe is not None,
             "momento": ahora(),
         }
-        if importe is None and proveedor not in SIN_DOLARES:
+        if importe is None and not sin_dolares:
             registro["sin_tarifa"] = True
         if isinstance(detalle, dict) and detalle:
             registro["detalle"] = detalle
@@ -446,6 +450,10 @@ def _acumular(destino, registro):
     for clave, valor in _cantidad(registro.get("cantidad")).items():
         destino["cantidad"][clave] += valor
     importe = _numero(registro.get("usd"))
+    if importe is not None and destino["usd"] is None:
+        # una llamada de Claude que SI se pago (clave de API): desde aqui su
+        # proveedor tiene importe y entra en el total
+        destino["usd"], destino["suma_al_total"] = 0.0, True
     if importe is not None and destino["usd"] is not None:
         destino["usd"] = round(destino["usd"] + importe, 6)
     if registro.get("usd_estimado"):
@@ -483,7 +491,8 @@ def cabecera(proveedores, total_usd):
     return "     ".join([
         f"OpenAI  {importe(abierto)} · {corto(abierto['tokens']['total'])} tok",
         f"TTS  {importe(voz)} · {corto(voz['cantidad']['caracteres'])} car",
-        f"Claude  {corto(cli['tokens']['total'])} tok",
+        ("Claude  " + (f"{importe(cli)} · " if cli["usd"] is not None else "")
+         + f"{corto(cli['tokens']['total'])} tok"),
         f"TOTAL  ${total_usd:.2f}",
     ])
 
@@ -585,6 +594,18 @@ def contexto(proyecto, paso, unidad=None):
                 _ACTIVOS[ident] = pila[-1]
             else:
                 _ACTIVOS.pop(ident, None)
+
+
+@contextlib.contextmanager
+def claude_de(proyecto, paso):
+    """Las llamadas a Claude de este hilo que nadie mide por su cuenta son de ese
+    video. Solo cuenta lo que se paga (ver `_medir_cli`)."""
+    previo = getattr(_LOCAL, "claude_de", None)
+    _LOCAL.claude_de = _Contexto(proyecto, paso)
+    try:
+        yield
+    finally:
+        _LOCAL.claude_de = previo
 
 
 @contextlib.contextmanager
@@ -766,15 +787,20 @@ def reportar_claude(sobre, operacion="cli", unidad=None, detalle=None):
         if ajuste.get("segundos") is not None:
             ficha["segundos"] = ajuste["segundos"]
     # el CLI informa de su coste, pero no se anota como dolares del video: no es
-    # un cargo por llamada sino consumo de una suscripcion ya pagada
-    if sobre.get("total_cost_usd") is not None:
+    # un cargo por llamada sino consumo de una suscripcion ya pagada. CON CLAVE
+    # DE API si es un cargo (lo marca `cli_claude`): se suma al video y al tope
+    usd = None
+    if sobre.get("_pago_por_uso"):
+        ficha["pago_por_uso"] = True
+        usd = sobre.get("total_cost_usd")
+    elif sobre.get("total_cost_usd") is not None:
         ficha["coste_suscripcion_usd"] = round(float(sobre["total_cost_usd"]), 4)
     ficha.update(detalle or {})
     return _anotar("claude_cli", operacion, unidad=unidad,
                    tokens={"entrada": usage.get("input_tokens"),
                            "salida": usage.get("output_tokens"),
                            "cache": cache},
-                   detalle=ficha)
+                   usd=usd, usd_estimado=True, detalle=ficha)
 
 
 # ----------------------------------------------------------- instrumentacion
@@ -909,6 +935,20 @@ def _medir_cli(original):
         # repaso llaman desde hilos sin contexto, y el respaldo de
         # `contexto_actual` les cargaria los tokens al video que este generando
         if not getattr(_LOCAL, "pila", None):
+            # CON CLAVE DE API ESO SE PAGA (22-12-2026): si quien llama ha dicho
+            # de que video es (`claude_de`: el piloto, el revisor), cuenta en el.
+            # Con suscripcion, como siempre: no se apunta
+            suelto = getattr(_LOCAL, "claude_de", None)
+            if suelto is None or not (isinstance(sobre, dict) and sobre.get("_pago_por_uso")):
+                return texto, sobre
+            # en la pila de ESTE hilo y sin pasar por `_ACTIVOS`: un contexto
+            # activo de mas dejaria sin dueño las imagenes que dibujan otros hilos
+            _pila().append(suelto)
+            try:
+                reportar_claude(sobre, operacion=str(kwargs.get("para") or "claude")[:60])
+                sobre["_coste_anotado"] = True
+            finally:
+                _pila().pop()
             return texto, sobre
         if isinstance(sobre, dict) and not sobre.get("_coste_anotado"):
             reportar_claude(sobre, operacion=str(kwargs.get("para") or "claude")[:60])

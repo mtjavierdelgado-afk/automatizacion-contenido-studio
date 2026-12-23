@@ -2541,7 +2541,56 @@ function conservandoScroll(selectores, pintar, sostener) {
 }
 
 function pintarConfig() {
-  return conservandoScroll(['#config', '#cuerpo-config'], pintarConfigDentro, '#cuerpo-config');
+  const devolver = conservandoBorradores('#cuerpo-config');
+  try {
+    return conservandoScroll(['#config', '#cuerpo-config'], pintarConfigDentro, '#cuerpo-config');
+  } finally { devolver(); }
+}
+
+/* LO QUE SE ESTABA ESCRIBIENDO SOBREVIVE AL REPINTADO (E22b): pegar una clave y
+   tocar otro ajuste la borraba. Lo pendiente son los campos de clave, la nota
+   nueva y lo marcado con `data-tocado`; al guardar, cada botón vacía el suyo
+   ANTES de repintar, así que lo guardado no vuelve. Con el cursor en su sitio. */
+const BORRADORES_PANTALLA = {};
+const SELECTOR_BORRADORES = 'input[type="password"], .nota-nueva textarea, input[data-tocado]';
+
+function conservandoBorradores(selector) {
+  const guardados = BORRADORES_PANTALLA[selector] = BORRADORES_PANTALLA[selector] || {};
+  const porSitio = nodo => {
+    const vistos = {};
+    return [...nodo.querySelectorAll(`${SELECTOR_BORRADORES}, input[data-conexion]`)].map(campo => {
+      const bloque = campo.closest('.bloque-config, .inicio-cuerpo') || nodo;
+      const base = `${(bloque.querySelector('h3, h2') || {}).textContent || ''}|${campo.dataset.conexion || campo.getAttribute('aria-label') || campo.tagName}`;
+      vistos[base] = (vistos[base] || 0) + 1;
+      return [`${base}|${vistos[base]}`, campo];
+    });
+  };
+  const antes = $(selector);
+  let foco = null;
+  if (antes) {
+    porSitio(antes).forEach(([clave, campo]) => {
+      if (campo.value && campo.matches(SELECTOR_BORRADORES)) guardados[clave] = campo.value; else delete guardados[clave];
+      if (campo === document.activeElement) {
+        let desde = null;
+        try { desde = campo.selectionStart; } catch (e) { /* un número no tiene cursor */ }
+        foco = { clave, desde };
+      }
+    });
+  }
+  return () => {
+    const ahora = $(selector);
+    if (!ahora) return;
+    porSitio(ahora).forEach(([clave, campo]) => {
+      if (guardados[clave] !== undefined) {
+        campo.value = guardados[clave];
+        if (campo.type !== 'password' && campo.tagName === 'INPUT') campo.dataset.tocado = '1';
+      }
+      if (foco && foco.clave === clave && document.activeElement !== campo) {
+        campo.focus({ preventScroll: true });
+        try { if (foco.desde !== null) campo.setSelectionRange(foco.desde, foco.desde); } catch (e) { /* sin cursor */ }
+      }
+    });
+  };
 }
 
 function pintarConfigDentro() {
@@ -3105,6 +3154,13 @@ function tarjetaCuentaCLI(cuenta, indice, cuentas) {
       }, '×')));
 
   if (sesion.error) tarjeta.appendChild(h('div', { clase: 'meta' }, sesion.error));
+  // la misma cuenta dos veces no suma cupo: cuando se acaba, se acaba en las dos
+  const gemela = sesion.conectada && sesion.correo
+    ? cuentas.findIndex(c => c.sesion && c.sesion.conectada && c.sesion.correo === sesion.correo) : -1;
+  if (gemela >= 0 && gemela < indice) {
+    tarjeta.appendChild(h('div', { clase: 'meta aviso cuenta-repetida' }, `Es la misma cuenta que la ${gemela + 1}.ª: `
+      + 'comparten el cupo, así que no sirve de respaldo. Quítala o entra con otra.'));
+  }
   if (sesion.conectada) {
     const aviso = avisoSalud(cuenta.salud);
     if (aviso) tarjeta.appendChild(aviso);
@@ -3409,8 +3465,10 @@ async function guardarClaves(cambios) {
     toast('claves guardadas');
     /* la clave de YouTube es una para los dos bloques (rama cierre-studio) */
     if ('youtube' in cambios) { await cargarConexionesConfig(); pintarModulo(); }
+    return true;
   } catch (e) {
     toast(e.message, true);
+    return false;
   }
 }
 
@@ -4994,7 +5052,7 @@ function arrancar() {
        'cuadro-texto']
         .map(id => document.getElementById(id))
         .forEach(nodo => { if (nodo) nodo.remove(); });
-      if (INICIO.abierta) cerrarInicio(true);
+      if (INICIO.abierta) salirDeLaGuia();
       if (ASISTENTE.abierto) conmutarAsistente(false);
       if (!$('#config').classList.contains('plegado')) conmutarConfig(false);
       if (COSTE.abierto) conmutarCoste();
@@ -6428,6 +6486,36 @@ async function volverAlSitio(sitio) {
     try { history.replaceState({ light: ahora }, ''); } catch (e) { /* sin historial */ }
   }
 }
+
+/* «ATRÁS» CON UNA VENTANA ABIERTA LA CIERRA (E9b y E21b): antes la pantalla de
+   debajo cambiaba de sitio y la ventana seguía. No se apunta nada al abrirlas
+   (hay muchas maneras de cerrarlas y quedarían paradas de más): se cierra la de
+   arriba y se deshace el paso con `forward()`, y ese segundo aviso no es de
+   nadie. Va ANTES que los demás oyentes de `popstate`. */
+function ventanaDeArriba() {
+  if (DIALOGO_ABIERTO.capa && DIALOGO_ABIERTO.capa.isConnected) return () => DIALOGO_ABIERTO.capa.click();
+  const editor = window.EditorCapas;
+  if (editor && document.body.classList.contains('ce-abierto') && editor.atras) return () => editor.atras();
+  if (INICIO.abierta) return () => salirDeLaGuia();
+  if ($('#config') && !$('#config').classList.contains('plegado')) return () => conmutarConfig(false);
+  if (MODULOS.actual === 'publicar' && PUB.diaAbierto) return () => cerrarDiaPublicar();
+  return null;
+}
+
+window.addEventListener('popstate', ev => {
+  if (HISTORIA.devuelta) {
+    clearTimeout(HISTORIA.devuelta);
+    HISTORIA.devuelta = 0;
+    ev.stopImmediatePropagation();
+    return;
+  }
+  const cerrar = ventanaDeArriba();
+  if (!cerrar) return;
+  ev.stopImmediatePropagation();
+  HISTORIA.devuelta = setTimeout(() => { HISTORIA.devuelta = 0; }, 800);
+  history.forward();
+  cerrar();
+});
 
 window.addEventListener('popstate', ev => {
   const sitio = ev.state && ev.state.light;
@@ -20808,7 +20896,30 @@ function pintarInicio() {
     if (cuadro) cuadro.scrollTop = 0;
     return;
   }
-  return conservandoScroll(['#inicio', '#inicio .cuadro'], pintarInicioDentro, '#inicio .cuadro');
+  const devolver = conservandoBorradores('#inicio');
+  try {
+    return conservandoScroll(['#inicio', '#inicio .cuadro'], pintarInicioDentro, '#inicio .cuadro');
+  } finally { devolver(); }
+}
+
+/* LA CLAVE PEGADA Y SIN «GUARDAR» NO SE TIRA AL PASAR DE TARJETA (E25b): se
+   guarda; si no se puede, uno se queda en la tarjeta con ella puesta. */
+async function pasarDeTarjetaInicio(paso) {
+  const campo = document.querySelector('#inicio .fila-clave input[type="password"]');
+  if (campo && campo.value.trim() && campo.guardarClave) {
+    if (INICIO.guardando) return;
+    INICIO.guardando = true;
+    const bien = await campo.guardarClave();
+    INICIO.guardando = false;
+    if (!bien) return;
+  }
+  if (INICIO.abierta) irAInicio(paso);
+}
+
+function salirDeLaGuia() {
+  const campo = document.querySelector('#inicio .fila-clave input[type="password"]');
+  if (campo && campo.value.trim() && !confirm('La clave que has pegado no se ha guardado. ¿Cerrar la guía y perderla?')) return;
+  cerrarInicio(true);
 }
 
 function pintarInicioDentro() {
@@ -20829,7 +20940,7 @@ function pintarInicioDentro() {
       }))),
     h('button', {
       clase: 'mini fantasma', title: 'Cerrar la guía; todo esto está en Configuración',
-      onclick: () => cerrarInicio(true),
+      onclick: () => salirDeLaGuia(),
     }, 'Saltar por ahora')));
 
   const cuerpo = h('div', { clase: 'inicio-cuerpo' }, h('h2', {}, tarjeta.titulo));
@@ -20837,11 +20948,11 @@ function pintarInicioDentro() {
   cuadro.appendChild(cuerpo);
 
   cuadro.appendChild(h('div', { clase: 'inicio-pie' },
-    n > 0 ? h('button', { clase: 'mini fantasma', onclick: () => irAInicio(n - 1) }, '‹ Atrás') : null,
+    n > 0 ? h('button', { clase: 'mini fantasma', onclick: () => pasarDeTarjetaInicio(n - 1) }, '‹ Atrás') : null,
     h('span', { clase: 'crece' }),
     ultima
       ? h('button', { clase: 'primario', onclick: () => cerrarInicio(true) }, 'Empezar')
-      : h('button', { clase: 'primario', onclick: () => irAInicio(n + 1) },
+      : h('button', { clase: 'primario', onclick: () => pasarDeTarjetaInicio(n + 1) },
         n === 0 ? 'Vamos' : 'Siguiente ›')));
 }
 
@@ -20864,11 +20975,17 @@ function estadoClaveInicio(puesta, cola) {
    promesa de `guardarClaves`, que repinta esta tarjeta al terminar. */
 function campoClaveInicio(placeholder, guardar) {
   const campo = h('input', { type: 'password', placeholder, autocomplete: 'off' });
-  const mandar = () => {
-    if (!campo.value.trim()) { toast('pega la clave primero', true); return; }
-    guardar(campo.value.trim());
+  const mandar = async () => {
+    const clave = campo.value.trim();
+    if (!clave) { toast('pega la clave primero', true); return false; }
     campo.value = '';
+    const bien = await guardar(clave);
+    // no se guardó: la clave vuelve a su campo (el que haya ahora en la tarjeta)
+    const ahora = document.querySelector('#inicio .fila-clave input[type="password"]');
+    if (!bien && ahora && !ahora.value) ahora.value = clave;
+    return bien;
   };
+  campo.guardarClave = mandar;
   campo.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); mandar(); } });
   return h('div', { clase: 'fila-clave' }, campo,
     h('button', { clase: 'primario mini', onclick: mandar }, 'Guardar'));
@@ -21480,6 +21597,11 @@ async function enviarAlAsistente(reintento) {
     toast('espera a que termine la respuesta anterior', true);
     return;
   }
+  // la charla aún no existe en la primera pregunta: sin esta marca, dos clics
+  // abrían dos charlas y la mandaban dos veces (E24b)
+  if (ASISTENTE.enviando && !reintento) return;
+  ASISTENTE.enviando = true;
+  $('#btn-enviar-asistente').disabled = true;
   // DESDE EL HISTORIAL TAMBIÉN SE PREGUNTA: se sale de la lista y se ve la
   // charla. Antes se mandaba con la lista delante y parecía que no hacía nada.
   ASISTENTE.verHistorial = false;
@@ -21497,6 +21619,7 @@ async function enviarAlAsistente(reintento) {
     campo.value = '';
     ajustarCampoAsistente();
     ADJUNTOS_ASISTENTE.length = 0;
+    ASISTENTE.enviando = false;
     pintarAdjuntosAsistente();
     pintarAsistente();
     latirAsistente();
@@ -21509,6 +21632,7 @@ async function enviarAlAsistente(reintento) {
       campo.disabled = false;
       return enviarAlAsistente(true);
     }
+    ASISTENTE.enviando = false;
     toast(e.message, true);
     campo.disabled = false;
     pintarAsistente();
@@ -21613,7 +21737,7 @@ function pintarAsistente() {
   campo.placeholder = listo
     ? 'Pregunta lo que quieras: un error, un paso parado, dónde está algo…'
     : 'Entra con tu cuenta de Claude para poder preguntar';
-  $('#btn-enviar-asistente').disabled = !listo || ocupada;
+  $('#btn-enviar-asistente').disabled = !listo || ocupada || !!ASISTENTE.enviando;
   pintarDictado();
   $('#btn-cancelar-asistente').hidden = !ocupada;
   // «Nueva» siempre que haya con quién hablar: una charla que está pensando
@@ -24504,16 +24628,24 @@ function seccionNotas() {
   caja.appendChild(h('div', { clase: 'nota-nueva' }, nueva,
     h('button', {
       clase: 'mini primario',
+      disabled: !!SISTEMA.guardandoNota,
       onclick: async () => {
+        // la marca vive fuera del botón: un repintado a medias pone otro (E23b)
+        if (SISTEMA.guardandoNota) return;
         const texto = nueva.value.trim();
         if (!texto) { toast('escribe la nota', true); return; }
+        SISTEMA.guardandoNota = true;
+        repintarClaves();
         try {
           await pedir(`${BASE}/api/sistema/notas`, { method: 'POST', cuerpo: { texto } });
-          nueva.value = '';
-          cargarSistema();
+          const campo = document.querySelector('.nota-nueva textarea');
+          if (campo && campo.value.trim() === texto) campo.value = '';
+          await cargarSistema();
         } catch (e) { toast(e.message, true); }
+        SISTEMA.guardandoNota = false;
+        repintarClaves();
       },
-    }, 'Añadir')));
+    }, SISTEMA.guardandoNota ? 'Guardando…' : 'Añadir')));
   const pendientes = notas.filter(n => n.estado !== 'hecha');
   const hechas = notas.filter(n => n.estado === 'hecha');
   const fila = nota => h('div', { clase: 'nota' + (nota.estado === 'hecha' ? ' hecha' : '') },
@@ -27225,7 +27357,7 @@ async function cargarPublicar(silencio) {
   try {
     if (PUB.seccion === 'ficha' && PUB.pid) {
       const antes = PUB.ficha;
-      PUB.ficha = await pedir(rutaPublicar(`/videos/${encodeURIComponent(PUB.pid)}`));
+      PUB.ficha = conRedesPedidas(await pedir(rutaPublicar(`/videos/${encodeURIComponent(PUB.pid)}`)));
       cargarHorariosPublicar(PUB.ficha.cliente || '_sin');
       avisarCambiosPublicar(antes, PUB.ficha);
       /* CLAUDE ACABA DE ESCRIBIR: se pinta YA, aunque haya un campo con el
@@ -27522,7 +27654,7 @@ function vistaPublicar() {
   if (PUB.seccion === 'ficha') return vistaFichaPublicar();
   altoBarraFichaPublicar();   // fuera de la ficha no hay barra: la burbuja baja
   const caja = h('div', { clase: 'publicar con-pestanas-publicar' });
-  const listos = ((colaParaAvisosPublicar() || {}).listos || []).length;
+  const listos = ((colaParaAvisosPublicar() || {}).listos || []).filter(quedaPorPublicar).length;
   caja.appendChild(h('div', { clase: 'cab-modulo-publicar' },
     h('h2', {}, 'Publicar'),
     h('span', { clase: 'meta' }, 'Textos por red, programar, subir y medir')));
@@ -27590,8 +27722,10 @@ function franjaNecesitanPublicar() {
     lista.forEach(e => {
       const fila = filaEnvioCola(e);
       if (e.estado === 'espera_ok') {
-        fila.appendChild(h('button', { type: 'button', clase: 'mini primario',
-          onclick: () => confirmarPendientePublicar(e) }, 'Dar el OK'));
+        fila.append(h('button', { type: 'button', clase: 'mini primario',
+          onclick: () => confirmarPendientePublicar(e) }, 'Dar el OK'),
+        h('button', { type: 'button', clase: 'mini peligro',
+          onclick: () => cancelarEnvioPublicar(e) }, 'Cancelar'));
       }
       caja.appendChild(fila);
     });
@@ -27705,6 +27839,11 @@ function estadoDeListo(v) {
   return todas ? 'publicado' : 'medias';
 }
 
+/* Lo que cuenta «Por publicar» (E8b): antes sumaba también lo publicado en todas. */
+function quedaPorPublicar(v) {
+  return !v.ilegible && estadoDeListo(v) !== 'publicado';
+}
+
 function pasaFiltroCola(v) {
   const f = filtrosCola();
   const texto = normalizarBusqueda(f.texto);
@@ -27793,7 +27932,8 @@ function filaListoPublicar(v) {
       h('b', { clase: 'nombre-listo' }, v.nombre || v.pid),
       h('span', { clase: 'meta' }, [v.cliente_nombre ? `📁 ${v.cliente_nombre}` : '📁 Sin proyecto',
         v.estilo_nombre ? `🎨 ${recortar(v.estilo_nombre, 28)}` : ''].filter(Boolean).join(' · '))),
-    redes,
+    v.ilegible ? h('span', { clase: 'pastilla error', title: 'El fichero con sus envíos está dañado: no se sabe si ya salió. '
+      + 'Mira en tus redes antes de publicarlo.' }, 'sus envíos no se pueden leer') : redes,
     h('button', { type: 'button', clase: 'primario mini', onclick: () => irASeccionPublicar('ficha', v.pid) },
       v.textos ? 'Abrir ›' : 'Preparar ›'));
 }
@@ -27811,7 +27951,9 @@ function seccionPorPublicar() {
   const visibles = todos.filter(pasaFiltroCola);
   const listos = h('section', { clase: 'bloque bloque-por-publicar' }, h('div', { clase: 'fila' },
     h('h3', { clase: 'crece' }, 'Vídeos listos para publicar'),
-    todos.length ? h('span', { clase: 'meta' }, filtrando ? `${visibles.length} de ${todos.length}` : `${todos.length}`) : null));
+    todos.length ? h('span', { clase: 'meta' }, filtrando ? `${visibles.length} de ${todos.length}`
+      : `${todos.filter(quedaPorPublicar).length} por publicar${todos.some(v => estadoDeListo(v) === 'publicado')
+        ? ` · ${todos.filter(v => estadoDeListo(v) === 'publicado').length} ya en todas sus redes` : ''}`) : null));
   if (todos.length) listos.appendChild(barraFiltrosCola(todos));
   if (!todos.length) {
     listos.appendChild(h('div', { clase: 'meta' },
@@ -28055,6 +28197,8 @@ function filaEnvioDiaPublicar(e) {
     debioSalirPublicar(e), botonComprobarPublicar(e),
     e.estado === 'espera_ok' ? h('button', { type: 'button', clase: 'mini primario',
       onclick: () => confirmarPendientePublicar(e) }, 'Dar el OK') : null,
+    e.estado === 'espera_ok' ? h('button', { type: 'button', clase: 'mini peligro',
+      onclick: () => cancelarEnvioPublicar(e) }, 'Cancelar') : null,
     fallo && e.superado ? h('span', { clase: 'meta motivo-cola' },
       e.superado_como === 'reenviado' ? 'se volvió a mandar' : 'ya salió en otro envío') : null,
     fallo && !e.superado ? h('button', { type: 'button', clase: 'mini fantasma',
@@ -28215,7 +28359,7 @@ function editarTextoPublicar(red, campo, valor) {
       const suyo = PUB.borradorDe;
       const textos = JSON.parse(JSON.stringify(PUB.borrador));
       guardarTextosPublicar().then(bien => {
-        if (!bien) PUB.ajenos = Object.assign(PUB.ajenos || {}, { [suyo]: textos });
+        if (!bien && PUB.descartadoDe !== suyo) PUB.ajenos = Object.assign(PUB.ajenos || {}, { [suyo]: textos });
       });
     }
     PUB.borrador = {};
@@ -28225,6 +28369,7 @@ function editarTextoPublicar(red, campo, valor) {
     [campo]: campo === 'hashtags' ? String(valor).split(/[\s,]+/).filter(Boolean) : valor,
   });
   ponerEstadoGuardadoPublicar('sin');
+  ponerContadoresPublicar();
   clearTimeout(PUB.guardando);
   PUB.guardando = setTimeout(guardarTextosPublicar, 900);
 }
@@ -28250,6 +28395,8 @@ async function reintentarAjenosPublicar() {
 async function guardarPendientePublicar() {
   if (!hayPendientePublicar()) return true;
   if (await guardarTextosPublicar()) return true;
+  // eligió «ver lo nuevo»: no queda nada suyo que perder
+  if (PUB.descartadoDe && !hayPendientePublicar()) return true;
   return confirm('No se han podido guardar los últimos cambios de los textos.\n\n'
     + '¿Seguir igualmente? Lo último que escribiste se pierde.');
 }
@@ -28262,6 +28409,7 @@ async function guardarPendientePublicar() {
 async function guardarTextosPublicar() {
   clearTimeout(PUB.guardando);
   PUB.guardando = null;
+  PUB.descartadoDe = '';
   const textos = JSON.parse(JSON.stringify(PUB.borrador));
   const pid = PUB.borradorDe || PUB.pid;
   if (!Object.keys(textos).length || !pid) return true;
@@ -28285,9 +28433,11 @@ async function guardarTextosPublicar() {
       if (!cuerpo.antes || !/otro sitio/.test(e.message || '')) throw e;
       if (!confirm('Esto se cambió en otro sitio hace un momento (por ejemplo, en el móvil).\n\n'
         + 'Aceptar = guardar lo tuyo igualmente · Cancelar = ver lo nuevo')) {
+        // primero lo nuevo: si no se puede traer, lo escrito aquí no se tira
+        const suya = await pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}`));
         if (PUB.borradorDe === pid || PUB.pid === pid) limpiarBorradorPublicar(textos);
-        toast('Descartado lo tuyo: ves lo que se guardó en el otro sitio');
-        return pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}`));
+        PUB.descartadoDe = pid;
+        return suya;
       }
       delete cuerpo.antes;
       return pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}`), { method: 'PUT', cuerpo });
@@ -28295,13 +28445,23 @@ async function guardarTextosPublicar() {
   })();
   PUB.guardadoEnCurso = peticion;
   try {
-    const ficha = await peticion;
+    const ficha = conRedesPedidas(await peticion);
+    if (PUB.descartadoDe === pid) {
+      /* se eligió «ver lo nuevo»: se pinta YA (aunque el cursor esté en un campo)
+         y se devuelve false, o quien iba a enviar mandaría un texto que nadie ha visto */
+      if (PUB.pid === pid) PUB.ficha = ficha;
+      ponerEstadoGuardadoPublicar(PUB.borradorDe === pid && hayPendientePublicar() ? 'sin' : 'ok', '', pid);
+      if (PUB.pid === pid && MODULOS.actual === 'publicar') { PUB.repintar = false; pintarModulo(); }
+      toast('Descartado lo tuyo: ves lo que se guardó en el otro sitio. Revísalo antes de seguir');
+      return false;
+    }
     if (PUB.borradorDe === pid || (!PUB.borradorDe && PUB.pid === pid)) limpiarBorradorPublicar(textos);
     if (PUB.pid === pid) PUB.ficha = ficha;
     ponerEstadoGuardadoPublicar(PUB.borradorDe === pid && hayPendientePublicar() ? 'sin' : 'ok', '', pid);
     if (PUB.pid === pid) {
       const aviso = document.querySelector('#modulo .aviso-programados-cambiados');
       if (aviso) aviso.replaceWith(avisoProgramadosCambiados(ficha));
+      ponerContadoresPublicar();
       repintarPublicarSinPisar();
     }
     if (PUB.ajenos && Object.keys(PUB.ajenos).length) reintentarAjenosPublicar();
@@ -28347,16 +28507,62 @@ window.addEventListener('beforeunload', ev => {
   ev.returnValue = '';
 });
 
+/* MARCAR REDES DEPRISA (E1b): cada casilla mandaba la lista que había al pulsar y
+   la última respuesta en llegar ganaba, así que dos clics seguidos perdían uno. Lo
+   pedido se ve ya (`PUB.redesPedidas`), los guardados van en fila y, si detrás hay
+   otro más nuevo, solo sale ese. */
 async function cambiarRedesPublicar(red, puesta) {
   const f = PUB.ficha;
-  const redes = new Set(f.redes || []);
+  const pid = PUB.pid;
+  const enMarcha = PUB.redesPedidas && PUB.redesPedidas.pid === pid ? PUB.redesPedidas : null;
+  const redes = new Set((enMarcha || f).redes || []);
   if (puesta) redes.add(red); else redes.delete(red);
-  try {
-    PUB.ficha = await pedir(rutaPublicar(`/videos/${encodeURIComponent(PUB.pid)}`), {
-      method: 'PUT', cuerpo: { redes: Object.keys(NOMBRES_RED).filter(r => redes.has(r)) },
-    });
-    pintarModulo();
-  } catch (e) { toast(e.message, true); }
+  const pedido = { pid, redes: Object.keys(NOMBRES_RED).filter(r => redes.has(r)),
+    guardadas: enMarcha ? enMarcha.guardadas : (f.redes || []) };
+  PUB.redesPedidas = pedido;
+  f.redes = pedido.redes;
+  pintarModulo();
+  const antes = PUB.redesEnCurso;
+  const superado = () => PUB.redesPedidas !== pedido && (PUB.redesPedidas || {}).pid === pid;
+  const guardado = (async () => {
+    if (antes) await antes;
+    if (superado()) return true;
+    try {
+      const ficha = await pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}`), {
+        method: 'PUT', cuerpo: { redes: pedido.redes } });
+      if (superado()) { PUB.redesPedidas.guardadas = pedido.redes; return true; }
+      if (PUB.redesPedidas === pedido) PUB.redesPedidas = null;
+      if (PUB.pid === pid) { PUB.ficha = ficha; pintarModulo(); }
+      return true;
+    } catch (e) {
+      toast(`no se han podido guardar las redes: ${e.message}`, true);
+      if (superado()) return false;
+      if (PUB.redesPedidas === pedido) PUB.redesPedidas = null;
+      // se vuelve a lo guardado: la casilla no puede enseñar algo que no quedó
+      if (PUB.pid === pid && PUB.ficha) { PUB.ficha.redes = pedido.guardadas; pintarModulo(); }
+      return false;
+    }
+  })();
+  PUB.redesEnCurso = guardado;
+  await guardado;
+  if (PUB.redesEnCurso === guardado) PUB.redesEnCurso = null;
+}
+
+/* Una ficha recién traída, con las redes que se acaban de marcar y aún se guardan. */
+function conRedesPedidas(ficha) {
+  const p = PUB.redesPedidas;
+  if (p && ficha && ficha.pid === p.pid) ficha.redes = p.redes;
+  return ficha;
+}
+
+/* Quien envía espera a que las casillas queden guardadas. false: no se pudo. */
+async function redesGuardadasPublicar() {
+  while (PUB.redesEnCurso) {
+    const ultima = PUB.redesEnCurso;
+    const bien = await ultima;
+    if (PUB.redesEnCurso === ultima || !PUB.redesEnCurso) return bien;
+  }
+  return true;
 }
 
 async function escribirTextosPublicar(redes, reintento) {
@@ -28371,7 +28577,8 @@ async function pedirTextosAClaudePublicar(redes, reintento) {
     + redes.map(r => NOMBRES_RED[r]).join(', ') + '.\n\nLo que hayas cambiado a mano en esas redes se sustituye. '
     + 'Va con tu suscripción de Claude (no se paga aparte).', { titulo: 'Escribir los textos', aceptar: 'Escribirlos' }))) return;
   try {
-    await guardarTextosPublicar();
+    // sin guardar lo escrito, Claude trabajaría sobre lo viejo y lo tuyo se perdería
+    if (!(await guardarTextosPublicar())) { toast('No se han pedido los textos: antes hay que guardar lo que escribiste', true); return; }
     await pedir(rutaPublicar(`/videos/${encodeURIComponent(PUB.pid)}/textos`), { method: 'POST', cuerpo: { redes } });
     // se ve YA, sin esperar a la siguiente vuelta del reloj
     Object.assign(PUB.ficha, { escribiendo: true, error_textos: '', escribiendo_redes: redes,
@@ -28409,7 +28616,7 @@ function resumenPublicadoFicha(f) {
   }
   const faltan = redesVisiblesPublicar(f).filter(r => !ultimos[r] || ['fallido'].includes(ultimos[r].estado));
   if (faltan.length) {
-    caja.appendChild(h('div', { clase: 'meta' }, `Para seguir con ${faltan.map(r => NOMBRES_RED[r]).join(', ')}: márcalas en Redes, `
+    caja.appendChild(h('div', { clase: 'meta' }, `Para seguir con ${faltan.map(r => NOMBRES_RED[r]).join(', ')}: ${faltan.length > 1 ? 'márcalas' : 'márcala'} en Redes, `
       + 'revisa su texto y publica. Donde ya salió no se vuelve a enviar sin preguntarte.'));
   }
   return caja;
@@ -29081,6 +29288,10 @@ function lineaCuandoConfirmado(f) {
       `Elige el día y la hora primero.${antes}`);
   }
   if (c.valor !== PUB.cuandoEnvio) return null;
+  if (horaPasadaPublicar(f)) {
+    return h('div', { clase: 'meta cuando-confirmado sin-hora', role: 'status' },
+      `Esa hora ya pasó (${cuandoLegible(c.valor)}): elige una de más adelante.`);
+  }
   return h('div', { clase: 'meta cuando-confirmado', role: 'status' },
     `✓ Hora elegida: ${cuandoLegible(c.valor)}. Pulsa «Programar para…» abajo para programarlo.`);
 }
@@ -29092,14 +29303,41 @@ function pasoEnviosPublicar() {
     bloqueEnviosFicha());
 }
 
+/* ¿La hora elegida ya pasó? Lo mismo que mira el servidor (más de 2 minutos por
+   delante), con SU reloj: la hora de la ficha más lo que lleva abierta. */
+function horaPasadaPublicar(f) {
+  const base = Date.parse(`${String(f.ahora || '').slice(0, 19)}Z`);
+  const elegida = Date.parse(`${String(PUB.cuandoEnvio || '').slice(0, 16)}:00Z`);
+  if (!f.vista_al) f.vista_al = Date.now();
+  if (!Number.isFinite(base) || !Number.isFinite(elegida)) return false;
+  return elegida <= base + (Date.now() - f.vista_al) + 2 * 60000;
+}
+
+/* POR QUÉ NO SALE POR EL CLIENTE (E10b): la barra decía «Todo listo para enviar»
+   y el no llegaba tras confirmar. Solo las redes que se mandarían ahora (las que
+   ya salieron no se repiten); «Dejar esperando mi OK» sí se puede. */
+function frenoClientePublicar(f, redes) {
+  const vivas = new Set((f.envios || []).filter(e => VIVOS_PUBLICAR.includes(e.estado)).map(e => e.red));
+  const nuevas = redes.filter(r => !vivas.has(r));
+  const frenadas = (nuevas.length ? nuevas : redes).filter(r => (f.freno_cliente || {})[r]);
+  if (!frenadas.length) return '';
+  const porque = f.freno_cliente[frenadas[0]].replace(/^./, c => c.toUpperCase());
+  return `${porque}${frenadas.length < redes.length ? ` (${enumerarPublicar(frenadas.map(r => NOMBRES_RED[r]))})` : ''}. `
+    + 'Espera su «sí» o anula su enlace en «Cuándo».';
+}
+
 /* LA BARRA DE ACCIÓN de la ficha (la de Crear): el estado o el motivo, el plan
    y el botón de lo elegido en «Cuándo». */
 function barraFichaPublicar(f) {
   const modo = PUB.modoEnvio || 'programar';
   if (modo === 'programar' && !PUB.cuandoEnvio) PUB.cuandoEnvio = f.hora_sugerida;
   const redes = redesDeLaFichaPublicar(f);
+  const pasada = modo === 'programar' && horaPasadaPublicar(f);
   const motivo = modo === 'mano' ? (redes.length ? '' : 'Elige al menos una red en la que se pueda publicar este vídeo.')
-    : motivoNoPublicar(f);
+    : motivoNoPublicar(f) || (pasada ? `Esa hora (${cuandoLegible(PUB.cuandoEnvio)}) ya pasó: elige otra en «Cuándo».` : '')
+      || frenoClientePublicar(f, redes);
+  // un guardado fallido no apaga el botón: enviar lo vuelve a intentar antes
+  const sinGuardar = !motivo && modo !== 'mano' && PUB.guardado && PUB.guardado.pid === f.pid && PUB.guardado.estado === 'error';
   const texto = modo === 'mano' ? 'Ya lo subí… ›' : modo === 'ahora' ? 'Publicar ahora ›'
     : `Programar para ${cuandoLegible(PUB.cuandoEnvio)} ›`;
   const perfil = (f.ajustes || {}).perfil;
@@ -29115,11 +29353,12 @@ function barraFichaPublicar(f) {
   } }, texto), { disabled: PUB.enviando || PUB.preguntando || !!motivo, title: motivo || '' });
   const esperar = modo === 'mano' ? null : botonDeBarra(h('button', { type: 'button',
     onclick: () => dejarPendientePublicar(modo) }, 'Dejar esperando mi OK'),
-  { secundario: true, disabled: PUB.enviando || PUB.preguntando || !redes.length,
+  { secundario: true, disabled: PUB.enviando || PUB.preguntando || !redes.length || pasada,
     title: 'Lo deja preparado sin enviarlo: saldrá en «Te necesitan» hasta que des el OK' });
   const barra = barraDeAccion({
-    clase: 'barra-publicar',
+    clase: `barra-publicar${motivo || sinGuardar ? ' con-motivo' : ''}`,
     estado: motivo ? { e: 'aviso', texto: motivo }
+      : sinGuardar ? { e: 'aviso', texto: 'Tus últimos cambios del texto no se han guardado: al enviar se vuelve a intentar.' }
       : { e: 'hecho', texto: modo === 'mano' ? 'Todo listo para subirlo a mano' : 'Todo listo para enviar' },
     plan, botones: [esperar, principal],
   });
@@ -29203,7 +29442,7 @@ async function masEmojisPublicar(red, campo, boton) {
     editarTextoPublicar(red, campo, r.texto);
     const sitio = document.querySelector(`[data-foco="${red}-${campo}"]`);
     if (sitio) sitio.value = r.texto;
-    await guardarTextosPublicar();
+    if (!(await guardarTextosPublicar())) return;
     toast(`${NOMBRES_RED[red]}: ${r.despues - r.antes} emoji${r.despues - r.antes === 1 ? '' : 's'} más`);
   } catch (e) {
     toast(e.message, true);
@@ -29239,6 +29478,44 @@ async function copiarTextoParaPublicar(texto, red) {
   if (!pid) return;
   pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}/copiado`), { method: 'POST', cuerpo: { red } })
     .catch(() => {});
+}
+
+/* CUÁNTO OCUPA (E3b): se podía escribir de más y el servidor lo cortaba sin
+   decirlo. La cuenta base la da el servidor (`usados`: descripción, llamada,
+   firma, hashtags y capítulos) y aquí se le suma lo tecleado desde entonces. */
+function pesoTextoPublicar(red, t) {
+  const largo = s => {
+    const letras = [...String(s || '').trim()];
+    if (red !== 'x') return letras.length;
+    // X cuenta doble los emojis y las letras asiáticas
+    return letras.reduce((n, c) => {
+      const k = c.codePointAt(0);
+      return n + (k <= 0x10FF || (k >= 0x2000 && k <= 0x200D) || (k >= 0x2010 && k <= 0x201F) || (k >= 0x2032 && k <= 0x2037) ? 1 : 2);
+    }, 0);
+  };
+  const cta = largo(t.cta);
+  const etiquetas = (t.hashtags || []).filter(Boolean).reduce((n, x) => n + largo(x) + 2, 0);
+  return largo(t.descripcion) + (cta ? cta + 2 : 0) + etiquetas;
+}
+
+function contadorTextoPublicar(red) {
+  const f = PUB.ficha || {};
+  const limite = ((f.formato_redes || {})[red] || {}).limite;
+  if (!limite) return null;
+  const usados = Math.max(0, (((f.compuestos || {})[red] || {}).usados || 0)
+    + pesoTextoPublicar(red, textosDeFicha(red)) - pesoTextoPublicar(red, (f.textos || {})[red] || {}));
+  const sobran = usados - limite;
+  return h('div', { clase: `meta contador-texto${sobran > 0 ? ' pasado' : ''}`, datos: { contador: red } },
+    `${usados.toLocaleString('es')} / ${limite.toLocaleString('es')} caracteres con la llamada a la acción y los hashtags`
+    + (sobran > 0 ? `: sobran ${sobran.toLocaleString('es')}. Acorta el texto o se cortará al enviarlo.` : ''));
+}
+
+/* En su sitio, sin repintar la ficha: hay alguien escribiendo. */
+function ponerContadoresPublicar() {
+  document.querySelectorAll('#modulo .contador-texto').forEach(viejo => {
+    const nuevo = contadorTextoPublicar(viejo.dataset.contador);
+    if (nuevo) viejo.replaceWith(nuevo);
+  });
 }
 
 /* EL TEXTO DE UNA RED, en su pestaña del paso Textos: los campos a la
@@ -29285,6 +29562,7 @@ function bloqueTextoRed(red) {
   }
   campos.appendChild(h('textarea', { rows: 5, value: t.descripcion || '', 'aria-label': `Texto de ${NOMBRES_RED[red]}`,
     datos: { foco: `${red}-descripcion` }, oninput: ev => editarTextoPublicar(red, 'descripcion', ev.target.value) }));
+  campos.appendChild(contadorTextoPublicar(red));
   const avisoTexto = avisoEmojisPublicar(red, 'descripcion');
   if (avisoTexto) campos.appendChild(avisoTexto);
   campos.appendChild(panelRevisionPublicar(`texto_${red}`, f.pid, campoTexto));
@@ -29549,6 +29827,7 @@ async function confirmarEnvioPublicar(modo, repetir) {
 }
 
 async function enviarFichaPublicar(modo, repetir) {
+  if (!(await redesGuardadasPublicar())) return;
   const f = PUB.ficha;
   let redes = (f.redes || []).filter(r => ((f.encaje || {})[r] || {}).nivel !== 'error');
   if (!redes.length) { toast('elige al menos una red', true); return; }
@@ -29585,12 +29864,18 @@ async function enviarFichaPublicar(modo, repetir) {
   PUB.enviando = true;
   pintarModulo();
   let hecho = false;
+  /* SIN GUARDAR NO SE ENVÍA (B1): el servidor manda SU texto, así que con un
+     guardado fallido salía el de antes mientras aquí se veía el nuevo. */
+  if (!(await guardarTextosPublicar())) {
+    PUB.enviando = false;
+    noEnviadoSinGuardarPublicar();
+    return;
+  }
   try {
-    const guardado = await guardarTextosPublicar();
     await pedir(rutaPublicar(`/videos/${encodeURIComponent(f.pid)}/enviar`), {
       method: 'POST', cuerpo: { redes, modo, cuando, confirmado: true, repetir: !!repetir },
     });
-    hecho = guardado;
+    hecho = true;
     toast(modo === 'ahora' ? 'Subiendo a Upload-Post…' : 'Programando…');
   } catch (e) {
     toast(e.message, true);
@@ -29603,6 +29888,12 @@ async function enviarFichaPublicar(modo, repetir) {
     return;
   }
   cargarPublicar(true);
+}
+
+function noEnviadoSinGuardarPublicar() {
+  pintarModulo();
+  toast(PUB.descartadoDe ? 'No se ha enviado nada: revisa el texto nuevo y vuelve a pulsar'
+    : 'No se ha enviado nada: tus últimos cambios del texto no se han podido guardar. Vuelve a intentarlo', true);
 }
 
 /* LA FICHA SE CIERRA AL PROGRAMAR O ENVIAR (notas del 20-10: «cuando completo
@@ -29643,27 +29934,34 @@ async function dejarPendientePublicar(modo) {
 }
 
 async function dejarPendienteFichaPublicar(modo) {
+  if (!(await redesGuardadasPublicar())) return;
   const f = PUB.ficha;
   const redes = (f.redes || []).filter(r => ((f.encaje || {})[r] || {}).nivel !== 'error');
   if (!redes.length) { toast('elige al menos una red', true); return; }
   try {
-    const guardado = await guardarTextosPublicar();
+    if (!(await guardarTextosPublicar())) { noEnviadoSinGuardarPublicar(); return; }
     const cuando = modo === 'programar' ? PUB.cuandoEnvio : '';
     await pedir(rutaPublicar(`/videos/${encodeURIComponent(f.pid)}/enviar`), {
       method: 'POST', cuerpo: { redes, modo: 'pendiente', cuando },
     });
-    if (guardado) {
-      cerrarFichaTrasEnvio(f, `Queda esperando tu OK${cuando ? ` para ${cuandoLegible(cuando)}` : ''}`
-        + ` en ${redes.map(r => NOMBRES_RED[r]).join(', ')} ✓ (sale en «Te necesitan»)`, cuando);
-      return;
-    }
-    toast('Queda esperando tu OK');
-    cargarPublicar(true);
+    cerrarFichaTrasEnvio(f, `Queda esperando tu OK${cuando ? ` para ${cuandoLegible(cuando)}` : ''}`
+      + ` en ${redes.map(r => NOMBRES_RED[r]).join(', ')} ✓ (sale en «Te necesitan»)`, cuando);
   } catch (e) { toast(e.message, true); }
 }
 
 async function confirmarPendientePublicar(envio) {
   return conCerrojoPublicar(() => darOkEnvioPublicar(envio));
+}
+
+/* Cada OK se manda aparte: con varias redes esperando son varias subidas del mes,
+   y desde la ficha irían en una sola. */
+function otrasEsperandoPublicar(envio, pid) {
+  const ficha = PUB.ficha && PUB.ficha.pid === pid ? PUB.ficha.envios : null;
+  const otras = (ficha || (colaParaAvisosPublicar() || {}).esperan_ok || []).filter(e => e.estado === 'espera_ok'
+    && e.id !== envio.id && (ficha || e.pid === pid) && (!envio.lote || e.lote === envio.lote));
+  if (!otras.length) return '';
+  return `\n\nEste vídeo espera también en ${enumerarPublicar([...new Set(otras.map(e => NOMBRES_RED[e.red]))])}. Cada OK se manda aparte `
+    + 'y gasta una subida de Upload-Post. Para que vayan juntas en una sola, cancela las que esperan y prográmalas desde la ficha.';
 }
 
 async function darOkEnvioPublicar(envio) {
@@ -29677,12 +29975,22 @@ async function darOkEnvioPublicar(envio) {
   const texto = `¿Dar el OK a ${NOMBRES_RED[envio.red]}?\n\n`
     + (envio.sin_hora ? 'Saldrá ahora.'
       : pasada ? `Su hora (${cuandoLegible(envio.cuando)}) ya pasó: saldrá ahora.`
-        : `Saldrá ${cuandoLegible(envio.cuando)} (hora de Lima).`);
+        : `Saldrá ${cuandoLegible(envio.cuando)} (hora de Lima).`)
+    + otrasEsperandoPublicar(envio, pid);
   if (!(await preguntarPublicar(texto, { titulo: 'Dar el OK', aceptar: 'Dar el OK' }))) return;
+  const mandar = extra => pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}/envios/${envio.id}/confirmar`), {
+    method: 'POST', cuerpo: Object.assign(pasada ? { confirmado: true, modo: 'ahora' } : { confirmado: true }, extra) });
   try {
-    await pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}/envios/${envio.id}/confirmar`), {
-      method: 'POST', cuerpo: pasada ? { confirmado: true, modo: 'ahora' } : { confirmado: true },
-    });
+    try {
+      await mandar({});
+    } catch (e) {
+      // ya salió por otro camino: antes solo se veía el error y este OK no se podía dar nunca
+      if (e.status !== 409 || !/conf[ií]rmalo/.test(e.message || '')) throw e;
+      if (!(await preguntarPublicar(`Ya está publicado o programado en ${NOMBRES_RED[envio.red]}. ¿Publicarlo OTRA VEZ ahí?`
+        + '\n\nSi no, pulsa «No» y quítalo con «Cancelar».',
+      { titulo: 'Ya enviado', aceptar: 'Sí, otra vez', cancelar: 'No' }))) return;
+      await mandar({ repetir: true });
+    }
     toast('Enviado');
   } catch (e) { toast(e.message, true); }
   if (!['cola', 'porpublicar'].includes(PUB.seccion)) refrescarAvisosPublicar();
@@ -29694,7 +30002,10 @@ async function reintentarEnvioPublicar(envio) {
 }
 
 async function reintentarEnvioFichaPublicar(envio) {
-  if (!(await preguntarPublicar(`¿Volver a mandar ${NOMBRES_RED[envio.red]}?\n\nVa con la misma clave que la primera vez: `
+  // se manda el envío ENTERO: todas las redes que iban con esta
+  const van = ((PUB.ficha || {}).envios || []).filter(e => e.lote && e.lote === envio.lote && e.estado === 'comprobar');
+  const nombres = enumerarPublicar((van.length ? van : [envio]).map(e => NOMBRES_RED[e.red]));
+  if (!(await preguntarPublicar(`¿Volver a mandar ${nombres}?${van.length > 1 ? ' Iban en la misma subida y se mandan juntas.' : ''}\n\nVa con la misma clave que la primera vez: `
     + 'si a Upload-Post ya le llegó, no se publica otra vez.', { titulo: 'Reintentar', aceptar: 'Volver a mandar' }))) return;
   try {
     await pedir(rutaPublicar(`/videos/${encodeURIComponent(PUB.pid)}/envios/${envio.id}/reintentar`), { method: 'POST' });
@@ -29734,11 +30045,17 @@ async function marcarAManoPublicar(red) {
 
 async function apuntarAManoPublicar(red) {
   // el enlace, en un panel de la casa (antes un prompt() del navegador)
-  const r = await dialogo({ titulo: `Ya lo subí a ${CORTOS_RED[red] || red}`,
-    campos: [{ clave: 'url', etiqueta: `Enlace del post en ${NOMBRES_RED[red]} (opcional):`, pista: 'https://…' }],
-    aceptar: 'Apuntarlo' });
-  if (!r) return;
-  const url = String(r.url || '').trim();
+  let url = '';
+  let aviso = '';
+  for (;;) {
+    const r = await dialogo({ titulo: `Ya lo subí a ${CORTOS_RED[red] || red}`, texto: aviso,
+      campos: [{ clave: 'url', valor: url, etiqueta: `Enlace del post en ${NOMBRES_RED[red]} (opcional):`, pista: 'https://…' }],
+      aceptar: 'Apuntarlo' });
+    if (!r) return;
+    url = String(r.url || '').trim();
+    if (!url || /^https?:\/\/\S+$/.test(url)) break;
+    aviso = 'Ese enlace no vale: tiene que empezar por https:// y no llevar espacios. Corrígelo o déjalo vacío.';
+  }
   try {
     await pedir(rutaPublicar(`/videos/${encodeURIComponent(PUB.pid)}/a-mano`), { method: 'POST', cuerpo: { red, url } });
     toast('Apuntado en el historial');
@@ -30029,6 +30346,16 @@ function filasEnvioFicha(e) {
 /* «VER LO QUE SE MANDÓ» (19-10-2026): los campos de texto tal como salieron
    hacia Upload-Post, por envío. Abierto o cerrado como lo dejaste: la ficha se
    repinta cada pocos segundos mientras algo está en el aire. */
+function nombreCampoMandado(red, campo) {
+  if (/alt_text$/.test(campo)) return 'Texto alternativo';
+  if (/first_comment$/.test(campo)) return 'Primer comentario';
+  if (/description$/.test(campo)) return 'Texto';
+  // en las redes sin título aparte, su «title» es el texto entero
+  if (campo === `${red}_title`) return ['youtube', 'facebook', 'linkedin', 'pinterest'].includes(red) ? 'Título' : 'Texto';
+  if (campo === 'title') return 'Título general';
+  return campo.replace(/\[\]$/, '').replace(`${red}_`, '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+}
+
 function loMandadoPublicar(e) {
   const campos = Object.entries(e.enviado || {}).filter(([, v]) => typeof v === 'string' && v);
   if (!campos.length) return h('span', {});
@@ -30037,7 +30364,7 @@ function loMandadoPublicar(e) {
     ontoggle: ev => { PUB.mandadoAbierto[e.id] = ev.currentTarget.open; } },
   h('summary', {}, `Ver lo que se mandó a ${CORTOS_RED[e.red] || e.red}`),
   ...campos.map(([k, v]) => h('div', { clase: 'campo-mandado' },
-    h('div', { clase: 'fila' }, h('b', { clase: 'crece' }, `${k} (${v.length} caracteres)`),
+    h('div', { clase: 'fila' }, h('b', { clase: 'crece' }, `${nombreCampoMandado(e.red, k)} (${v.length} caracteres)`),
       h('button', { clase: 'mini fantasma', onclick: () => copiarTexto(v) }, 'Copiar')),
     h('pre', { clase: 'texto-compuesto' }, v))),
   e.texto_publicado ? h('div', { clase: 'meta' },
@@ -30202,7 +30529,7 @@ async function correrAutoPublicar() {
 async function pedirCifrasAhoraPublicar() {
   const c = (PUB.metricasAuto || {}).coste || {};
   if (!(await preguntarPublicar('Pedir las cifras ahora, en segundo plano.\n\n'
-    + `Gasta ${c.consultas_vuelta != null ? c.consultas_vuelta : 'unas'} consulta(s) del cupo de Upload-Post `
+    + `Gasta ${c.consultas_vuelta != null ? plural(c.consultas_vuelta, 'consulta', 'consultas') : 'unas consultas'} del cupo de Upload-Post `
     + `(0 $: van incluidas en su plan) y tarda unos ${Math.max(1, Math.round(c.minutos_vuelta || 1))} min.\n\n¿Seguir?`,
   { titulo: 'Pedir las cifras ahora', aceptar: 'Pedirlas' }))) return;
   try {
@@ -31073,14 +31400,14 @@ function seccionClavesAnalizarCuentas() {
   clave('Apify (de pago, de respaldo)', 'El token de tu cuenta de apify.com. El plan gratis trae 5 $ '
     + 'al mes; leer una cuenta cuesta unos céntimos.', 'apify_token', c.apify || {});
   const tope = h('input', { type: 'number', min: 0, max: 500, step: 0.5, value: c.tope_usd, clase: 'numero-corto',
-    'aria-label': 'Tope al mes ($)', datos: { conexion: 'tope_usd' } });
+    'aria-label': 'Tope al mes ($)', datos: { conexion: 'tope_usd' }, oninput: () => { tope.dataset.tocado = '1'; } });
   caja.appendChild(h('div', { clase: 'fila pago-cuentas' },
     h('label', { clase: 'plano' }, h('input', { type: 'checkbox', checked: c.pago ? true : null,
       onchange: ev => guardarConexionConfig({ pago: ev.target.checked }) }),
     h('span', {}, 'Usar el servicio de pago cuando lo gratis no sirva'))));
   caja.appendChild(h('div', { clase: 'fila pago-cuentas' },
     h('label', {}, 'Tope al mes ($)'), tope,
-    h('button', { type: 'button', clase: 'mini', onclick: () => guardarConexionConfig({ tope_usd: tope.value }) }, 'Guardar tope'),
+    h('button', { type: 'button', clase: 'mini', onclick: () => { delete tope.dataset.tocado; guardarConexionConfig({ tope_usd: tope.value }); } }, 'Guardar tope'),
     h('span', { clase: 'meta' }, `gastado este mes: ${gasto.toFixed(2)} $ de ${Number(c.tope_usd || 0).toFixed(2)} $`)));
   return caja;
 }
@@ -31521,6 +31848,11 @@ function bloqueEncontraronSeo() {
   if (canal.caido) caja.appendChild(h('div', { clase: 'meta aviso-busquedas' }, 'Google cortó la conexión con tu canal: vuelve a conectarlo en Configuración.'));
   if ((seo.errores || {}).encontraron) caja.appendChild(cajaError(seo.errores.encontraron));
   if (!res.al) return caja;
+  if (res.sin_datos) {
+    caja.appendChild(h('div', { clase: 'meta sin-datos-youtube' }, 'YouTube no ha dado datos de este vídeo: o es muy nuevo (tarda '
+      + '2 o 3 días) o está en un canal distinto del que tienes conectado.'));
+    return caja;
+  }
   const partes = [`${res.vistas || 0} vistas`];
   if (res.porcentaje_visto !== undefined && res.porcentaje_visto !== null) partes.push(`${String(res.porcentaje_visto).replace('.', ',')} % visto de media`);
   if (res.duracion_media_s) partes.push(`${String(res.duracion_media_s).replace('.', ',')} s de media`);
@@ -34810,7 +35142,7 @@ async function cargarHorariosPublicar(cid) {
 
 function usarHoraPublicar(proxima) {
   PUB.cuandoEnvio = proxima;
-  toast(`Hora puesta: ${proxima.replace('T', ' ')}. Todavía no se ha programado nada: pulsa «Programar…»`);
+  toast(`Hora puesta: ${cuandoLegible(proxima)}. Todavía no se ha programado nada: pulsa «Programar…»`);
   pintarModulo();
 }
 
@@ -34829,7 +35161,7 @@ function sugerenciasCuandoPublicar(f) {
       h('span', { clase: 'crece meta' }, mejor
         ? `${mejor.dia_nombre} hacia las ${mejor.hora} (${mejor.franja}: ${mejor.indice}× lo normal, ${mejor.posts} publicaciones)`
         : `${g.texto} — punto de partida general, no sale de tus datos`
-          + (x.faltan ? ` (faltan ${x.faltan} publicación(es) con cifras para sugerir con las tuyas)` : '')),
+          + (x.faltan ? ` (falta${x.faltan === 1 ? '' : 'n'} ${plural(x.faltan, 'publicación', 'publicaciones')} con cifras para sugerir con las tuyas)` : '')),
       h('button', { clase: 'mini', onclick: () => usarHoraPublicar(mejor ? mejor.proxima : g.proxima) }, 'Usar')));
   });
   return caja;
@@ -34927,7 +35259,7 @@ function seccionInformePublicar() {
         h('span', { clase: 'meta' }, typeof t[k] === 'number' ? nombre + deCuantasPublicaciones(t, k) : nombre),
         cambio ? h('span', { clase: 'meta' }, `${cambio} vs. ${r.en_curso ? 'los mismos días del mes anterior' : 'mes anterior'}`) : null);
     })));
-  caja.appendChild(h('div', { clase: 'meta' }, `${r.videos} vídeo(s) · ${r.dias_con_publicacion} día(s) con publicación`
+  caja.appendChild(h('div', { clase: 'meta' }, `${plural(r.videos, 'vídeo', 'vídeos')} · ${plural(r.dias_con_publicacion, 'día', 'días')} con publicación`
     + (r.sin_cifras ? ` · ${r.sin_cifras} sin cifras (a mano o redes que no las dan)` : '')));
   const redes = Object.keys(r.por_red || {});
   if (redes.length) {
@@ -37675,24 +38007,31 @@ async function carruselesEnLoteGraficas(cid) {
   try {
     [cat, car] = await Promise.all([catalogoGraficas(), pedir(`${BASE}/api/graficas/carrusel/catalogo`)]);
   } catch (e) { toast(e.message, true); return; }
-  const r = await dialogo({
+  /* lo pegado no se pierde si algo no vale (E20b): se vuelve a abrir con ello y con
+     el porqué. Cancelar sigue siendo salir. */
+  let r = { texto: '', familia: '1', formato: cat.formato_defecto };
+  let inicio;
+  let fallo = '';
+  while (!inicio) {
+  r = await dialogo({
     titulo: 'Carruseles en lote',
-    texto: 'Sin IA y gratis. Separa cada carrusel con una línea que solo diga ---; dentro, cada párrafo es una lámina (como «Partir un texto»). '
+    texto: (fallo ? `⚠ ${fallo.replace(/[.\s]+$/, '')}. ` : '') + 'Sin IA y gratis. Separa cada carrusel con una línea que solo diga ---; dentro, cada párrafo es una lámina (como «Partir un texto»). '
       + 'Puedes empezar uno con «Familia: Gamer». También vale un CSV pegado de Excel o Sheets con las columnas familia, titular y una por lámina. Hasta 20 por tanda.',
     campos: [
-      { clave: 'texto', etiqueta: 'Los carruseles', tipo: 'textarea', max: 60000, pista: EJEMPLO_LOTE_GRAFICAS },
-      { clave: 'familia', etiqueta: 'Familia (para los que no digan la suya)', tipo: 'select', valor: '1',
+      { clave: 'texto', etiqueta: 'Los carruseles', tipo: 'textarea', max: 60000, valor: r.texto, pista: EJEMPLO_LOTE_GRAFICAS },
+      { clave: 'familia', etiqueta: 'Familia (para los que no digan la suya)', tipo: 'select', valor: r.familia,
         opciones: car.familias.map(f => ({ valor: String(f.n), nombre: `${f.n}. ${f.nombre}` })) },
-      { clave: 'formato', etiqueta: 'Tamaño', tipo: 'select', valor: cat.formato_defecto,
+      { clave: 'formato', etiqueta: 'Tamaño', tipo: 'select', valor: r.formato,
         opciones: cat.formatos.map(f => ({ valor: f.id, nombre: `${f.nombre} · ${f.W}×${f.H}` })) },
     ],
     aceptar: 'Hacer los carruseles',
   });
-  if (!r || !String(r.texto || '').trim()) return;
-  let inicio;
+  if (!r) return;
+  if (!String(r.texto || '').trim()) { fallo = 'Escribe o pega al menos un carrusel'; continue; }
   try {
     inicio = await pedir(apiGraficas(cid, '/capas/lote'), { method: 'POST', cuerpo: { texto: r.texto, familia: Number(r.familia), formato: r.formato } });
-  } catch (e) { toast(e.message, true); return; }
+  } catch (e) { fallo = String(e.message || 'No se ha podido'); }
+  }
   const marcar = texto => { GRAF.lotes[cid] = texto; pintarLight(); };
   marcar(`Haciendo 0 de ${inicio.total} carruseles…`);
   let ultimo = 0;
@@ -38358,13 +38697,22 @@ function cargarAprobacion(pid, forzar) {
     .finally(() => { APROB.pidiendo[pid] = false; if (PUB.pid === pid) repintarPublicarSinPisar(); });
 }
 
+/* La fecha que el cliente verá: solo si se ELIGIÓ (la sugerida se rellena sola). */
+function fechaElegidaPublicar(pid) {
+  const f = PUB.ficha || {};
+  if (f.pid !== pid || (PUB.modoEnvio || 'programar') !== 'programar' || !PUB.cuandoEnvio) return {};
+  const c = PUB.cuandoConfirmado;
+  const elegida = PUB.cuandoEnvio !== f.hora_sugerida || (c && c.pid === pid && c.valor === PUB.cuandoEnvio);
+  return elegida && !horaPasadaPublicar(f) ? { fecha: String(PUB.cuandoEnvio).slice(0, 16) } : {};
+}
+
 async function pedirEnlaceCliente(pid, dias) {
   const previo = ((APROB.porVideo[pid] || {}).datos || {}).enlace;
   if (previo && previo.vigente && !confirm('El enlace de antes dejará de valer y el cliente tendrá que volver a '
     + 'contestar con el nuevo (aunque ya lo hubiera aprobado). ¿Pedir uno nuevo?')) return;
   try {
     const d = await pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}/aprobacion`),
-      { method: 'POST', cuerpo: { dias } });
+      { method: 'POST', cuerpo: Object.assign({ dias }, fechaElegidaPublicar(pid)) });
     guardarTokenCliente(pid, d.token, (d.enlace || {}).id);
     APROB.porVideo[pid] = { datos: d, al: Date.now() };
     toast('Enlace listo: cópialo y mándaselo al cliente');
@@ -38372,6 +38720,7 @@ async function pedirEnlaceCliente(pid, dias) {
     toast(e.message, true);
   }
   pintarModulo();
+  cargarPublicar(true);   // la barra de abajo dice ya que falta su «sí»
 }
 
 async function anularEnlaceCliente(pid, ident) {
@@ -38386,6 +38735,7 @@ async function anularEnlaceCliente(pid, ident) {
     toast(e.message, true);
   }
   pintarModulo();
+  cargarPublicar(true);
 }
 
 function copiarEnlaceCliente(url) {

@@ -28184,6 +28184,10 @@ def _ficha_para_cliente(registro):
     fechas = sorted(str(e.get("cuando") or "") for e in datos.get("envios") or []
                     if e.get("estado") in ("espera_ok", "programado")
                     and not e.get("sin_hora") and e.get("cuando"))
+    # sin nada programado, la que se eligió al pedir el enlace (si no ha pasado)
+    prevista = str(registro.get("fecha") or "")
+    if not fechas and prevista > P._iso_lima()[:16]:
+        fechas = [prevista]
     return {
         "video": info.get("nombre") or "", "proyecto": info.get("cliente_nombre") or "",
         "hay_video": bool(info.get("montado")), "formato": info.get("formato") or "",
@@ -28300,7 +28304,7 @@ def aprobacion_ver(pid: str, peticion: Request):
 
 @app.post("/api/publicar/videos/{pid}/aprobacion")
 def aprobacion_crear(pid: str, peticion: Request, cuerpo: dict = Body(default=None)):
-    """{dias?, nota?} -> {token (SOLO ahora), enlace, …}. Anula los anteriores."""
+    """{dias?, nota?, fecha?} -> {token (SOLO ahora), enlace, …}. Anula los anteriores."""
     ctx = _ctx_publicable(pid, peticion)
     ve = _lo_que_ve_el_cliente(ctx)
     info, huella = ve["info"], ve["huella"]
@@ -28309,7 +28313,7 @@ def aprobacion_crear(pid: str, peticion: Request, cuerpo: dict = Body(default=No
                             "la aprobación del cliente")
     cuerpo = _cuerpo(cuerpo)
     hecho = _por_aprobacion(_aprobacion().crear, raiz_proyectos(), ctx.id,
-                            cuerpo.get("dias"), cuerpo.get("nota"), huella)
+                            cuerpo.get("dias"), cuerpo.get("nota"), huella, cuerpo.get("fecha"))
     ctx.bitacora.anotar("aprobacion_enlace", "render", {"caduca": hecho["enlace"]["caduca"]})
     return {"token": hecho["token"], **_aprobacion_para_dueno(ctx)}
 

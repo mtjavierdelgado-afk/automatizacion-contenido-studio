@@ -99,17 +99,24 @@ REVISOR_LIMITES = {"revisor_max_imagenes": (0, 200), "revisor_max_usd": (0.0, 10
                    "revisor_vueltas": (1, 5)}
 
 
+#: Cómo se llaman en la pantalla: el error se lee tal cual en Configuración.
+REVISOR_NOMBRES = {"revisor_max_imagenes": "Imágenes como mucho por tanda",
+                   "revisor_max_usd": "Gasto como mucho por vídeo ($)",
+                   "revisor_vueltas": "Vueltas del revisor"}
+
+
 def _tope_revisor(clave, valor):
     """El tope validado, o ValueError."""
     minimo, maximo = REVISOR_LIMITES[clave]
+    nombre = f"«{REVISOR_NOMBRES[clave]}»"
     if isinstance(valor, bool):
-        raise ValueError(f"{clave} es un número")
+        raise ValueError(f"{nombre} va en número")
     try:
         numero = float(valor)
     except (TypeError, ValueError):
-        raise ValueError(f"{clave} es un número") from None
+        raise ValueError(f"{nombre} va en número") from None
     if not minimo <= numero <= maximo:
-        raise ValueError(f"{clave}: entre {minimo} y {maximo}")
+        raise ValueError(f"{nombre} va de {minimo:g} a {maximo:g}")
     return round(numero, 2) if isinstance(minimo, float) else int(numero)
 
 

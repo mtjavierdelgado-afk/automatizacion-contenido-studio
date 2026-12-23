@@ -2424,7 +2424,8 @@ def componer(red, textos_red, ajustes, info, capitulos=None, datos_video=None):
                       f"{'n' if len(sobran) > 1 else ''} en {NOMBRE_RED[red]} (admite "
                       f"{SEO.tope_hashtags(red)}, contando los fijos del proyecto) y no se "
                       f"manda{'n' if len(sobran) > 1 else ''}: " + " ".join(f"#{t}" for t in sobran))
-    if medida(red, texto) > limite:
+    usados = medida(red, texto)               # entero, antes de recortar: el contador de la ficha
+    if usados > limite:
         # se recorta la DESCRIPCIÓN: cortando por el final se perdían la llamada a
         # la acción, la firma y los hashtags
         entera = str(textos_red.get("descripcion") or "").strip()
@@ -2486,7 +2487,7 @@ def componer(red, textos_red, ajustes, info, capitulos=None, datos_video=None):
     if not str(textos_red.get("descripcion") or "").strip():
         avisos.append("sin texto todavía")
     return {"texto": texto, "titulo": titulo if red in CON_TITULO else "",
-            "campos": campos, "avisos": avisos, "tags": tags}
+            "campos": campos, "avisos": avisos, "tags": tags, "usados": usados}
 
 
 # ----------------------------------------------------------- textos a mano
@@ -3173,6 +3174,7 @@ def ficha(raiz, info, ajustes):
         "envios": sorted(envios, key=lambda e: str(e.get("cuando") or ""), reverse=True),
         "programados_cambiados": cambiados,
         "programados_freno": _por_que_espera(espera) if espera else "",
+        "freno_cliente": _freno_por_red(raiz, pid, info, ajustes, redes, datos),
         "ajustes": {k: v for k, v in ajustes.items() if k != "cuentas"},
         "cuentas": ajustes.get("cuentas") or {},
         "clave": estado_clave(), "hora_sugerida": proxima_hora(ajustes.get("hora")),
@@ -3233,6 +3235,15 @@ def _espera_al_cliente(raiz, pid, info, ajustes, redes, datos=None):
             [r for r in redes if r in por_red])
     except aprobacion.ErrorAprobacion:
         return "ilegible"
+
+
+def _freno_por_red(raiz, pid, info, ajustes, redes, datos):
+    """{red: por qué} de las elegidas que el cliente no ha aprobado: la ficha lo
+    dice ANTES de pulsar, con lo mismo que mira `enviar`."""
+    if not _espera_al_cliente(raiz, pid, info, ajustes, redes, datos=datos):
+        return {}
+    frenos = {r: _espera_al_cliente(raiz, pid, info, ajustes, [r], datos=datos) for r in redes}
+    return {r: _por_que_espera(e) for r, e in frenos.items() if e}
 
 
 def _por_que_espera(espera):

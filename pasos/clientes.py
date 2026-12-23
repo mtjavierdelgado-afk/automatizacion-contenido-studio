@@ -4,6 +4,7 @@
     crear(nombre)                 -> ficha
     cambiar(cid, nombre=, oculto=, clave=)  -> ficha
     borrar(cid)                   -> los estilos que tenia quedan sin proyecto
+    recuperar(cid)                -> un proyecto borrado vuelve, con lo suyo
     asignar(preset_id, cid|"")
     abrir(cid, clave)             -> bool
 
@@ -27,6 +28,14 @@ nada.
 
 Vive en `<proyectos>/_sistema/clientes.json`: son datos, como las notas, y
 `asvs actualizar` no los toca.
+
+Borrar se puede deshacer (22-12-2026)
+-------------------------------------
+Los guiones de la Parrilla, la marca, las graficas y los ajustes de Publicar de
+un proyecto se guardan por su id. Al borrar el proyecto seguian en el disco,
+pero sin ninguna pantalla que llegara a ellos y sin aviso. Ahora la ficha se
+APARTA en `borrados` (con lo que era suyo) y se devuelve desde la Papelera: al
+volver el id, todo lo guardado con el vuelve a verse.
 """
 import hashlib
 import os
@@ -65,7 +74,14 @@ def _leer(raiz):
     # movido a mano a otro (el mismo estilo puede servir a dos clientes)
     videos = {str(k): str(v) for k, v in (datos.get("videos") or {}).items()
               if isinstance(v, str)}
-    return {"clientes": clientes, "estilos": estilos, "videos": videos}
+    salida = {"clientes": clientes, "estilos": estilos, "videos": videos}
+    # los apartados (ver «Borrar se puede deshacer»): la clave solo existe si hay
+    borrados = [b for b in (datos.get("borrados") or [])
+                if isinstance(b, dict) and isinstance(b.get("ficha"), dict)
+                and b["ficha"].get("id")]
+    if borrados:
+        salida["borrados"] = borrados
+    return salida
 
 
 def _escribir(raiz, datos):
@@ -162,18 +178,80 @@ def cambiar(raiz, cid, nombre=None, oculto=None, clave=None, logo=False):
 
 
 def borrar(raiz, cid):
-    """El proyecto se va; sus estilos (y sus videos) se quedan, sin proyecto."""
+    """El proyecto se va; sus estilos (y sus videos) se quedan, sin proyecto.
+
+    Su ficha se aparta con lo que era suyo, para poder devolverlo entero."""
     with _LOCK:
         datos = _leer(raiz)
-        _ficha(datos, cid)
+        ficha = _ficha(datos, cid)
         datos["clientes"] = [c for c in datos["clientes"] if c["id"] != cid]
         sueltos = [k for k, v in datos["estilos"].items() if v == cid]
         for preset in sueltos:
             datos["estilos"].pop(preset, None)
-        for video in [k for k, v in datos["videos"].items() if v == cid]:
+        videos = [k for k, v in datos["videos"].items() if v == cid]
+        for video in videos:
             datos["videos"].pop(video, None)
+        datos["borrados"] = [b for b in datos.get("borrados") or []
+                             if b["ficha"]["id"] != cid]
+        datos["borrados"].append({"ficha": ficha, "estilos": sueltos, "videos": videos,
+                                  "borrado": time.strftime("%Y-%m-%d %H:%M")})
         _escribir(raiz, datos)
         return sueltos
+
+
+def apuntar_en_borrado(raiz, cid, **datos_extra):
+    """Apunta algo en un proyecto apartado (que se quito su ficha del negocio)."""
+    with _LOCK:
+        datos = _leer(raiz)
+        for apartado in datos.get("borrados") or []:
+            if apartado["ficha"]["id"] == cid:
+                apartado.update(datos_extra)
+                _escribir(raiz, datos)
+                return
+
+
+def apartados(raiz):
+    """Los proyectos borrados, el ultimo primero. Sin la clave, como `publica`."""
+    return [dict(publica(b["ficha"]), borrado=b.get("borrado") or "",
+                 estilos=len(b.get("estilos") or []), videos=len(b.get("videos") or []))
+            for b in reversed(_leer(raiz).get("borrados") or [])]
+
+
+def recuperar(raiz, cid):
+    """Un proyecto borrado vuelve a la lista. -> {"cliente", "estilos", "videos",
+    "negocio"}
+
+    Un estilo o un video que ya esta en OTRO proyecto se queda en ese: lo movio
+    alguien despues de borrar. Si su nombre ya lo usa otro, vuelve con
+    «(recuperado)»."""
+    with _LOCK:
+        datos = _leer(raiz)
+        apartado = next((b for b in datos.get("borrados") or [] if b["ficha"]["id"] == cid), None)
+        if apartado is None:
+            raise ErrorCliente("ese proyecto ya no está en la papelera")
+        if len(datos["clientes"]) >= MAX_CLIENTES:
+            raise ErrorCliente(f"como mucho {MAX_CLIENTES} proyectos")
+        ficha = apartado["ficha"]
+        usados = {str(c.get("nombre") or "").lower() for c in datos["clientes"]}
+        nombre, n = str(ficha.get("nombre") or ficha["id"]), 1
+        base = nombre
+        while nombre.lower() in usados:
+            cola = " (recuperado)" if n == 1 else f" (recuperado {n})"
+            nombre, n = base[:MAX_NOMBRE - len(cola)] + cola, n + 1
+        ficha["nombre"] = nombre
+        datos["clientes"].append(ficha)
+        vivos = {c["id"] for c in datos["clientes"]}
+        vuelven = {}
+        for clave in ("estilos", "videos"):
+            vuelven[clave] = [k for k in apartado.get(clave) or []
+                              if datos[clave].get(k) not in vivos]
+            datos[clave].update({k: cid for k in vuelven[clave]})
+        datos["borrados"] = [b for b in datos["borrados"] if b is not apartado]
+        if not datos["borrados"]:
+            datos.pop("borrados")
+        _escribir(raiz, datos)
+        return {"cliente": publica(ficha), "estilos": vuelven["estilos"],
+                "videos": vuelven["videos"], "negocio": bool(apartado.get("negocio"))}
 
 
 def asignar(raiz, preset_id, cid):

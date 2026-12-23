@@ -100,6 +100,7 @@ $suites = @(
   'pasos\prueba_piloto_al_dia.py',
   'pasos\prueba_direccion_al_dia.py',
   'pasos\prueba_cierre_studio.py',
+  'pasos\prueba_graves.py',
   'pasos\prueba_png_seguro.py',
   'pasos\prueba_diagnostico_velocidad.py',
   'pasos\prueba_consumo_claude.py',

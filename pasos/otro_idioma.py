@@ -319,6 +319,9 @@ def material(proyecto, estado, p6):
         "cartelas": cartelas,
         "anclas": anclas,
         "modo_guion": modo_guion,
+        # la línea visual con la que se cortó cada plano (modo «guion»)
+        "lineas": ([dict(e.get("linea_gv") or {}) for e in escenas
+                    if str(e.get("narracion") or "").strip()] if modo_guion else []),
         "bloques_voz": [{"id": b.get("id"), "texto": b.get("texto")}
                         for b in ((meta or {}).get("bloques") or []) if isinstance(b, dict)],
         "ids": [str(e.get("id")) for e in escenas],
@@ -672,9 +675,17 @@ def comprobar_planos(copia, estado, p6, datos, esperadas=None):
     if esperadas:
         normal = medios.normalizar_texto
         mismo = getattr(p6, "_mismo_dicho", None) or (lambda a, b: a == b)
-        cambiados = [e["id"] for e in escenas
-                     if esperadas.get(e["id"]) and not mismo(
-                         normal(e.get("narracion") or ""), normal(esperadas[e["id"]]))]
+        cambiados = []
+        for i, e in enumerate(escenas):
+            suya, dicho = esperadas.get(e["id"]), normal(e.get("narracion") or "")
+            if not suya:
+                continue
+            vecinas = [esperadas.get(o["id"]) or "" for o in escenas[max(0, i - 1):i + 2] if o is not e]
+            # en modo «guion» el corte ya se ensayó: ni una palabra de más de la de
+            # al lado. En modo «voz» el corte se hereda, con la vara de siempre
+            if not mismo(dicho, normal(suya)) or (
+                    datos.get("modo_guion") and _dice_lo_de_al_lado(dicho, suya, vecinas)):
+                cambiados.append(e["id"])
         if cambiados:
             raise ErrorOtroIdioma(
                 f"con la voz nueva, {len(cambiados)} plano(s) no dicen lo que se tradujo "
@@ -737,6 +748,86 @@ def textos_traducidos(datos, traduccion):
         elif (traduccion.get("propios") or {}).get(escena["id"]):
             escenas[escena["id"]] = traduccion["propios"][escena["id"]]
     return textos_bloque, escenas, por_trozo
+
+
+def _guion_visual_de_la_copia(crudo, datos, por_trozo, p6):
+    """El guion visual de la copia: las líneas que cortaron el original, en orden,
+    cada una con lo que se oye mientras se ve, ya traducido."""
+    lineas = datos.get("lineas") or []
+    if not lineas or len(lineas) != len(por_trozo) or not all(lineas):
+        raise ErrorOtroIdioma("los planos de este vídeo no casan con su guion visual: vuelve a "
+                              "cortar los planos (Imágenes) antes de pasarlo a otro idioma")
+    try:
+        antes = p6.guion_visual.normalizar(crudo) if p6 is not None else dict(crudo or {})
+    except ValueError:
+        antes = {}
+    fuera = ("id", "entra_con", "entra_voz", "escena")
+    nuevo = {"origen": "parrilla", "aprobado": True, "corte_escenas": 2,
+             "planos": [dict({k: v for k, v in linea.items() if k not in fuera}, escena=i)
+                        for i, linea in enumerate(lineas)],
+             "visuales": [{"voz": voz, "visual": [linea["visual"]]}
+                          for linea, voz in zip(lineas, por_trozo)]}
+    for clave in ("estados", "sin_sorteo"):
+        if antes.get(clave):
+            nuevo[clave] = antes[clave]
+    return p6.guion_visual.normalizar(nuevo) if p6 is not None else nuevo
+
+
+def ensayar_corte(estado, p6, datos, traduccion):
+    """ANTES DE GRABAR LA VOZ: ¿la traducción se corta en los mismos planos?
+
+    El corte del modo «guion» depende solo de las palabras y de su orden, no de
+    cuánto duran, así que se puede hacer con una voz de mentira que dice la
+    traducción. Si no salen los mismos planos diciendo lo suyo, ErrorOtroIdioma:
+    todavía no se ha pagado nada. En modo «voz» manda `heredar`, que lo comprueba
+    `comprobar_planos` con la voz hecha."""
+    if not datos.get("modo_guion"):
+        return
+    bloques, esperadas, _trozos = textos_traducidos(datos, traduccion)
+    palabras = [{"w": w, "s": round(i * 0.4, 3), "e": round(i * 0.4 + 0.35, 3)}
+                for i, w in enumerate(w for texto in bloques.values()
+                                      for w in _palabras_de(marcas_tts.limpiar(texto)))]
+    params = estado.params("assets") or {}
+    lineas, origen = p6.guion_visual.efectivo(params, [])
+    corte = p6._corte_por_escenas(params, palabras, lineas, origen) if lineas else None
+    dichos = [" ".join(str(w["w"]) for w in seg[2]) for seg in corte[0]] if corte else []
+    esperados = [esperadas.get(sid) or "" for sid in datos.get("ids") or []]
+    if len(dichos) != len(esperados) or not all(map(_dice_lo_suyo, dichos, esperados)):
+        raise ErrorOtroIdioma(
+            "la traducción no se reparte en los mismos planos que el original: cada imagen "
+            "saldría con la frase de al lado. No se ha grabado la voz ni se ha gastado nada. "
+            "Vuelve a intentarlo.")
+
+
+def _dice_lo_suyo(uno, otro):
+    """Si un plano dice lo que se tradujo para él, palabra más o menos.
+
+    Más estrecho que `p6_assets._mismo_dicho`, que da por igual una frase dentro
+    de otra: aquí un plano con media frase de más es una imagen fuera de sitio."""
+    a, b = [_limpia(w) for w in _palabras_de(uno)], [_limpia(w) for w in _palabras_de(otro)]
+    a, b = [w for w in a if w], [w for w in b if w]
+    iguales = sum(n for _i, _j, n in difflib.SequenceMatcher(
+        None, a, b, autojunk=False).get_matching_blocks())
+    return len(a) + len(b) - 2 * iguales <= max(2, 0.3 * max(len(a), len(b)))
+
+
+def _dice_lo_de_al_lado(dicho, suyo, vecinas):
+    """Si a un plano le sobran palabras seguidas (tres o más) que son de su vecino.
+
+    Una cifra que la voz devuelve de otra forma («150» por «one hundred and
+    fifty») no es de ningún vecino: por eso no se mira cuánto se parece."""
+    a, b = [_limpia(w) for w in _palabras_de(dicho)], [_limpia(w) for w in _palabras_de(suyo)]
+    sobran, desde = [], 0
+    for i, _j, n in difflib.SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks():
+        sobran.append([w for w in a[desde:i] if w])
+        desde = i + n
+    for vecina in vecinas:
+        c = [w for w in map(_limpia, _palabras_de(vecina)) if w]
+        for trozo in sobran:
+            if len(trozo) >= 3 and difflib.SequenceMatcher(
+                    None, trozo, c, autojunk=False).find_longest_match(0, len(trozo), 0, len(c)).size >= 3:
+                return True
+    return False
 
 
 def preparar_copia(copia, estado, datos, traduccion, idioma, voz_id="", origen=None,
@@ -817,25 +908,19 @@ def preparar_copia(copia, estado, datos, traduccion, idioma, voz_id="", origen=N
     cambios_assets = {}
     if tocadas or sin_frase:
         cambios_assets["unidades"] = unidades
-    # EL GUION VISUAL SE QUEDA (si el vídeo dibujaba «lo que dice el guion»): el
-    # corte va por sus líneas, bloque a bloque, y eso no depende del idioma, así
-    # que salen los mismos planos. Las líneas de la Parrilla se dan por buenas
-    # si casan con el texto del guion (`efectivo`); traducido ya no casarían, así
-    # que en la copia se guardan aprobadas, tal y como mandaban en el original.
-    if p6 is not None and datos.get("modo_guion"):
-        try:
-            meta_bloques = [{"id": b.get("id"), "texto": b.get("texto")}
-                            for b in (datos.get("bloques_voz") or [])]
-            lineas, origen_gv = p6.guion_visual.efectivo(assets, meta_bloques)
-            if lineas and origen_gv == "parrilla":
-                gv = dict(p6.guion_visual.normalizar(assets.get("guion_visual")))
-                gv["planos"] = [{k: v for k, v in pl.items() if k != "id"} for pl in lineas]
-                gv["aprobado"] = True
-                cambios_assets["guion_visual"] = gv
-        except Exception:                                          # noqa: BLE001
-            pass
+    # EL GUION VISUAL SE QUEDA (si el vídeo dibujaba «lo que dice el guion»),
+    # con CADA LÍNEA atada a su frase traducida (22-12-2026). Antes la copia se
+    # cortaba repartiendo las palabras de cada bloque: con el corte por escenas o
+    # con «Entra con» eso daba otros planos que el original, y se descubría con
+    # la voz ya pagada. Cada línea va como su propia escena, así que el corte cae
+    # donde caía; las marcas «Entra con», que son frases del idioma de antes, sobran.
+    if datos.get("modo_guion"):
+        cambios_assets["guion_visual"] = _guion_visual_de_la_copia(
+            assets.get("guion_visual"), datos, por_trozo, p6)
     if cambios_assets:
         estado.actualizar_params("assets", cambios_assets)
+    if p6 is not None:
+        ensayar_corte(estado, p6, datos, traduccion)
 
     # 5. LOS SUBTÍTULOS ESCRITOS A MANO eran del idioma de antes: fuera.
     callouts = estado.params("callouts") or {}

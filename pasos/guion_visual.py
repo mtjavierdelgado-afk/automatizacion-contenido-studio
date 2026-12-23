@@ -181,7 +181,50 @@ def normalizar(crudo, bloques_validos=None):
     # tramo de voz. Solo en los videos creados desde entonces (regla 1)
     if crudo.get("corte_escenas") is True:
         salida["corte_escenas"] = True
+    elif crudo.get("corte_escenas") == 2:
+        # rama graves-22dic: ademas, cada linea dice de que escena es, y el corte
+        # por escenas sigue al aprobarlo a mano y con «Entra con»
+        salida["corte_escenas"] = 2
+        if crudo.get("corte_exacto") is True:
+            salida["corte_exacto"] = True
+        _poner_escenas(limpios, planos, len(salida.get("visuales") or []))
     return salida
+
+
+def _poner_escenas(limpios, crudos, cuantas):
+    """`escena` en cada plano: la suya o, si no la trae o ya no existe (una linea
+    añadida en el editor), la del plano de delante."""
+    actual = 0
+    for limpio, crudo in zip(limpios, crudos):
+        suya = crudo.get("escena")
+        if isinstance(suya, int) and not isinstance(suya, bool) and 0 <= suya < cuantas:
+            actual = suya
+        if cuantas:
+            limpio["escena"] = actual
+
+
+def corta_por_escena(gv):
+    """Si las lineas de este guion visual llevan (o pueden llevar) su escena.
+
+    Los videos de la primera version (`true`) con «Entra con», o con el guion
+    visual ya guardado, cortan hoy por bloques, y puede que ya esten dibujados
+    asi: se quedan como estan."""
+    if (gv or {}).get("corte_escenas") == 2:
+        return True
+    return (gv or {}).get("corte_escenas") is True and not gv.get("planos") and not any(
+        any(e.get("entra_con") or []) for e in gv.get("visuales") or [])
+
+
+def corte_al_guardar(gv):
+    """La clave `corte_escenas` que lleva lo que se guarda a mano sobre `gv`."""
+    return 2 if corta_por_escena(gv) else gv.get("corte_escenas")
+
+
+def exacto_al_guardar(gv):
+    """`corte_exacto`: el video viene de la primera version y se reconoce como
+    entonces, sin llenar los huecos de las cifras. Uno que por ellas se corto por
+    bloques (y puede que ya este dibujado) no cambia de planos al guardarlo."""
+    return gv.get("corte_escenas") is True or gv.get("corte_exacto") is True
 
 
 #: Lo que en «ESTADOS DEL ESPACIO» quiere decir «sin cambio» (la base tal cual):
@@ -308,7 +351,7 @@ def efectivo(params, bloques):
         return gv["planos"], "aprobado"
     if gv.get("planos") or gv.get("origen") != "parrilla" or not gv.get("visuales"):
         return None, ""
-    planos, avisos = casar(gv["visuales"], bloques)
+    planos, avisos = casar(gv["visuales"], bloques, con_escena=gv.get("corte_escenas") == 2)
     orden = [str(b.get("id") or "").upper() for b in (bloques or [])]
     indices = [orden.index(pl["bloque"]) for pl in planos if pl["bloque"] in orden]
     if not planos or avisos or len(indices) != len(planos) or indices != sorted(indices):
@@ -336,7 +379,8 @@ def parrilla_sin_anclas_malas(params, bloques):
         return None, []
     if gv.get("planos") or gv.get("origen") != "parrilla" or not gv.get("visuales"):
         return None, []
-    planos, otros, de_marcas = _casar(gv["visuales"], bloques)
+    planos, otros, de_marcas = _casar(gv["visuales"], bloques,
+                                      con_escena=gv.get("corte_escenas") == 2)
     if not de_marcas:
         return None, []
     limpios, quitadas = [], []
@@ -460,13 +504,14 @@ def _bloque_unico(entras, bolsas_texto):
     return None
 
 
-def casar(visuales, bloques):
+def casar(visuales, bloques, con_escena=False):
     """Ata cada escena de la Parrilla a su bloque del guion, sin llamar a nadie.
 
     -> (planos, avisos). Cada linea «Visual:» es un plano del bloque cuya voz
     mas se parece a la de su escena (por palabras compartidas). Una escena sin
-    voz va al bloque de la escena anterior. Si no hay guion todavia, nada."""
-    planos, avisos, de_marcas = _casar(visuales, bloques)
+    voz va al bloque de la escena anterior. Si no hay guion todavia, nada.
+    Con `con_escena`, cada plano dice ademas de que escena es (su indice)."""
+    planos, avisos, de_marcas = _casar(visuales, bloques, con_escena)
     return planos, avisos + de_marcas
 
 
@@ -578,7 +623,7 @@ def _bloque_de_inicio(escena, entras, bolsas_texto, orden, asignado):
     return None, ""
 
 
-def _casar(visuales, bloques):
+def _casar(visuales, bloques, con_escena=False):
     """`casar`, con los avisos de las marcas aparte. -> (planos, avisos, avisos de marcas)"""
     bloques = [b for b in (bloques or []) if str(b.get("id") or "").strip()]
     if not bloques or not visuales:
@@ -639,6 +684,8 @@ def _casar(visuales, bloques):
                 plano["estado"] = estado           # el estado de su escena (parrilla-estados)
             if marca:
                 plano["marca"] = marca             # la cruz o el check de su escena (parrilla-marca)
+            if con_escena:
+                plano["escena"] = n - 1            # su tramo de voz (corte_escenas)
             planos.append(plano)
         if escena.get("visual"):
             ultimo = asignado                      # sin marcas, es `elegido` (como siempre)

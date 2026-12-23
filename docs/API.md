@@ -374,16 +374,18 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `POST` | `/api/aprobar/{vid}/ya-lo-mire` | «Ya lo miré»: {rev}. El dueño miró en Upload-Post la subida cortada a |
 | `GET` | `/api/claude/consumo` | El medidor de Claude: cupo de cada cuenta, avisos y consumo (solo lee). |
 | `POST` | `/api/claude/consumo/medir` | «Medir ahora»: lee el cupo de cada cuenta con una llamada mínima. |
-| `GET` | `/api/clientes` | Los proyectos (clientes) y a cual pertenece cada estilo. |
+| `GET` | `/api/clientes` | Los proyectos (clientes) y a cual pertenece cada estilo. En `apartados`, |
 | `POST` | `/api/clientes` | Un proyecto nuevo: {nombre}. |
 | `PUT` | `/api/clientes/estilos/{preset_id}` | Mueve un estilo (y sus videos) a un proyecto: {cliente} ("" lo saca). |
 | `PUT` | `/api/clientes/videos/{video_id}` | Mueve un video a otro proyecto ("" lo devuelve al de su estilo). |
 | `DELETE` | `/api/clientes/{cid}` | Borra el proyecto. Sus estilos y videos NO se borran: quedan sin proyecto. |
 | `PUT` | `/api/clientes/{cid}` | Renombra, oculta o pone clave: {nombre?, oculto?, clave?} ("" la quita). |
 | `POST` | `/api/clientes/{cid}/abrir` | Comprueba la clave de un proyecto. 403 si no es. |
+| `GET` | `/api/clientes/{cid}/contenido` | Lo que dejaría de verse al borrar el proyecto: {guarda: [frases]}. |
 | `DELETE` | `/api/clientes/{cid}/negocio` | Quita la ficha del negocio de un proyecto: sus estilos vuelven a |
 | `GET` | `/api/clientes/{cid}/negocio` | La ficha del negocio de un proyecto. -> {negocio: ficha|null, estilos} |
 | `PUT` | `/api/clientes/{cid}/negocio` | Crea o cambia la ficha del negocio de un proyecto: {nombre, reglas?, |
+| `POST` | `/api/clientes/{cid}/recuperar` | Devuelve un proyecto borrado, con sus estilos, sus vídeos movidos a mano y |
 | `GET` | `/api/cola_studio` | La cola de todo el Studio (solo lee; sin nombres de proyectos con clave). |
 | `GET` | `/api/dominios` | El negocio general y las fichas de los clientes (Etapa Foto C). |
 | `GET` | `/api/graficas/carrusel/catalogo` | Las familias (una por plantilla) y los tipos de lámina. |
@@ -623,4 +625,4 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 
 ---
 
-**509 endpoints.** Escrito por `generar_api.py` desde `app.py`.
+**511 endpoints.** Escrito por `generar_api.py` desde `app.py`.

@@ -1219,8 +1219,73 @@ def _cliente_o_400(funcion):
 
 @app.get("/api/clientes")
 def listar_clientes():
-    """Los proyectos (clientes) y a cual pertenece cada estilo."""
-    return CLIENTES.listar(raiz_proyectos())
+    """Los proyectos (clientes) y a cual pertenece cada estilo. En `apartados`,
+    los borrados, que se pueden devolver."""
+    return dict(CLIENTES.listar(raiz_proyectos()), apartados=CLIENTES.apartados(raiz_proyectos()))
+
+
+def _lo_que_guarda_un_cliente(cid):
+    """Lo que se guarda POR PROYECTO y deja de verse al borrarlo. -> [str]
+
+    Los estilos y los videos no: esos quedan en «Sin proyecto». Una parte que no
+    se puede leer se dice como tal: callarla haria borrar a ciegas."""
+    raiz, salida = raiz_proyectos(), []
+
+    def mirar(que, contar):
+        try:
+            texto = contar()
+        except Exception:                                   # noqa: BLE001
+            texto = f"{que} (no se ha podido leer cuánto hay)"
+        if texto:
+            salida.append(texto)
+
+    def cuantos(n, uno, varios):
+        return "" if not n else f"1 {uno}" if n == 1 else f"{n} {varios}"
+
+    if PARRILLA is not None:
+        def guiones():
+            matrices = PARRILLA.listar(raiz, cid)["matrices"]
+            return (cuantos(sum(len(m["guiones"]) for m in matrices), "guion de la Parrilla",
+                            "guiones de la Parrilla")
+                    or cuantos(len(matrices), "matriz de la Parrilla", "matrices de la Parrilla"))
+        mirar("los guiones de la Parrilla", guiones)
+        mirar("la marca", lambda: "la ficha de la marca" if any(
+            v for k, v in PARRILLA.marca_de(raiz, cid).items() if k != "al") else "")
+    if GRAFICAS is not None:
+        mirar("las gráficas", lambda: cuantos(
+            len(GRAFICAS.listar_piezas(raiz, cid)), "gráfica", "gráficas"))
+        mirar("el kit de marca", lambda: "el kit de marca" if GRAFICAS.leer_kit(raiz, cid) else "")
+    if PASOS_MODULOS is not None:
+        mirar("la ficha del negocio", lambda: "la ficha del negocio"
+              if PASOS_MODULOS.dominios.de_cliente(cid) else "")
+    if PUBLICAR is not None:
+        mirar("los ajustes de Publicar", lambda: "su cuenta y ajustes de Publicar"
+              if PUBLICAR.ajustes_de(raiz, cid) != PUBLICAR.ajustes_de(raiz, "_ninguno") else "")
+    if AUTO is not None:
+        mirar("el piloto automático", lambda: "el piloto automático, que se apaga"
+              if (AUTO.leer_ficha(raiz, cid) or {}).get("activo") else "")
+    return salida
+
+
+@app.get("/api/clientes/{cid}/contenido")
+def contenido_de_cliente(cid: str, peticion: Request = None):
+    """Lo que dejaría de verse al borrar el proyecto: {guarda: [frases]}."""
+    cid = _negocio_abierto(peticion, cid)
+    return {"id": cid, "guarda": _lo_que_guarda_un_cliente(cid)}
+
+
+@app.post("/api/clientes/{cid}/recuperar")
+def recuperar_cliente(cid: str):
+    """Devuelve un proyecto borrado, con sus estilos, sus vídeos movidos a mano y
+    todo lo guardado con él. El piloto automático vuelve apagado."""
+    vuelto = _cliente_o_400(lambda: CLIENTES.recuperar(raiz_proyectos(), cid))
+    if PASOS_MODULOS is not None:
+        if vuelto["negocio"]:
+            PASOS_MODULOS.dominios.devolver_a_cliente(cid)
+        for pid in vuelto["estilos"]:
+            _negocio_al_estilo(pid)
+    anotar_global("cliente_recuperado", {"id": cid, "estilos": len(vuelto["estilos"])})
+    return vuelto
 
 
 @app.post("/api/clientes", status_code=201)
@@ -1249,13 +1314,23 @@ def cambiar_cliente(cid: str, cuerpo: dict = Body(default=None)):
 
 
 @app.delete("/api/clientes/{cid}")
-def borrar_cliente(cid: str):
-    """Borra el proyecto. Sus estilos y videos NO se borran: quedan sin proyecto."""
+def borrar_cliente(cid: str, peticion: Request = None):
+    """Borra el proyecto. Sus estilos y videos NO se borran: quedan sin proyecto.
+    Se puede devolver desde la Papelera (`POST /api/clientes/{cid}/recuperar`)."""
+    if peticion is not None and cid in _cerrados(peticion):
+        raise ErrorApi(403, "este proyecto tiene clave: ábrelo primero")
     sueltos = _cliente_o_400(lambda: CLIENTES.borrar(raiz_proyectos(), cid))
+    # el piloto automatico se apaga YA: esperar al vigia dejaba empezar otro video
+    if AUTO is not None:
+        try:
+            AUTO.apagar(raiz_proyectos(), cid, "el proyecto se borró")
+        except Exception as fallo:                          # noqa: BLE001
+            anotar_global("piloto_auto_apagar", {"cliente": cid, "fallo": str(fallo)[:200]})
     # SU FICHA DEL NEGOCIO se va con él, y sus estilos (ahora sin proyecto)
     # vuelven a automático (Etapa Foto C)
     if PASOS_MODULOS is not None:
-        PASOS_MODULOS.dominios.borrar_de_cliente(cid)
+        if PASOS_MODULOS.dominios.borrar_de_cliente(cid):
+            CLIENTES.apuntar_en_borrado(raiz_proyectos(), cid, negocio=True)
         for pid in sueltos if isinstance(sueltos, list) else []:
             _negocio_al_estilo(pid)
     anotar_global("cliente_borrado", {"id": cid, "estilos": len(sueltos)})
@@ -6705,6 +6780,18 @@ def _fijo_del_video(ctx):
     return espacio or {}, reparto, estados or {}
 
 
+def _avisos_del_corte(ctx):
+    """Los avisos del último corte. Con el paso por rehacer ya no dicen nada: son
+    de antes de lo que se acaba de cambiar."""
+    try:
+        if ctx.estado.estado_de("assets") != "listo":
+            return []
+        plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+        return list((((plan.get("informe") or {}).get("guion_visual")) or {}).get("avisos") or [])
+    except Exception:                                       # noqa: BLE001
+        return []
+
+
 def _ficha_guion_visual(ctx):
     gv = _guion_visual()
     params = ctx.estado.params("assets") or {}
@@ -6720,7 +6807,8 @@ def _ficha_guion_visual(ctx):
     if not guardado.get("planos") and guardado.get("visuales"):
         # las lineas «Visual:» de la Parrilla, casadas con el guion de ahora;
         # no se guardan hasta que alguien las mira y guarda (regla 1)
-        propuesta, avisos = gv.casar(guardado["visuales"], bloques)
+        propuesta, avisos = gv.casar(guardado["visuales"], bloques,
+                                     con_escena=gv.corta_por_escena(guardado))
     # las de la Parrilla que casan limpias valen como aprobadas (guion-visual-2)
     _planos_ef, origen_ef = gv.efectivo(params, bloques)
     auto = origen_ef == "parrilla"
@@ -6757,6 +6845,13 @@ def _ficha_guion_visual(ctx):
             "del_estilo": estilo.get("imagenes") or "",
             "modos": [{"clave": k, "nombre": v} for k, v in gv.MODOS.items()],
             "guion_visual": guardado, "propuesta": propuesta, "avisos": avisos,
+            # lo que dijo el último corte de los planos (una marca que no cupo, unas
+            # escenas que la voz ya no dice): se quedaba en el plan, sin verse
+            "avisos_corte": _avisos_del_corte(ctx) if gv.modo_de(params) == "guion" else [],
+            # si el corte va por escenas de la Parrilla, el editor elige ESCENA y
+            # no bloque: la voz de cada una, por su indice ([] = por bloques)
+            "escenas": ([e.get("voz") or "" for e in guardado.get("visuales") or []]
+                        if gv.corta_por_escena(guardado) else []),
             "bloques": bloques, "estados": sorted(estados), "reparto": sorted(reparto),
             "comprobacion": comprobacion.get("avisos"),
             # visual-anclado: los «entra con» que no están en la voz de su bloque
@@ -6833,22 +6928,29 @@ def guardar_guion_visual(pid: str, cuerpo: dict = Body(default=None)):
         params = ctx.estado.params("assets") or {}
         try:
             antes = gv.normalizar(params.get("guion_visual"))
+            por_escena = gv.corta_por_escena(antes)
+            if por_escena:
+                planos = _planos_en_su_escena(ctx, antes, planos)
             nuevo = gv.normalizar({"origen": datos.get("origen") or antes.get("origen") or "manual",
                                    "planos": planos, "aprobado": False,
                                    "visuales": antes.get("visuales") or [],
                                    "estados": antes.get("estados") or {},
-                                   "sin_sorteo": antes.get("sin_sorteo") is True}, validos)
+                                   "sin_sorteo": antes.get("sin_sorteo") is True,
+                                   # el corte por escenas no se pierde al guardar (22-12)
+                                   "corte_escenas": gv.corte_al_guardar(antes),
+                                   "corte_exacto": gv.exacto_al_guardar(antes)}, validos)
         except ValueError as fallo:
             raise ErrorApi(400, str(fallo))
         # contra lo que CORTA hoy: lo guardado o, si aún no se guardó nada, las
         # líneas de la Parrilla casadas con el guion (las que valen solas)
-        vigentes = antes.get("planos") or (gv.casar(antes["visuales"], _bloques_del_guion(ctx))[0]
+        vigentes = antes.get("planos") or (gv.casar(antes["visuales"], _bloques_del_guion(ctx),
+                                                    con_escena=por_escena)[0]
                                            if antes.get("visuales") else [])
         # la marca interna (entra_voz) solo sigue si su plano no se movió
-        nuevo["planos"] = gv.normalizar({"planos": gv.internas_que_siguen(vigentes, nuevo["planos"])})["planos"]
+        nuevo = gv.normalizar(dict(nuevo, planos=gv.internas_que_siguen(vigentes, nuevo["planos"])))
         # en modo voz las marcas no mueven ningún corte: nada que proteger
-        tocados = (_bloques_con_entra_cambiado(vigentes, nuevo["planos"])
-                   if gv.modo_de(params) == "guion" else set())
+        mover = _bloques_con_escena_cambiada if por_escena else _bloques_con_entra_cambiado
+        tocados = mover(vigentes, nuevo["planos"]) if gv.modo_de(params) == "guion" else set()
         retocados = sorted(tocados & _bloques_con_retoques(ctx)) if tocados else []
         if retocados:
             # visual-anclado: mover el corte de un bloque con imágenes insertadas o
@@ -6858,6 +6960,76 @@ def guardar_guion_visual(pid: str, cuerpo: dict = Body(default=None)):
         ctx.estado.actualizar_params("assets", {"guion_visual": nuevo})
     ctx.bitacora.anotar("guion_visual_guardado", "assets", {"planos": len(nuevo["planos"])})
     return _ficha_guion_visual(ctx)
+
+
+def _planos_en_su_escena(ctx, antes, planos):
+    """Los planos del editor con el bloque de la escena que se eligio. -> lista
+
+    Con el corte por escenas la pantalla elige ESCENA; el bloque sigue haciendo
+    falta (el sitio y el estado de cada plano van por bloques) y sale de ella: el
+    de esa escena o, si el plano trae «Entra con», el que tiene esas palabras.
+
+    Un plano que llega SIN escena (una pestaña abierta desde antes de actualizar,
+    una llamada a la API) manda por su bloque, que no se le cambia: su escena es
+    la de esa misma linea o, si no, la de ese bloque."""
+    gv = _guion_visual()
+    bloques = _bloques_del_guion(ctx)
+    hay = [str(b.get("id")).upper() for b in bloques]
+    cuantas = len(antes.get("visuales") or [])
+    casados = gv.casar(antes.get("visuales") or [], bloques, con_escena=True)[0]
+    de_escena, de_linea, de_bloque = {}, {}, {}
+    for pl in list(antes.get("planos") or []) + casados:
+        if pl.get("escena") is None:
+            continue
+        de_linea.setdefault((pl["bloque"], pl["visual"]), pl["escena"])
+    for pl in casados:
+        de_escena.setdefault(pl["escena"], []).append(pl["bloque"])
+        de_bloque.setdefault(pl["bloque"], pl["escena"])
+    previas = {(pl.get("escena"), pl.get("bloque")) for pl in antes.get("planos") or []}
+    # con las mismas lineas en el mismo orden, cada una sigue en su sitio (una
+    # corregida, y dos iguales en dos escenas del mismo bloque)
+    en_su_sitio = antes.get("planos") or casados
+    if len(en_su_sitio) != len(planos):
+        en_su_sitio = []
+    salida, actual = [], 0
+    for i, pl in enumerate(planos):
+        if not isinstance(pl, dict):
+            salida.append(pl)                     # `normalizar` dice que esta mal
+            continue
+        bloque = str(pl.get("bloque") or "").strip().upper()
+        suya = pl.get("escena")
+        if not (isinstance(suya, int) and not isinstance(suya, bool) and 0 <= suya < cuantas):
+            linea = (bloque, " ".join(str(pl.get("visual") or "").split()))
+            de_antes = en_su_sitio[i] if en_su_sitio else {}
+            sitio = de_antes.get("escena") if de_antes.get("bloque") == bloque else None
+            if sitio is not None and (linea not in de_linea or de_antes.get("visual") == linea[1]):
+                actual = sitio
+            else:
+                actual = de_linea.get(linea, de_bloque.get(bloque, actual))
+            salida.append(dict(pl, escena=actual))
+            continue
+        actual = suya
+        pl = dict(pl, escena=actual)
+        suyos = de_escena.get(actual) or hay[:1]
+        # el de antes se respeta mientras siga en el guion
+        if suyos and bloque not in suyos and not (bloque in hay and (actual, bloque) in previas):
+            pl["bloque"] = bloque = suyos[0]
+        if pl.get("entra_con") and gv.anclas_sin_casar([dict(pl, bloque=bloque)], bloques):
+            con_ella = [b for b in hay if not gv.anclas_sin_casar([dict(pl, bloque=b)], bloques)]
+            if len(con_ella) == 1:
+                pl["bloque"] = con_ella[0]
+        salida.append(pl)
+    return salida
+
+
+def _bloques_con_escena_cambiada(antes, despues):
+    """Como `_bloques_con_entra_cambiado`, con el corte por ESCENAS: una marca
+    mueve el corte de su escena (y el del plano de antes), no el de su bloque."""
+    def por_escena(planos):
+        return [dict(pl, bloque=f"E{pl.get('escena')}", entra_voz="") for pl in planos or []]
+    tocadas = _bloques_con_entra_cambiado(por_escena(antes), por_escena(despues))
+    return {str(pl.get("bloque") or "").upper() for pl in list(antes or []) + list(despues or [])
+            if f"E{pl.get('escena')}" in tocadas}
 
 
 def _bloques_con_entra_cambiado(antes, despues):
@@ -20639,8 +20811,9 @@ def _opciones_al_crear(ctx, preset_id, opciones):
                                    # creados desde hoy; los de antes no ganan ninguna clave
                                    "sin_sorteo": True,
                                    # rama corte-por-escenas (21-12): cada escena corta
-                                   # su propio tramo de voz (pasos/corte_escenas.py)
-                                   "corte_escenas": True}
+                                   # su propio tramo de voz (pasos/corte_escenas.py).
+                                   # 2 (rama graves-22dic): cada linea lleva su escena
+                                   "corte_escenas": 2}
         estados_p = gv.normalizar_estados(opciones.get("estados"))
         if estados_p:
             cambios["guion_visual"]["estados"] = estados_p
@@ -24582,6 +24755,11 @@ def _piloto_decidir(ctx, raiz, vid, aj, forzar):
     if resumen.get("sin_revisar"):
         P.apuntar_revision(raiz, vid, f"{resumen['sin_revisar']} imágenes no se pudieron revisar "
                                       "(Claude no contestó): míralas tú", "Imágenes", tipo="imagen_sin_revisar")
+    if ((plan.get("informe") or {}).get("guion_visual") or {}).get("descuadre"):
+        # la voz ya no es la de las escenas: no se publica solo sin que alguien mire
+        P.apuntar_revision(raiz, vid, "La voz no dice lo mismo que las escenas de la Parrilla: mira que "
+                                      "cada imagen vaya con lo que se oye", "Imágenes → Guion visual",
+                           tipo="voz_e_imagen")
     if forzar and decision == "parar":
         return "seguir", "pulsaste «Seguir igualmente»: se monta igual y las marcadas quedan para revisar"
     return decision, porque

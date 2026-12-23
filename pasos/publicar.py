@@ -3004,9 +3004,15 @@ def ficha(raiz, info, ajustes):
                                                          datos),
                                     ajustes, datos, info, palabra, real)["nota"]
     envios = [_envio_publico(e) for e in datos["envios"]]
-    viejos = [e for e in datos["envios"] if e.get("estado") == "programado"
-              and e.get("mp4_huella") and info.get("mp4_huella")
-              and e["mp4_huella"] != info["mp4_huella"]]
+    try:
+        cambiados = programados_cambiados(datos, ajustes, info)
+        # cancelarlo cuando no se podría volver a programar es quedarse sin él
+        espera = _espera_al_cliente(raiz, pid, info, ajustes, [c["red"] for c in cambiados],
+                                    datos=datos) if cambiados else ""
+    except Exception as fallo:                              # noqa: BLE001
+        # un aviso no puede dejar sin ficha al vídeo
+        _log("programados_cambiados", {"video": pid, "error": str(fallo)[:300]})
+        cambiados, espera = [], ""
     return {
         "pid": pid, "nombre": info.get("nombre") or pid,
         "cliente": info.get("cliente") or "", "cliente_nombre": info.get("cliente_nombre") or "",
@@ -3071,7 +3077,8 @@ def ficha(raiz, info, ajustes):
         "escribiendo_desde": (_ESCRIBIENDO.get(pid) or {}).get("desde", ""),
         "escribiendo_redes": (_ESCRIBIENDO.get(pid) or {}).get("redes", []),
         "envios": sorted(envios, key=lambda e: str(e.get("cuando") or ""), reverse=True),
-        "programados_viejos": len(viejos),
+        "programados_cambiados": cambiados,
+        "programados_freno": _por_que_espera(espera) if espera else "",
         "ajustes": {k: v for k, v in ajustes.items() if k != "cuentas"},
         "cuentas": ajustes.get("cuentas") or {},
         "clave": estado_clave(), "hora_sugerida": proxima_hora(ajustes.get("hora")),
@@ -3339,6 +3346,121 @@ def _campo_de_red(campo, red):
     return campo.startswith(f"{red}_")
 
 
+def campos_del_lote(redes, datos, ajustes, info):
+    """Los campos de texto y de ajustes que salen en UNA subida con esas redes."""
+    campos, compuestos = {}, {}
+    for red in redes:
+        compuestos[red] = componer(red, datos["textos"].get(red), ajustes, info,
+                                   datos.get("capitulos"), datos)
+        campos.update(compuestos[red]["campos"])
+    campos["title"] = titulo_general(redes, compuestos, info)
+    if redes == ["google_business"]:
+        # su texto ES el «title» (hasta 1.500): ver enviar()
+        gbp = componer("google_business", datos["textos"].get("google_business"), ajustes,
+                       info, None, datos)
+        campos["title"] = gbp["texto"][:RD.LIMITES["google_business"]]
+    return campos
+
+
+def _portada_para(red, datos, ajustes, info):
+    """La portada elegida, solo si a ESA red le llega (ver `campos_portada`): la
+    imagen o el momento. «» = la pone la red."""
+    if red not in REDES_CON_PORTADA:
+        return ""
+    portada = portada_de(datos)
+    if red == "youtube" and not portada["youtube"]:
+        return ""
+    if red == "facebook" and encaje_de("facebook", info, datos).get("tipo") == "Reel":
+        return ""
+    if portada["imagen"] and (red != "tiktok" or portada["tiktok_imagen"]
+                              or tiktok_puede_portada(ajustes)):
+        return str(portada["imagen"])
+    return "" if portada["ms"] is None else int(portada["ms"])
+
+
+#: Cómo se llama en la pantalla cada cosa que puede haber cambiado. Lo que no está
+#: aquí es «los ajustes de la red».
+_NOMBRE_CAMBIO = {"portada": "la portada", "tags[]": "las etiquetas", "privacyStatus": "quién lo ve",
+                  "collaborators": "los colaboradores", "user_tags": "a quién etiquetas",
+                  "facebook_page_id": "la página de Facebook"}
+
+
+def ajustes_que_salen(red, datos, ajustes, info):
+    """Lo que no es texto y también sale en esa red: la portada y sus campos
+    propios (etiquetas, quién lo ve, colaboradores, página…). -> dict comparable"""
+    campos = componer(red, datos["textos"].get(red), ajustes, info,
+                      datos.get("capitulos"), datos)["campos"]
+    salida = {k: v for k, v in campos.items() if not (isinstance(v, str) and _CAMPOS_TEXTO.search(k))}
+    salida["portada"] = _portada_para(red, datos, ajustes, info)
+    return salida
+
+
+def _lo_que_cambia(red, mandado, apuntados, campos, ajustes_ahora):
+    """Qué es distinto entre lo que se mandó a una red y lo de ahora. -> [frases]"""
+    que = []
+    if isinstance(mandado, dict) and mandado:
+        ahora = {k: v for k, v in textos_enviados(campos).items() if _campo_de_red(k, red)}
+        # el «title» común lleva el texto de OTRA red de la misma subida: con
+        # campos propios, solo cuentan los suyos
+        if any(k.startswith(f"{red}_") for d in (mandado, ahora) for k in d):
+            mandado, ahora = ({k: v for k, v in d.items() if k != "title"}
+                              for d in (mandado, ahora))
+        distintos = [k for k in set(mandado) | set(ahora)
+                     if _normal(mandado.get(k)) != _normal(ahora.get(k))]
+        con_titulo = red in ("youtube", "facebook")
+        if con_titulo and f"{red}_title" in distintos:
+            que.append("el título")
+        if any(not (con_titulo and k == f"{red}_title") for k in distintos):
+            que.append("el texto")
+    if isinstance(apuntados, dict):
+        for k in list(_NOMBRE_CAMBIO) + sorted(set(apuntados) | set(ajustes_ahora)):
+            nombre = _NOMBRE_CAMBIO.get(k, "los ajustes de la red")
+            if apuntados.get(k) != ajustes_ahora.get(k) and nombre not in que:
+                que.append(nombre)
+    return que
+
+
+def programados_cambiados(datos, ajustes, info):
+    """Los envíos YA PROGRAMADOS que saldrían con algo distinto de lo que hay
+    ahora en la ficha. -> [{id, red, lote, cuando, que: [«el texto»…], dudoso?}]
+
+    Upload-Post guarda lo que se le mandó al programar: cambiar después el texto,
+    la portada o el montaje no llega solo a la red (22-12-2026). Se compara con lo
+    apuntado al mandarlo; lo que un envío viejo no apuntó no se inventa. Uno cuya
+    hora ya pasó no sale aquí: puede que esté publicado."""
+    salida, por_lote = [], {}
+    for e in datos.get("envios") or []:
+        if e.get("estado") != "programado" or _su_hora_paso(e):
+            continue
+        lote, red = e.get("lote"), e.get("red")
+        if lote not in por_lote:
+            redes = [x["red"] for x in datos["envios"] if x.get("lote") == lote]
+            por_lote[lote] = campos_del_lote(redes, datos, ajustes, info)
+        ahora = ajustes_que_salen(red, datos, ajustes, info)
+        que = _lo_que_cambia(red, e.get("enviado"), e.get("ajustes_mandados"), por_lote[lote], ahora)
+        huella, dudoso = e.get("mp4_huella"), False
+        for antes in e.get("intentos_antes") or []:
+            # se reintentó con la misma clave: si un intento anterior llegó, Upload-Post
+            # se quedó con LO DE ENTONCES y no con lo del último
+            if que:
+                break
+            que = _lo_que_cambia(red, antes.get("enviado"), antes.get("ajustes_mandados"),
+                                 por_lote[lote], ahora)
+            dudoso = bool(que)
+        if huella and info.get("mp4_huella") and huella != info["mp4_huella"]:
+            que.append("el vídeo montado")
+        if que:
+            salida.append({"id": e.get("id"), "red": red, "lote": lote,
+                           "cuando": e.get("cuando") or "", "que": que,
+                           **({"dudoso": True} if dudoso else {})})
+    return salida
+
+
+def _su_hora_paso(envio):
+    momento = _leer_momento(envio.get("cuando")) if envio.get("cuando") else None
+    return bool(momento and momento <= ahora_lima())
+
+
 def _normal(texto):
     return " ".join(str(texto or "").split())
 
@@ -3389,19 +3511,8 @@ def _subir_lote(raiz, info, ajustes, lote, en_hilo=True):
         _actualizar_lote(raiz, pid, lote, lambda e: e.update(estado="fallido", error=motivo))
         _SUBIENDO.discard(lote)          # (reintentar lo apuntó antes de llamar)
         return
-    campos = {}
-    compuestos = {}
-    for e in envios:
-        comp = componer(e["red"], datos["textos"].get(e["red"]), ajustes, info,
-                        datos.get("capitulos"), datos)
-        compuestos[e["red"]] = comp
-        campos.update(comp["campos"])
-    campos["title"] = titulo_general(redes, compuestos, info)
-    if redes == ["google_business"]:
-        # su texto ES el «title» (hasta 1.500): ver enviar()
-        gbp = componer("google_business", datos["textos"].get("google_business"), ajustes,
-                       info, None, datos)
-        campos["title"] = gbp["texto"][:RD.LIMITES["google_business"]]
+    campos = campos_del_lote(redes, datos, ajustes, info)
+    ajustes_mandados = {r: ajustes_que_salen(r, datos, ajustes, info) for r in redes}
     try:
         extra, ficheros = campos_portada(raiz, info, datos, redes, lote, ajustes=ajustes)
     except Exception as fallo:                              # noqa: BLE001
@@ -3423,9 +3534,21 @@ def _subir_lote(raiz, info, ajustes, lote, en_hilo=True):
     # LO QUE SE MANDÓ, tal cual (solo los textos; la clave nunca va en `campos`):
     # «Ver lo que se mandó» en la ficha y la comparación con lo publicado
     enviado = textos_enviados(campos)
+
+    def guardar_intento(e):
+        # un reintento va con la MISMA clave: vale lo del primero que llegó, y no
+        # se sabe cuál fue
+        if e.get("reintentado") and isinstance(e.get("enviado"), dict):
+            antes = {"enviado": e["enviado"], "ajustes_mandados": e.get("ajustes_mandados")}
+            if antes not in (e.get("intentos_antes") or []):
+                e["intentos_antes"] = (e.get("intentos_antes") or []) + [antes]
+    _actualizar_lote(raiz, pid, lote, guardar_intento)
     _actualizar_lote(raiz, pid, lote, lambda e: e.update(
         enviado={k: v for k, v in enviado.items() if _campo_de_red(k, e["red"])},
         subtitulos="",
+        # la portada elegida y los ajustes de la red al mandarlo: con el texto, es
+        # lo que mira `programados_cambiados` si se toca algo antes de que salga
+        ajustes_mandados=ajustes_mandados[e["red"]],
         # QUÉ PORTADA SE MANDÓ (portadas-2): «» = ninguna, la puso la red
         portada=portada_mandada(e["red"], extra, ficheros)))
     cuando = envios[0]["cuando"] if envios[0].get("modo") == "programado" else None
@@ -3533,6 +3656,43 @@ def reintentar(raiz, info, ajustes, eid, en_hilo=True):
     return {"lote": envio["lote"]}
 
 
+def _comprobar_vencido(raiz, pid, envio):
+    """Antes de cancelar uno cuya hora ya pasó: vuelve solo si Upload-Post dice
+    que sigue en cola; si no, ErrorPublicar. Darlo por cancelado cuando ya salió
+    haría publicarlo dos veces."""
+    lote = envio["lote"]
+    espera = ErrorPublicar("su hora ya pasó y el Studio está comprobando si salió: espera un "
+                           "momento y vuelve a intentarlo", 409)
+    if refrescar(raiz, lote=lote).get("ocupado"):
+        raise espera
+    ahora_ = next((e for e in _leer_video(raiz, pid)["envios"] if e.get("id") == envio.get("id")), {})
+    if ahora_.get("estado") != "programado":
+        raise ErrorPublicar("su hora ya pasó: el Studio acaba de comprobarlo y ya no está programado; "
+                            "mira cómo quedó", 409)
+    try:
+        general = cliente(raiz).estado(job_id=envio["job_id"]).get("estado") or ""
+    except UP.ErrorUploadPost as fallo:
+        if fallo.codigo != 404:
+            # caido o con la clave rechazada: no es que no lo sepa, es que no contesta
+            raise ErrorPublicar(f"su hora ya pasó y no se ha podido preguntar a Upload-Post si "
+                                f"salió ({fallo}): vuelve a intentarlo o míralo en la red", 409) from fallo
+        general = ""
+    if general in ("scheduled", "pending", "queued"):
+        return
+    if general in ("processing", "in_progress"):
+        raise ErrorPublicar("su hora ya pasó y se está publicando ahora mismo: ya no se puede "
+                            "cancelar", 409)
+    if not debio_salir(ahora_):
+        raise ErrorPublicar("su hora acaba de pasar y puede que ya esté publicado: espera unos "
+                            "minutos a que el Studio lo compruebe, o míralo en la red", 409)
+    # nadie dice como quedo: a «comprobar», que pide mirarlo y se puede quitar
+    _actualizar_lote(raiz, pid, lote, lambda x: x.update(
+        estado="comprobar", error="su hora ya pasó y Upload-Post no dice si salió: míralo en la "
+        "red y quítalo de la lista") if x.get("estado") == "programado" else None)
+    raise ErrorPublicar("su hora ya pasó y Upload-Post no dice si salió: míralo en la red y, "
+                        "después, quítalo de la lista", 409)
+
+
 def cancelar(raiz, pid, eid):
     with _lock(pid):
         datos = _leer_video(raiz, pid)
@@ -3544,6 +3704,9 @@ def cancelar(raiz, pid, eid):
         if not envio.get("job_id"):
             raise ErrorPublicar("Upload-Post todavía no le ha dado número de trabajo a este "
                                 "envío: espera un momento y vuelve a intentarlo", 409)
+        if _su_hora_paso(envio):
+            _comprobar_vencido(raiz, pid, envio)
+            datos = _leer_video(raiz, pid)       # alguna red de ese envío pudo salir ya
         hermanos = [e for e in datos["envios"] if e.get("lote") == envio.get("lote")
                     and e.get("estado") == "programado"]
         _por_upload_post(cliente(raiz).cancelar, envio["job_id"])

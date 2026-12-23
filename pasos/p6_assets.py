@@ -516,7 +516,7 @@ def _beat_de(texto, catalogo, instante=None):
 # verdad ha cambiado.
 
 
-def _corte_por_escenas(p, palabras, lineas_gv):
+def _corte_por_escenas(p, palabras, lineas_gv, origen="parrilla", dudas=None):
     """El corte por escenas de la Parrilla, o None (rama corte-por-escenas).
 
     Solo si el guion visual trae `corte_escenas` (los videos creados desde la
@@ -528,14 +528,22 @@ def _corte_por_escenas(p, palabras, lineas_gv):
         return None
     if not gv.get("corte_escenas") or not gv.get("visuales"):
         return None
+    if gv["corte_escenas"] == 2:
+        # cada linea sabe su escena: tambien aprobado a mano y con «Entra con»
+        return corte_escenas.segmentos_por_linea(
+            palabras, lineas_gv, gv["visuales"], guion_visual._corte_anclado,
+            guion_visual._las_que_caben, exacto=gv.get("corte_exacto") is True, dudas=dudas)
+    if origen != "parrilla":
+        return None
     # «Entra con» (rama visual-anclado) dice en qué palabras empieza cada imagen:
-    # ese corte es más fino que repartir la escena a partes iguales, así que manda
+    # en los videos de la primera version manda sobre todo el corte
     if any(pl.get("entra_con") or pl.get("entra_voz") for pl in (lineas_gv or [])):
         return None
     escena_de = corte_escenas.escena_de_palabras(palabras, gv["visuales"])
     if not escena_de:
         return None
     return corte_escenas.segmentos(palabras, escena_de, lineas_gv, gv["visuales"])
+
 
 def tramos_de_bloque(meta):
     """[(t_in, t_out, id)] de cada bloque de la locucion, en segundos.
@@ -1472,7 +1480,7 @@ def planificar(proyecto, params, inventario=None, replantear=False,
     lineas_gv, origen_gv = guion_visual.efectivo(
         p, [{"id": b.get("id"), "texto": b.get("texto")}
             for b in ((meta or {}).get("bloques") or []) if isinstance(b, dict)])
-    avisos_gv = []
+    avisos_gv, descuadre_gv = [], False
     if lineas_gv:
         tramos_b = tramos_de_bloque(meta)
         bloque_de = [(tramos_b[i][2] if i >= 0 else "")
@@ -1489,12 +1497,21 @@ def planificar(proyecto, params, inventario=None, replantear=False,
             # CADA ESCENA DE LA PARRILLA, SU TRAMO DE VOZ (rama corte-por-escenas):
             # solo en los videos que traen `corte_escenas` (regla 1). Si el texto
             # de las escenas no se reconoce en la voz, el corte de siempre
-            por_escenas = _corte_por_escenas(p, palabras, lineas_gv) if origen_gv == "parrilla" else None
+            dudas_gv = []
+            por_escenas = _corte_por_escenas(p, palabras, lineas_gv, origen_gv, dudas_gv)
             if por_escenas:
                 segmentos, lineas_gv, avisos_gv = por_escenas
+                descuadre_gv = bool(dudas_gv)
             else:
+                con_escena = any("escena" in pl for pl in lineas_gv)
                 segmentos, lineas_gv, avisos_gv = guion_visual.segmentos(palabras, bloque_de,
                                                                           lineas_gv)
+                if con_escena:
+                    # sin decirlo, la voz y las imagenes se descuadraban en silencio
+                    descuadre_gv = True
+                    avisos_gv = list(avisos_gv) + [
+                        "la voz no dice lo mismo que las escenas de la Parrilla: cada imagen va "
+                        "con su bloque del guion y puede no coincidir con lo que se oye; míralas"]
             if not segmentos:
                 lineas_gv = None
     if not lineas_gv:
@@ -1511,7 +1528,8 @@ def planificar(proyecto, params, inventario=None, replantear=False,
     if lineas_gv:
         for escena, linea in zip(escenas, lineas_gv):
             if linea:
-                escena["linea_gv"] = dict(linea)
+                # `escena` solo sirve para cortar: no viaja al plano ni a su prompt
+                escena["linea_gv"] = {k: v for k, v in linea.items() if k != "escena"}
     # EL CORTE, TAL CUAL SALIO. Se guarda antes de que nadie lo toque: es lo
     # unico contra lo que la proxima pasada puede reconocer donde cortaba.
     corte_crudo = [e.get("narracion") or "" for e in escenas]
@@ -1573,6 +1591,8 @@ def planificar(proyecto, params, inventario=None, replantear=False,
     if lineas_gv or avisos_gv:
         informe["guion_visual"] = {"planos": len(lineas_gv or []), "avisos": avisos_gv,
                                    "origen": origen_gv if lineas_gv else ""}
+        if descuadre_gv:
+            informe["guion_visual"]["descuadre"] = True      # el piloto no lo publica solo
     # Las marcas de palabra viajan con el plano: son lo que permite que un
     # rotulo entre cuando se dice lo que rotula y no al empezar el plano. Van
     # ANTES de repartir las cartelas porque ahora las cartelas tambien las usan:

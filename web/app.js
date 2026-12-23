@@ -4424,6 +4424,14 @@ function abrirPapelera() {
     let presetsApartados = [];
     try { presetsApartados = listaDe((await pedir(API.presetsCanal())).papelera) || []; }
     catch (e) { presetsApartados = []; }
+    let clientesApartados = [];
+    try { clientesApartados = (await pedir(`${BASE}/api/clientes`)).apartados || []; }
+    catch (e) { clientesApartados = []; }
+    /* cada tabla solo si trae algo: `appendChild(null)` rompía la Papelera entera */
+    const pintarLoDemas = () => {
+      [tablaClientesPapelera(clientesApartados, pintar), tablaPresetsPapelera(presetsApartados, pintar)]
+        .forEach(tabla => { if (tabla) cuerpo.appendChild(tabla); });
+    };
     try {
       const datos = await pedir(API.papelera());
       if (!document.getElementById('papelera')) return;
@@ -4442,7 +4450,7 @@ function abrirPapelera() {
       const vivas = new Set(lista.map(f => f.carpeta));
       [...marcadas].forEach(c => { if (!vivas.has(c)) marcadas.delete(c); });
       vaciar(cuerpo);
-      if (!lista.length && !presetsApartados.length) {
+      if (!lista.length && !presetsApartados.length && !clientesApartados.length) {
         cuerpo.appendChild(h('div', { clase: 'vacio' }, 'la papelera está vacía'));
         cuerpo.appendChild(h('div', { clase: 'pista' }, `Carpeta: ${oHueco(datos.raiz)}`));
         return;
@@ -4450,7 +4458,7 @@ function abrirPapelera() {
       if (!lista.length) {
         cuerpo.appendChild(h('div', { clase: 'vacio' },
           light ? 'no hay ningún vídeo apartado' : 'no hay ningún proyecto apartado'));
-        cuerpo.appendChild(tablaPresetsPapelera(presetsApartados, pintar));
+        pintarLoDemas();
         return;
       }
 
@@ -4525,12 +4533,42 @@ function abrirPapelera() {
         + 'todo lo que se pagó por generar. El servidor dice cuántos ficheros y cuántos megas '
         + 'son antes de tocar nada.'));
 
-      cuerpo.appendChild(tablaPresetsPapelera(presetsApartados, pintar));
+      pintarLoDemas();
     } catch (e) {
       vaciar(cuerpo).appendChild(cajaError(e.message));
     }
   };
   pintar();
+}
+
+/* Los proyectos (clientes) borrados: se devuelven con sus guiones, su marca y sus
+   gráficas, que nunca se borran del disco. */
+function tablaClientesPapelera(lista, alTerminar) {
+  if (!lista.length) return null;
+  const tabla = h('table', { clase: 'tabla' },
+    h('tr', {}, h('th', {}, 'Qué es'), h('th', {}, 'Proyecto'), h('th', {}, 'Borrado'), h('th', {}, '')));
+  for (const ficha of lista) {
+    tabla.appendChild(h('tr', { datos: { cliente: ficha.id } },
+      h('td', {}, h('span', { clase: 'tag-papelera proyecto' }, 'proyecto')),
+      h('th', {}, oHueco(ficha.nombre, ficha.id)),
+      h('td', { clase: 'meta' }, fechaCorta(ficha.borrado)),
+      h('td', {}, h('button', {
+        clase: 'mini',
+        onclick: async () => {
+          try {
+            const salida = await pedir(`${BASE}/api/clientes/${encodeURIComponent(ficha.id)}/recuperar`, { method: 'POST' });
+            toast(`Proyecto «${salida.cliente.nombre}» devuelto con lo suyo. Su piloto automático vuelve apagado`
+              + (salida.cliente.oculto ? '. Sigue escondido: sale con «Ver ocultos»' : ''));
+            await cargarClientes();
+            await alTerminar();
+            await cargarGaleriaLight(true);
+          } catch (e) { toast(partirError(e.message).titular, true); }
+        },
+      }, 'Devolver'))));
+  }
+  return h('div', {}, h('h3', { estilo: 'margin:18px 0 6px' }, 'Proyectos borrados'), tabla,
+    h('div', { clase: 'pista' }, 'Vuelven con sus guiones, su marca, sus gráficas y sus ajustes de Publicar. '
+      + 'Un estilo o un vídeo que hayas movido después a otro proyecto se queda en ese.'));
 }
 
 /* Los presets apartados, en la misma papelera y con su etiqueta.
@@ -6937,16 +6975,27 @@ async function claveCliente(ficha) {
   await cargarGaleriaLight(true);
 }
 
+/* BORRAR UN PROYECTO SE PUEDE DESHACER (22-12-2026). Sus guiones, su marca y sus
+   gráficas se guardan con él y dejaban de verse sin avisar: ahora se dice qué se
+   va a dejar de ver, y el proyecto se devuelve entero desde la Papelera. */
 async function borrarCliente(ficha) {
+  let guarda = [];
+  try {
+    guarda = (await pedir(`${BASE}/api/clientes/${encodeURIComponent(ficha.id)}/contenido`)).guarda || [];
+  } catch (e) { toast(`No se ha podido mirar qué hay dentro: ${partirError(e.message).titular}`, true); return; }
   const r = await dialogo({ titulo: `¿Borrar «${ficha.nombre}»?`,
-    texto: 'Se borra solo la carpeta: sus estilos y vídeos NO se borran, quedan en «Sin proyecto».',
+    texto: 'Sus estilos y vídeos NO se borran: quedan en «Sin proyecto». '
+      + (guarda.length ? `Dejará de verse: ${guarda.join(', ')}. ` : '')
+      + 'Lo ya programado en redes saldrá igual. '
+      + 'Si te arrepientes, lo devuelves entero desde la Papelera.',
     aceptar: 'Borrar el proyecto', peligro: true });
   if (!r) return;
   try {
     await pedir(`${BASE}/api/clientes/${encodeURIComponent(ficha.id)}`, { method: 'DELETE' });
     await cargarClientes();
     elegirCliente('');
-    toast('Proyecto borrado: sus estilos y vídeos están en «Sin proyecto»');
+    await cargarGaleriaLight(true);          // y la «Papelera · N» de arriba
+    toast('Proyecto borrado: sus estilos y vídeos están en «Sin proyecto», y él, en la Papelera');
   } catch (e) { toast(e.message, true); }
 }
 
@@ -7075,15 +7124,17 @@ function datosDeTusProyectos() {
   }).catch(() => {});
 }
 
-/* Lo mismo que cuenta la capa de la papelera (`abrirPapelera`): los vídeos y
-   los estilos apartados, sin los talleres que vuelven con su estilo. */
+/* Lo mismo que cuenta la capa de la papelera (`abrirPapelera`): los vídeos, los
+   estilos y los proyectos apartados, sin los talleres que vuelven con su estilo. */
 async function contarPapelera() {
+  let clientes = [];
+  try { clientes = (await pedir(`${BASE}/api/clientes`)).apartados || []; } catch (e) { clientes = []; }
   let presets = [];
   try { presets = listaDe((await pedir(API.presetsCanal())).papelera) || []; } catch (e) { presets = []; }
   const datos = await pedir(API.papelera());
   const conSuEstilo = new Set(presets.map(p => (((p.datos || {}).origen) || {}).taller).filter(Boolean));
   const lista = (listaDe(datos.papelera) || []).filter(f => !(f.taller && conSuEstilo.has(f.id)));
-  return lista.length + presets.length;
+  return lista.length + presets.length + clientes.length;
 }
 
 function repintarTusProyectos() {
@@ -12441,6 +12492,13 @@ function bloquesLight() {
         clase: 'texto-bloque',
         oninput: ev => guardarBloqueLight(bloque.id, ev.target.value,
           insertado ? undefined : bloque.texto, insertado),
+        /* al salir con el cuadro vacío: vuelve el texto original, que es el que se
+           locutaría, y se dice (`guardarBloqueLight` ya quitó la corrección) */
+        onchange: ev => {
+          if (insertado || ev.target.value.trim()) return;
+          ev.target.value = textoVisibleLight(bloque.texto);
+          toast('Un bloque no puede quedarse vacío: vuelve su texto original');
+        },
       });
       area.value = visible;
       ficha.appendChild(area);
@@ -12547,7 +12605,12 @@ function guardarBloqueLight(bid, texto, original, insertado) {
      volver a lo que había al empezar deja la entrada como estaba.
      Un bloque AÑADIDO no tiene texto de origen: su texto vive SOLO aquí, así
      que se guarda siempre y nunca se borra la entrada. */
-  if (texto === textoVisibleLight(inicio.efectivo)) {
+  if (!insertado && original !== undefined && !texto.trim()) {
+    /* VACÍO NO ES UN TEXTO: la voz lee el original de un bloque sin nada escrito,
+       y guardarlo vacío la dejaba por regrabar para decir lo mismo. Se borra la
+       corrección y se dice al salir del cuadro qué va a pasar. */
+    delete ficha.params.bloques[bid];
+  } else if (texto === textoVisibleLight(inicio.efectivo)) {
     if (inicio.entrada === undefined) delete ficha.params.bloques[bid];
     else ficha.params.bloques[bid] = JSON.parse(JSON.stringify(inicio.entrada));
   } else if (!insertado && original !== undefined && texto === textoVisibleLight(original)
@@ -18578,6 +18641,12 @@ function editorGuionVisual() {
   const bloques = (f.bloques || []).map(b => ({ valor: b.id, nombre: `${b.id} · ${recortar(b.texto, 50)}` }));
   const textoDe = {};
   (f.bloques || []).forEach(b => { textoDe[b.id] = b.texto; });
+  /* EL CORTE VA POR ESCENAS DE LA PARRILLA (22-12-2026): se elige la escena, y su
+     voz es la que se oye con la imagen. El bloque lo pone el servidor. */
+  const escenas = f.escenas || [];
+  const porEscena = escenas.length > 0;
+  const opcionesEscena = escenas.map((voz, i) => ({ valor: String(i), nombre: `Escena ${i + 1} · ${recortar(voz || 'sin voz', 50)}` }));
+  const vozDe = p => (porEscena ? escenas[p.escena || 0] || '' : textoDe[p.bloque] || '');
   const estados = [{ valor: '', nombre: 'la base (sin cambio)' }, ...(f.estados || []).map(e => ({ valor: e, nombre: e }))];
   const caja = h('div', { clase: `guion-visual editor-gv${f.aprobado ? ' aprobado' : ''}` },
     h('h3', {}, 'Guion visual'),
@@ -18595,6 +18664,10 @@ function editorGuionVisual() {
       'Usar estas líneas'))));
   }
   (f.avisos || []).forEach(a => caja.appendChild(h('div', { clase: 'meta' }, `⚠ ${a}`)));
+  if ((f.avisos_corte || []).length) {
+    caja.appendChild(h('div', { clase: 'caja-aviso' }, `Al cortar los planos con esta voz: ${f.avisos_corte.slice(0, 4).join(' · ')}`
+      + (f.avisos_corte.length > 4 ? ` · y ${f.avisos_corte.length - 4} más` : '')));
+  }
   if ((f.fuera_de_la_voz || []).length) {
     caja.appendChild(h('div', { clase: 'caja-aviso' }, `El guion cambió: los bloques ${f.fuera_de_la_voz.join(', ')} `
       + 'ya no están en la voz. Corrige esos planos (o pide otro guion visual) y vuelve a aprobarlo.'));
@@ -18637,8 +18710,11 @@ function editorGuionVisual() {
       h('div', { clase: 'plano-gv-cabeza' },
         h('strong', {}, p.id || `nuevo ${i + 1}`),
         /* la voz ENTERA (visual-anclado): para copiar de ahí el «entra con» */
-        h('span', { clase: 'meta' }, `voz: «${textoDe[p.bloque] || ''}»`)),
-      campoSelect('Bloque de la voz', p.bloque || '', bloques, val => { p.bloque = val; tocarGv(est); pintarLight(); }),
+        h('span', { clase: 'meta' }, `voz: «${vozDe(p)}»`)),
+      porEscena
+        ? campoSelect('Escena de la Parrilla', String(p.escena || 0), opcionesEscena,
+          val => { p.escena = Number(val); tocarGv(est); pintarLight(); })
+        : campoSelect('Bloque de la voz', p.bloque || '', bloques, val => { p.bloque = val; tocarGv(est); pintarLight(); }),
       h('label', {}, 'Qué se ve'),
       h('textarea', { rows: 2, value: p.visual || '', datos: { foco: `gv-visual-${i}` },
         oninput: ev => { p.visual = ev.target.value; tocarGv(est); } }),
@@ -18655,7 +18731,7 @@ function editorGuionVisual() {
         } }));
     const cajaEntra = h('div', { clase: 'caja-aviso' });
     const avisoEntra = () => {
-      const mal = problemaEntraCon(p.entra_con, textoDe[p.bloque]);
+      const mal = problemaEntraCon(p.entra_con, vozDe(p), porEscena ? 'escena' : 'bloque');
       cajaEntra.textContent = mal;
       cajaEntra.hidden = !mal;
     };
@@ -18667,17 +18743,23 @@ function editorGuionVisual() {
     }
     if (p.id && avisoDe[p.id]) fila.appendChild(h('div', { clase: 'caja-aviso' }, `Contradice lo fijo: ${avisoDe[p.id]}`));
     /* el guion cambió mientras escribías: el bloque de este plano ya no está */
-    if (p.bloque && bloques.length && !(p.bloque in textoDe)) {
+    if (!porEscena && p.bloque && bloques.length && !(p.bloque in textoDe)) {
       fila.appendChild(h('div', { clase: 'caja-aviso' }, `El bloque ${p.bloque} ya no está en el guion: elige otro.`));
     }
     fila.appendChild(h('div', { clase: 'fila' }, h('button', { clase: 'mini fantasma', disabled: est.ocupado,
-      onclick: () => { est.copia.splice(i, 1); tocarGv(est); } }, 'Quitar')));
+      onclick: () => { est.copia.splice(i, 1); tocarGv(est); pintarLight(); } }, 'Quitar')));
     caja.appendChild(fila);
   });
   const ultimo = est.copia.length ? est.copia[est.copia.length - 1].bloque : ((f.bloques || [])[0] || {}).id;
   const fila = h('div', { clase: 'fila' },
     h('button', { clase: 'mini', disabled: est.ocupado || !bloques.length,
-      onclick: () => { est.copia.push({ bloque: ultimo || '', visual: '' }); tocarGv(est); } },
+      onclick: () => {
+        const nuevo = { bloque: ultimo || '', visual: '' };
+        if (porEscena) nuevo.escena = est.copia.length ? est.copia[est.copia.length - 1].escena || 0 : 0;
+        est.copia.push(nuevo);
+        tocarGv(est);
+        pintarLight();
+      } },
     '+ Añadir plano'),
     h('button', { clase: 'mini', disabled: est.ocupado || corriendo || !est.tocado,
       onclick: () => pedirGv('', 'PUT', { planos: est.copia.filter(p => String(p.visual || '').trim()) },
@@ -18721,7 +18803,7 @@ function cifraEntraCon(w) {
   return i >= 0 ? String(i) : w;
 }
 
-function problemaEntraCon(entra, voz) {
+function problemaEntraCon(entra, voz, donde) {
   const buscadas = palabrasEntraCon(String(entra || '').replace(/[\u00ab\u00bb\u0022\u201c\u201d\u0027\u2018\u2019]/g, ' '));
   if (!buscadas.length) return '';
   if (buscadas.length < 2 || buscadas.length > 8) {
@@ -18732,7 +18814,7 @@ function problemaEntraCon(entra, voz) {
   for (let k = 0; k + b.length <= dichas.length; k += 1) {
     if (b.every((w, j) => dichas[k + j] === w)) return '';
   }
-  return `«${String(entra).trim()}» no está en la voz de este bloque: esta imagen entraría repartida como siempre. `
+  return `«${String(entra).trim()}» no está en la voz de ${donde === 'escena' ? 'esta escena' : 'este bloque'}: esta imagen entraría repartida como siempre. `
     + 'Copia las palabras tal cual las dice la voz.';
 }
 
@@ -28217,7 +28299,11 @@ async function guardarTextosPublicar() {
     if (PUB.borradorDe === pid || (!PUB.borradorDe && PUB.pid === pid)) limpiarBorradorPublicar(textos);
     if (PUB.pid === pid) PUB.ficha = ficha;
     ponerEstadoGuardadoPublicar(PUB.borradorDe === pid && hayPendientePublicar() ? 'sin' : 'ok', '', pid);
-    if (PUB.pid === pid) repintarPublicarSinPisar();
+    if (PUB.pid === pid) {
+      const aviso = document.querySelector('#modulo .aviso-programados-cambiados');
+      if (aviso) aviso.replaceWith(avisoProgramadosCambiados(ficha));
+      repintarPublicarSinPisar();
+    }
     if (PUB.ajenos && Object.keys(PUB.ajenos).length) reintentarAjenosPublicar();
     return true;
   } catch (e) {
@@ -28599,11 +28685,7 @@ function vistaFichaPublicar() {
         + 'escribieron los textos. Revísalos o pide otros.'),
       h('button', { type: 'button', clase: 'mini', onclick: () => escribirTextosPublicar(f.redes || []) }, 'Escribirlos otra vez')));
   }
-  if (f.programados_viejos) {
-    main.appendChild(h('div', { clase: 'caja-aviso' },
-      `${f.programados_viejos} envío(s) programado(s) llevan el MP4 de antes del último montaje. `
-      + 'Si quieres que salga el nuevo, cancélalo y vuelve a programarlo.'));
-  }
+  main.appendChild(avisoProgramadosCambiados(f));
   const yaSalio = resumenPublicadoFicha(f);
   if (yaSalio) main.appendChild(yaSalio);
   const pintores = { redes: pasoRedesPublicar, textos: pasoTextosPublicar, seo: pasoSeoPublicar,
@@ -28613,6 +28695,88 @@ function vistaFichaPublicar() {
   caja.appendChild(main);
   centrarPasoFichaPublicar();
   return caja;
+}
+
+/* LO PROGRAMADO SALE CON LO QUE SE MANDÓ (22-12-2026). Cambiar el texto, la
+   portada o el montaje después de programar no llega solo a la red, y nada lo
+   decía. La caja está SIEMPRE en la ficha (vacía si no hay nada): al escribir no
+   se repinta, y así puede aparecer sin quitarle el cursor a nadie. */
+function avisoProgramadosCambiados(f) {
+  const caja = h('div', { clase: 'aviso-programados-cambiados', role: 'status' });
+  const horas = [...new Set((f.programados_cambiados || []).map(e => e.cuando))].sort();
+  horas.forEach(cuando => {
+    const suyos = f.programados_cambiados.filter(e => e.cuando === cuando);
+    const que = [...new Set(suyos.flatMap(e => e.que))];
+    caja.appendChild(h('div', { clase: 'caja-aviso fila' },
+      h('span', { clase: 'crece' }, h('b', {}, `Lo programado en ${enumerarPublicar(suyos.map(e => NOMBRES_RED[e.red]))} `
+        + `(${cuandoLegible(cuando)}) ${suyos.some(e => e.dudoso) ? 'puede salir' : 'sale'} como estaba antes. `),
+      `Después de programarlo ha cambiado ${enumerarPublicar(que)}, y eso no llega solo. Para que salga lo de ahora, `
+        + 'cancélalo y vuelve a programarlo.'),
+      h('button', { type: 'button', clase: 'mini', disabled: PUB.preguntando ? true : null,
+        onclick: () => conCerrojoPublicar(() => volverAProgramarPublicar(cuando)) }, 'Cancelar y volver a programar')));
+  });
+  return caja;
+}
+
+function enumerarPublicar(partes) {
+  return partes.length < 2 ? partes.join('') : `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}`;
+}
+
+/* Cancela lo programado a esa hora y deja «Cuándo» listo con la misma. NO lo
+   vuelve a mandar solo: programar otra vez es la barra de abajo, con su OK. */
+async function volverAProgramarPublicar(cuando) {
+  if (!(await guardarPendientePublicar())) return;
+  const pid = PUB.pid;
+  /* la ficha de AHORA: con la página abierta hace horas, puede haber salido ya */
+  let f;
+  try { f = await pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}`)); } catch (e) { toast(e.message, true); return; }
+  if (PUB.pid !== pid) return;
+  PUB.ficha = f;
+  const suyos = (f.programados_cambiados || []).filter(e => e.cuando === cuando);
+  if (!suyos.length) { pintarModulo(); toast('Eso ya no está pendiente: puede que ya haya salido'); return; }
+  const lotes = [...new Set(suyos.map(e => e.lote))];
+  /* cancelar quita la subida ENTERA: también las redes que iban en ella */
+  const redes = [...new Set((f.envios || []).filter(e => e.estado === 'programado' && lotes.includes(e.lote)).map(e => e.red))];
+  const espera = f.programados_freno ? `${f.programados_freno.replace(/^./, c => c.toUpperCase())}.` : '';
+  const freno = [motivoNoPublicar(f), espera].filter(Boolean).join(' ');
+  /* si a esa hora ya no se llega (el servidor pide más de 2 minutos), la sugerida */
+  const llega = String(cuando).slice(0, 16) > horaMasMinutosPublicar(f.ahora, 5);
+  const nueva = llega ? String(cuando).slice(0, 16) : f.hora_sugerida;
+  if (!(await preguntarPublicar(`Se cancela lo programado en ${enumerarPublicar(redes.map(r => NOMBRES_RED[r]))} `
+    + `para ${cuandoLegible(cuando)}.\n\nNo saldrá nada hasta que pulses «Programar» abajo: te dejo puesta `
+    + `${llega ? 'la misma hora' : `otra hora (${cuandoLegible(nueva)}), porque a esa ya no se llega`}.`
+    + (freno ? `\n\nOjo: ahora mismo no se podría volver a programar. ${freno}` : ''),
+  { titulo: 'Cancelar y volver a programar', aceptar: 'Cancelar lo programado', cancelar: 'Dejarlo como está', peligro: true }))) return;
+  const hechas = [];
+  try {
+    for (const lote of lotes) {
+      const uno = suyos.find(e => e.lote === lote);
+      const r = await pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}/envios/${uno.id}/cancelar`), { method: 'POST' });
+      hechas.push(...((r || {}).cancelados || [uno.red]));
+    }
+    toast('Cancelado: revisa la hora y pulsa «Programar»');
+  } catch (e) {
+    toast(hechas.length ? `Se canceló ${enumerarPublicar(hechas.map(r => NOMBRES_RED[r]))}, pero no el resto: ${e.message}` : e.message, true);
+  }
+  if (hechas.length && PUB.pid === pid) {
+    PUB.modoEnvio = 'programar';
+    PUB.cuandoEnvio = nueva;
+    PUB.pasoFicha = 'cuando';
+    const faltan = hechas.filter(r => !(f.redes || []).includes(r));
+    if (faltan.length) {
+      try {
+        await pedir(rutaPublicar(`/videos/${encodeURIComponent(pid)}`), { method: 'PUT',
+          cuerpo: { redes: Object.keys(NOMBRES_RED).filter(r => (f.redes || []).includes(r) || faltan.includes(r)) } });
+      } catch (e) { toast(e.message, true); }
+    }
+  }
+  await cargarPublicar(true);
+}
+
+/* «AAAA-MM-DDTHH:MM» de Lima más unos minutos, sin pasar por la zona del navegador. */
+function horaMasMinutosPublicar(texto, minutos) {
+  const t = Date.parse(`${String(texto || '').slice(0, 16)}:00Z`);
+  return Number.isNaN(t) ? '' : new Date(t + minutos * 60000).toISOString().slice(0, 16);
 }
 
 /* 1 · REDES: dónde sale (las del proyecto), lo que avisa cada una y cómo sale
@@ -32800,6 +32964,12 @@ function bloqueTextoGuionParrilla(g) {
       document.querySelectorAll('#modulo .guardar-texto-guion, #modulo .descartar-texto-guion')
         .forEach(b => { b.disabled = sinCambios; });
       document.querySelectorAll('#modulo .rapido-guion').forEach(c => { c.disabled = !sinCambios; });
+      /* y el piloto, que TAMBIÉN hace el vídeo con el texto guardado (y lo paga) */
+      const piloto = document.querySelector('#modulo .boton-piloto-guion');
+      if (piloto) {
+        piloto.disabled = !sinCambios || !!piloto.dataset.motivo;
+        piloto.title = sinCambios ? (piloto.dataset.motivo || TITULO_PILOTO_GUION) : 'Guarda antes el texto';
+      }
       const pasar = document.querySelector('#modulo .boton-pasar-encargo');
       if (pasar) {
         pasar.disabled = !sinCambios || pasar.dataset.sinMaterial === '1';
@@ -36815,14 +36985,26 @@ function camposInterruptorPiloto(b, repintar) {
 }
 
 /* EL BOTÓN DE LA FICHA DEL GUION, junto a «Pasar al Encargo». */
+const TITULO_PILOTO_GUION = 'Crea el vídeo entero sin más clics y deja listo el paquete para publicar';
+
+/* El piloto hace (y paga) el vídeo con el texto GUARDADO: con cambios a medias no
+   se manda nada, venga de donde venga el clic. */
+function pilotoConTextoAMedias(g) {
+  if (!PAR.guion || !g || PAR.guion.id !== g.id || !textoSinGuardarParrilla()) return false;
+  toast('Tienes cambios sin guardar en el guion: guárdalos antes de hacer el vídeo', true);
+  return true;
+}
+
 function botonPilotoGuion(g, indice, sinGuardar) {
   const encargos = g.encargo || [];
   const e = encargos[indice] || {};
   const lista = estilosParaPasarParrilla();
-  const motivo = sinGuardar ? 'Guarda antes el texto' : !lista.length ? 'No hay ningún estilo'
-    : !e.material ? 'El guion no tiene material' : '';
+  /* lo que le falta sin contar el texto a medias: al escribir no se repinta, y el
+     botón se apaga y se enciende sin olvidar este otro motivo */
+  const propio = !lista.length ? 'No hay ningún estilo' : !e.material ? 'El guion no tiene material' : '';
+  const motivo = sinGuardar ? 'Guarda antes el texto' : propio;
   const boton = h('button', {
-    disabled: motivo ? true : null, title: motivo || 'Crea el vídeo entero sin más clics y deja listo el paquete para publicar',
+    disabled: motivo ? true : null, title: motivo || TITULO_PILOTO_GUION, datos: { motivo: propio },
     onclick: () => abrirDialogoPiloto(g, indice, PAR.estiloElegido),
   }, '🤖 Hacer el vídeo completo');
   boton.className = 'boton-piloto-guion';
@@ -37099,6 +37281,7 @@ async function guardarFichaAuto() {
 }
 
 async function abrirDialogoPiloto(g, indice, estiloId) {
+  if (pilotoConTextoAMedias(g)) return;
   if (!estiloId) { toast('elige con qué estilo (pestaña «Al Encargo»)', true); return; }
   if (!PIL.datos) {
     try { await cargarPiloto(); } catch (e) { /* se dice abajo */ }
@@ -37179,7 +37362,7 @@ function pintarDialogoPiloto() {
 
 async function mandarAlPiloto() {
   const f = PIL.form;
-  if (!f || PIL.enviando) return;
+  if (!f || PIL.enviando || pilotoConTextoAMedias(f.g)) return;
   if (f.pideDuracion && !(Number(f.duracion_s) >= 5)) { f.error = 'Escribe cuánto dura (5 s o más).'; pintarDialogoPiloto(); return; }
   PIL.enviando = true;
   f.error = '';

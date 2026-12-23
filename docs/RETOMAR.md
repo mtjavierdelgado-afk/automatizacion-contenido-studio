@@ -59,6 +59,14 @@ con **una sola clave de OpenAI**.
 
 Ver «Lo que NO hay, y no es un olvido» en `CLAUDE.md`.
 
+### Proyectos borrados y volver a una versión vieja (22-12-2026)
+
+`clientes.json` guarda los proyectos borrados en `borrados` para devolverlos
+desde la Papelera. El código de antes de `graves-22dic` no conoce esa clave: la
+primera vez que escribe el fichero la quita. Si vuelves a una versión vieja,
+devuelve antes los proyectos que quieras o copia
+`<proyectos>/_sistema/clientes.json` (sus guiones siguen en el disco igual).
+
 ### Invariantes que costaron trabajo
 
 - **El formato visual de v1 se respeta**: nomenclaturas, tarjetas y pasos igual

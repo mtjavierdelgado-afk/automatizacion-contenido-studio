@@ -110,7 +110,8 @@ móvil) con:
 - **Publicar** (el perfil de Upload-Post, el tono y el SEO del proyecto viven en
   Publicar: el botón te lleva),
 - y abajo, en la zona de peligro, **Borrar el proyecto** (sus estilos y vídeos
-  NO se borran: quedan en «Sin proyecto»; lo pregunta antes).
+  NO se borran: quedan en «Sin proyecto»; antes te dice qué dejará de verse,
+  como sus guiones o su marca, y se devuelve entero desde la **Papelera**).
 
 Debajo, sus **estilos** y sus **vídeos**. Los vídeos se filtran con los chips
 **Todos · En curso · Listos · Programados · Publicados** y se ven en **▦
@@ -128,7 +129,7 @@ la papelera). **✎ Editar** sigue también a la vista en la tarjeta. Al final,
 **+ Nuevo estilo** crea otro y, dentro de un proyecto, **⇄ Traer un estilo de
 otro proyecto** lo mueve aquí con sus vídeos.
 
-Lo que borras o apartas (un estilo, un vídeo) va a la **🗑 Papelera**, arriba
+Lo que borras o apartas (un proyecto, un estilo, un vídeo) va a la **🗑 Papelera**, arriba
 en la portada y dentro de cada proyecto: desde ahí se **devuelve** cuando
 quieras.
 
@@ -384,7 +385,8 @@ lo que cambies deja el guion obsoleto: la barra ofrece **Regenerar el guion**.
   línea del **guion visual** y la voz solo marca los tiempos. El guion visual
   sale de las líneas «Visual:» de la Parrilla o de «Proponer con Claude», y se
   revisa y se aprueba en el paso **Imágenes** (bloque «Guion visual»): por plano,
-  el bloque de la voz durante el que se ve, qué se ve, la cámara y, en «Un
+  la escena de la Parrilla (o el bloque de la voz, si el vídeo no viene de la
+  Parrilla) durante la que se ve, qué se ve, la cámara y, en «Un
   espacio que cambia», el estado del objeto. Sin aprobar no se dibuja nada. Al
   aprobar, Claude avisa de los planos que contradicen lo fijo (el sitio, el
   reparto, los estados): manda lo fijo. Quién manda: el vídeo, luego el estilo
@@ -819,8 +821,10 @@ Instagram»). Para seguir, marca otra red, revisa su texto y publica: donde ya
 salió no se vuelve a enviar sin preguntarte.
 
 Si el guion o el montaje cambian después de escribir los textos, la ficha
-sale **desactualizada**: revísalos o pide otros. Si un envío programado lleva
-el MP4 de antes, se avisa: cancélalo y prográmalo otra vez.
+sale **desactualizada**: revísalos o pide otros. Las redes publican lo que se
+mandó al programar: si después cambias el texto, la portada o el montaje, la
+ficha avisa de qué redes saldrían con lo de antes. **Cancelar y volver a
+programar** lo cancela y deja puesta la misma hora; falta pulsar «Programar».
 
 **Si algo se corta** al subir (sin red, o Upload-Post no contesta), el envío
 queda en **«comprobar»** y **no se reenvía solo**, para no publicar dos veces.

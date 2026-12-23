@@ -1559,7 +1559,7 @@ def proyectos_a_mano(navegador, datos):
     ok(pg.esperar(".cajon-proyecto button", "Cambiar o quitar la clave", 10), "se le pone clave")
     pg.captura("15_proyecto_a_mano")
     pg.pulsar(".cajon-proyecto button", "Borrar el proyecto")
-    ok(pg.esperar(".capa-dialogo", "Se borra solo la carpeta", 5),
+    ok(pg.esperar(".capa-dialogo", "lo devuelves entero desde la Papelera", 5),
        "«Borrar el proyecto» pregunta antes, con su explicación")
     if pg.esperar(".capa-dialogo button", "Borrar", 5):
         pg.pulsar(".capa-dialogo button", "Borrar")

@@ -31,6 +31,7 @@ Interfaz     web/ se sirve en la raiz del mismo origen, asi que abrir
 """
 import argparse
 import asyncio
+import collections
 import copy
 import hashlib
 import inspect
@@ -590,11 +591,33 @@ def _correr_paso(avisar, ctx, paso_id, unidades, opciones=None):
         raise
 
 
+def _sin_ensuciar_las_demas(ctx, unidades, opciones):
+    """REHACER UNA CON EL CORTE PENDIENTE O TODO SUCIO (una voz nueva): lo demas se conserva y se
+    sella, menos lo que alguien cambio. Sellando solo la pedida, las otras
+    quedaban como «unas pocas sucias» y la tanda siguiente las PAGABA enteras."""
+    opciones = dict(opciones or {})
+    if (unidades and "dejar_viejas" not in opciones
+            and (ctx.estado.entradas_movidas("assets")
+                 or len(ctx.estado.unidades_obsoletas("assets")) >= len(ctx.estado.unidades_declaradas("assets")))):
+        # tambien la pedida: con otra voz ese numero puede ser ya otra frase, y
+        # lo que se dibuja ahora se sella igual (sale «generada»)
+        opciones["dejar_viejas"] = _unidades_viejas(ctx)
+    return opciones
+
+
 def _correr_paso_marcado(avisar, ctx, paso_id, modulo, unidades, opciones):
     """El cuerpo de `_correr_paso`, con el paso ya marcado."""
+    # rehacer UNA con otra voz sin montar tambien vuelve a cortar
+    if (paso_id == "assets" and unidades and not (opciones or {}).get("solo_cortar")
+            and "dejar_viejas" not in (opciones or {}) and _voz_movida(ctx)):
+        opciones = _sin_ensuciar_las_demas(ctx, unidades, opciones)
+        with _mudanza(ctx):
+            return _correr_paso_marcado(avisar, ctx, paso_id, modulo, unidades, opciones)
     params = ctx.estado.params(paso_id)
     admitidas = getattr(modulo, "OPCIONES_EJECUCION", ())
     extra = {k: v for k, v in (opciones or {}).items() if k in admitidas}
+    if paso_id == "assets":
+        extra = _sin_ensuciar_las_demas(ctx, unidades, extra)
     # Los motores de `motores/` se recargan solos cuando cambian, pero NO a
     # media tanda: dentro de esto quedan congelados (ver medios.trabajo_en_curso)
     def correr():
@@ -646,11 +669,16 @@ def _correr_paso_marcado(avisar, ctx, paso_id, modulo, unidades, opciones):
     # eso es del estado. Solo en pasada completa: con unidades sueltas, el plan
     # que se acaba de calcular no es la ultima palabra sobre que planos hay.
     plan_nuevo = resultado.get("plan") if isinstance(resultado, dict) else None
-    if isinstance(plan_nuevo, dict) and not unidades:
+    if isinstance(plan_nuevo, dict) and (not unidades or "dejar_viejas" in extra):
         vivos = {f"escena:{e.get('id')}" for e in (plan_nuevo.get("escenas") or [])
                  if e.get("id")}
         huerfanas = [u for u in ctx.estado.unidades_declaradas(paso_id)
                      if str(u).startswith("escena:") and u not in vivos]
+        # y la hoja de un personaje que ya no sale: nadie la volvera a dibujar y
+        # dejaba el paso en ambar para siempre (arbitro, 23-12-2026)
+        if paso_id == "assets" and isinstance(plan_nuevo.get("assets"), dict):
+            huerfanas += [u for u in ctx.estado.unidades_declaradas(paso_id)
+                          if str(u).startswith("asset:") and u not in plan_nuevo["assets"]]
         if huerfanas:
             retiradas = sorted(set(retiradas or []) | set(huerfanas))
     if retiradas:
@@ -1117,7 +1145,12 @@ async def _manejar_validacion(peticion, fallo):
     for problema in fallo.errors():
         sitio = ".".join(str(p) for p in problema.get("loc", ()) if p != "body")
         detalles.append(f"{sitio or 'cuerpo'}: {problema.get('msg', 'invalido')}")
-    return _respuesta_error(400, "peticion mal formada: " + "; ".join(detalles),
+    # el motivo de la libreria va en ingles («Input should be a valid
+    # dictionary»): viaja en `detalles`, y a la persona se le dice QUE dato (F13)
+    sitios = sorted({d.split(":", 1)[0] for d in detalles} - {"cuerpo"})
+    return _respuesta_error(400, "a la petición le falta un dato o lo trae mal"
+                            + (f" ({', '.join(sitios)})" if sitios else "")
+                            + ": recarga la página y vuelve a intentarlo",
                             {"detalles": detalles})
 
 
@@ -1135,6 +1168,11 @@ def _sin_rutas(texto):
     return _RUTA_DEL_DISCO.sub(lambda m: "…/" + m.group(1), str(texto))
 
 
+#: Los ultimos fallos inesperados, para que el asistente sepa de que va el
+#: codigo que le dicen (se pierden al reiniciar; la traza entera, en el registro).
+_IMPREVISTOS = collections.deque(maxlen=10)
+
+
 @app.exception_handler(Exception)
 async def _manejar_imprevisto(peticion, fallo):
     # LA TRAZA VA AL REGISTRO DEL SERVICIO, NO A LA RESPUESTA (R9 del analisis
@@ -1143,8 +1181,16 @@ async def _manejar_imprevisto(peticion, fallo):
     marca = uuid.uuid4().hex[:8]
     print(f"[500 {marca}] {peticion.method} {peticion.url.path}\n"
           + traceback.format_exc(limit=8), file=sys.stderr, flush=True)
-    return _respuesta_error(500, _sin_rutas(f"{type(fallo).__name__}: {fallo}"),
-                            {"marca": marca})
+    tecnico = _sin_rutas(f"{type(fallo).__name__}: {fallo}")[:400]
+    _IMPREVISTOS.append((marca, ahora(), f"{peticion.method} {peticion.url.path}", tecnico))
+    # UN RuntimeError ES NUESTRO: los pasos los escriben en español para quien
+    # mira la pantalla. Lo demas (KeyError: 'x') no le dice nada a nadie (F13).
+    if type(fallo) is RuntimeError and str(fallo).strip():
+        texto = f"{_sin_rutas(fallo)} (código {marca})"
+    else:
+        texto = ("algo falló en el Studio. Vuelve a intentarlo; si sigue, dile al "
+                 f"asistente el código {marca}")
+    return _respuesta_error(500, texto, {"marca": marca, "tecnico": tecnico})
 
 
 def _cuerpo(crudo):
@@ -1306,7 +1352,7 @@ def cambiar_cliente(cid: str, cuerpo: dict = Body(default=None)):
         logo = datos["logo"] or None
         if logo is not None:
             if not isinstance(logo, dict) or not _ruta_logo_suelto(logo.get("fichero")):
-                raise ErrorApi(400, "ese logo no está: súbelo primero (POST /api/logos)")
+                raise ErrorApi(400, "ese logo no está: súbelo primero")
     ficha = _cliente_o_400(lambda: CLIENTES.cambiar(
         raiz_proyectos(), cid, nombre=datos.get("nombre"),
         oculto=datos.get("oculto"), clave=datos.get("clave"), logo=logo))
@@ -1735,8 +1781,8 @@ def _estimacion_otro_idioma(ctx, datos, idioma):
     modo = PASOS_MODULOS.p6_assets.modo_de(assets.get("estilo"))
     try:
         return OTRO_IDIOMA.estimar(datos, idioma, tarifa_caracter=COSTE.tarifa_caracter(),
-                                   usd_por_imagen=PASOS_MODULOS.presets_light.usd_por_imagen(
-                                       calidad, modo=modo))
+                                   usd_por_imagen=AJUSTES.usd_por_imagen(
+                                       calidad, modo=modo, **_con_referencias(ctx)))
     except OTRO_IDIOMA.ErrorOtroIdioma as fallo:
         raise ErrorApi(400, str(fallo))
 
@@ -2143,9 +2189,9 @@ def vaciar_papelera(confirmar: bool = Query(default=False)):
     ficheros = sum(f for f, _ in total)
     tamano = sum(t for _, t in total)
     if not confirmar:
-        raise ErrorApi(409, f"esto borra {len(carpetas)} proyecto(s), {ficheros} "
-                            f"ficheros ({tamano / (1024 * 1024):.1f} MB), y no se "
-                            f"puede deshacer: repite la llamada con confirmar=true",
+        raise ErrorApi(409, f"esto borra {len(carpetas)} proyecto{'' if len(carpetas) == 1 else 's'} "
+                            f"({ficheros} ficheros, {tamano / (1024 * 1024):.1f} MB) y no se "
+                            f"puede deshacer",
                        {"proyectos": carpetas, "ficheros": ficheros, "bytes": tamano})
     borrados, fallidos = [], []
     for nombre in carpetas:
@@ -2282,8 +2328,7 @@ def borrar_de_papelera(carpeta: str, confirmar: bool = Query(default=False)):
     ficheros, tamano = _peso_de(ruta)
     if not confirmar:
         raise ErrorApi(409, f"esto borra {ficheros} ficheros ({tamano / (1024 * 1024):.1f} MB) "
-                            f"y no se puede deshacer: repite la llamada con "
-                            f"confirmar=true si es lo que quieres",
+                            "y no se puede deshacer",
                        {"carpeta": carpeta, "ficheros": ficheros, "bytes": tamano})
     ficha = _ficha_papelera(carpeta)
     try:
@@ -2567,6 +2612,25 @@ def _actualizar_quitando(ctx, paso_id, nuevos, quitar):
         return ctx.estado.set_params(paso_id, params)
 
 
+def _bloques_con_cambios(ctx, cambios):
+    """Las correcciones a mano del guion con SOLO los bloques tocados cambiados.
+
+    {bid: su entrada, o null para quitarla}. La pantalla mandaba el cajon
+    entero de lo que tenia leido, y con el video abierto en dos pestañas la
+    segunda borraba lo que habia guardado la primera (23-12-2026)."""
+    if not isinstance(cambios, dict) or any(
+            v is not None and not isinstance(v, dict) for v in cambios.values()):
+        raise ErrorApi(400, "'bloques_cambiados' lleva un objeto (o null) por bloque")
+    guardados = (ctx.estado.params("guion") or {}).get("bloques")
+    bloques = dict(guardados) if isinstance(guardados, dict) else {}
+    for bid, entrada in cambios.items():
+        if entrada is None:
+            bloques.pop(str(bid), None)
+        else:
+            bloques[str(bid)] = entrada
+    return bloques
+
+
 @app.put("/api/proyectos/{pid}/pasos/{paso}/params")
 def fijar_params(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     """Actualiza los parametros del paso; la obsolescencia cae en cascada sola."""
@@ -2596,6 +2660,11 @@ def fijar_params(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     try:
         if reemplazar:
             cambiado = ctx.estado.set_params(paso_id, nuevos)
+        elif paso_id == "guion" and "bloques_cambiados" in datos:
+            # leer y escribir juntos: dos pestañas guardando a la vez no se pisan
+            with ctx.estado._lock:
+                bloques = _bloques_con_cambios(ctx, datos["bloques_cambiados"])
+                cambiado = _mezclar_params(ctx, paso_id, dict(nuevos, bloques=bloques), quitar)
         else:
             cambiado = _mezclar_params(ctx, paso_id, nuevos, quitar)
     except ValueError as fallo:
@@ -3083,6 +3152,8 @@ def _consumo_de_claude(peticion):
     return {"cupo": cupo, "avisos": cc.avisos({c["clave"]: c for c in cupo}),
             "resumen": resumen, "midiendo": cc.midiendo(),
             "umbrales": {"ojo": cc.UMBRAL_OJO, "malo": cc.UMBRAL_MALO},
+            # con clave de API cada llamada se paga: la pantalla lo avisa y no dice «gratis»
+            "por_uso": _claude_por_uso(),
             "nombres": cc.NOMBRES_VENTANA, "simulado": cc.simulado(), "ahora": time.time()}
 
 
@@ -3414,7 +3485,7 @@ def _correr_regrabar(avisar, ctx, seccion_id, peticion, ajuste):
         raise RuntimeError(
             f"{', '.join(faltan)} no se ha podido regrabar ({fallo}). "
             f"Lo ya grabado ({', '.join(hechas)}) queda guardado en la "
-            f"version {version} de la voz y no se vuelve a pagar: al "
+            f"versión {version} de la voz y no se vuelve a pagar: al "
             f"reintentar solo se graba lo que falta.") from fallo
     if hecho["salidas"] is None:
         raise RuntimeError("no hay nada que regrabar: la toma ya dice el guion "
@@ -3582,7 +3653,7 @@ def _correr_reescribir(avisar, ctx, ids, peticion, ajuste):
     except RuntimeError:
         bloques = []
     if not bloques:
-        raise RuntimeError("todavia no hay guion que reescribir")
+        raise RuntimeError("todavía no hay guion que reescribir")
     editados = (ctx.estado.params("guion") or {}).get("bloques") or {}
     faltan = [b for b in ids if b not in {x["id"] for x in bloques}]
     if faltan:
@@ -4225,7 +4296,7 @@ def _desglose_de_eventos(eventos):
     vistas = set()
     confirmadas = estimadas = 0
     voz = {"grabacion": [0, 0.0], "regrabaciones": [0, 0.0]}
-    claude = {}
+    claude, claude_usd = {}, 0.0
     for e in eventos:
         usd = float(e.get("usd") or 0.0)
         prov = e.get("proveedor")
@@ -4270,6 +4341,9 @@ def _desglose_de_eventos(eventos):
                 leida = cache
             ficha["tokens"] += int(t.get("entrada") or 0) + int(t.get("salida") or 0) + (cache - leida)
             ficha["cache"] += leida
+            # solo lo que se PAGO (clave de API); con suscripcion no trae importe
+            ficha["usd"] = round(ficha.get("usd", 0.0) + usd, 4)
+            claude_usd += usd
     return {
         "imagenes": {k: {"cuantas": v[0], "usd": round(v[1], 4)} for k, v in imagenes.items()},
         "imagenes_confirmadas": confirmadas, "imagenes_estimadas": estimadas,
@@ -4278,7 +4352,8 @@ def _desglose_de_eventos(eventos):
                          key=lambda x: -x["tokens"]),
         "claude_tokens": sum(v["tokens"] for v in claude.values()),
         "claude_cache": sum(v["cache"] for v in claude.values()),
-        "usd": round(sum(v[1] for v in imagenes.values()) + sum(v[1] for v in voz.values()), 4),
+        "claude_usd": round(claude_usd, 4),
+        "usd": round(sum(v[1] for v in imagenes.values()) + sum(v[1] for v in voz.values()) + claude_usd, 4),
     }
 
 
@@ -4372,7 +4447,7 @@ def coste_en_detalle(pid: str):
         "estilo": estilo,
         "tandas": _tandas_de(ctx, eventos),
         "precio_imagen": AJUSTES.precio_por_imagen(calidad, modo=PASOS_MODULOS.p6_assets.modo_de(
-            (ctx.estado.params("assets") or {}).get("estilo"))),
+            (ctx.estado.params("assets") or {}).get("estilo")), **_con_referencias(ctx)),
         "tarifas": {"usd_por_caracter": COSTE.tarifa_caracter(),
                     "usd_por_token": COSTE.tarifa_tokens()},
     }
@@ -4438,7 +4513,7 @@ def exportar_por_partes(pid: str, cuerpo: dict = Body(default=None)):
     # MAS la voz, el plan y la mezcla de ahora, y con algo cambiado sin montar
     # (una voz regrabada) saldrían desincronizadas
     if ctx.estado.estado_de("render") != "listo":
-        raise ErrorApi(409, "el vídeo tiene cambios sin montar: «Regenerar Vídeo» primero "
+        raise ErrorApi(409, "el vídeo tiene cambios sin montar: «Montar el vídeo» primero "
                             "y después descárgalo por partes")
     # UNA A LA VEZ por vídeo: comparten la carpeta de los planos sin subtítulos
     if any(str(f.get("nombre") or "") == "exportar" for f in ctx.gestor.listar(activos=True)):
@@ -4901,7 +4976,7 @@ def _correr_catalogo(avisar, ctx, ajuste, peticion):
     bloques = _bloques_del_guion(ctx)
     if not bloques:
         raise RuntimeError("no hay guion que leer: genera el guion antes de "
-                           "pedir el catalogo visual")
+                           "pedir el catálogo visual")
     brief = (ctx.estado.salidas("brief") or {})
     # Cuantos planos van a salir lo decide la duracion de plano, que se elige en
     # la tarjeta de assets y que el catalogo no veia: sin ella, «dos planos por
@@ -5562,7 +5637,7 @@ def _cambios_del_espacio(ctx):
     # ~730 por referencia: `coste.TOKENS_POR_REFERENCIA`). La mediana de lo
     # cobrado no la lleva todavia en un video que nunca la adjunto.
     extra = 0.0
-    if espacio.get("imagen"):
+    if espacio.get("imagen") and not _con_referencias(ctx):     # con personajes ya va contada
         try:
             tarifa = float((COSTE.tarifa_tokens() or {}).get("entrada_imagen") or 0.0)
             extra = round(COSTE.TOKENS_POR_REFERENCIA * tarifa, 4)
@@ -6565,7 +6640,7 @@ def generar_base_relato(pid: str, cuerpo: dict = Body(default=None)):
         raise ErrorApi(400, "hace falta 'usd': el coste que se ha enseñado antes de pagar")
     ahora = _usd_por_imagen(ctx)
     if ahora and abs(visto - ahora) > max(0.01, ahora * 0.25):
-        raise ErrorApi(409, f"el precio ha cambiado (≈ {ahora:.3f} $): vuelve a mirarlo")
+        raise ErrorApi(409, f"el precio ha cambiado (≈ {AJUSTES.dinero(ahora, 3)}): vuelve a mirarlo")
     with _cerrojo_de_cadena(ctx.id):
         if _trabajo_de_cadena(ctx) is not None or ctx.gestor.listar(activos=True):
             raise ErrorApi(409, "hay algo generándose en este vídeo: las imágenes "
@@ -7892,8 +7967,8 @@ def _correr_plan_cartelas(avisar, ctx, ajuste, aplicar=False):
     plan_assets = _plan_de_planos(ctx, avisar)
     escenas = (plan_assets or {}).get("escenas") or []
     if not escenas:
-        raise RuntimeError("no hay planos todavia y no se ha podido cortar la "
-                           "narracion: comprueba que la voz haya dejado su "
+        raise RuntimeError("no hay planos todavía y no se ha podido cortar la "
+                           "narración: comprueba que la voz haya dejado su "
                            "audio_meta.json")
     # EN UNA CLASE (rama formato-clase), el primer plano de cada seccion va
     # marcado como «empieza capitulo: <titulo>» para el agente, que tiene la
@@ -8491,6 +8566,10 @@ def _obsolescencia(ctx, escena):
     dibujada = p6._texto_clave(ficha)
     dice = p6._texto_clave(escena)
     if not dibujada or not dice or p6._mismo_dicho(dibujada, dice):
+        # la misma frase, pero ¿la misma linea «Visual:»? (medios-motor, C5)
+        if p6.linea_cambiada(ficha, escena):
+            return {"obsoleta": True, "linea_cambiada": str((escena.get("linea_gv") or {}).get("visual") or ""),
+                    "dibujada_para": ficha.get("narracion") or ""}
         return {}
     # EL DESCARTE SE RECUERDA CONTRA UN TEXTO. Quitar la tarjeta es decir «este
     # dibujo me vale para lo que dice AHORA»; guardarlo como un si o un no haria
@@ -8614,15 +8693,109 @@ def aceptar_imagen_obsoleta(pid: str, sid: str):
                    if str(e.get("id") or "") == sid), None)
     if not escena:
         raise ErrorApi(404, f"no hay ningún plano {sid} en este vídeo")
+    if not _apuntar_que_vale(ctx, version, escena):
+        raise ErrorApi(404, f"{sid} no tiene ficha de imagen")
+    # Y TAMPOCO SE OFRECE REDIBUJARLO: quitaba la tarjeta, pero la tanda
+    # siguiente lo volvia a pagar igual (23-12-2026)
+    with _cerrojo_de_cadena(ctx.id), _COLA_LOCK:
+        if not _cola_dibujando(ctx) and not _trabajo_que_toca(ctx, _PASOS_CON_IMAGENES) \
+                and any(v["id"] == sid and not v["nota"] for v in _viejas_con_motivo(ctx)):
+            _sellar_como_buenas(ctx, [sid])
+    return {"ok": True, "id": sid}
+
+
+#: Los pasos que llevan las imagenes dentro.
+_PASOS_CON_IMAGENES = ("assets", "callouts", "render")
+
+
+def _apuntar_que_vale(ctx, version, escena):
+    """Escribe en la ficha del dibujo contra QUE texto (y que linea «Visual:»)
+    se acepto. -> bool (False si no hay ficha)"""
     ruta = os.path.join(ctx.proyecto.ruta_paso("assets", version),
-                        "escenas", f"{sid}.json")
+                        "escenas", f"{escena['id']}.json")
     ficha = PASOS_MODULOS.medios.leer_json(ruta, {}) or {}
     if not ficha:
-        raise ErrorApi(404, f"{sid} no tiene ficha de imagen")
+        return False
     ficha["vale_para"] = escena.get("narracion") or ""
+    if (escena.get("linea_gv") or {}).get("visual"):
+        ficha["vale_linea"] = escena["linea_gv"]["visual"]
     ficha["obsoleta"] = False
     PASOS_MODULOS.medios.escribir_json(ruta, ficha)
-    return {"ok": True, "id": sid}
+    return True
+
+
+@app.post("/api/proyectos/{pid}/imagenes/dar-por-buenas")
+def dar_por_buenas(pid: str, cuerpo: dict = Body(default=None)):
+    """{planos?: ["S001", ..]} -> {ok, planos, con_nota}. Ni una imagen.
+
+    «Estas imagenes viejas me valen» (23-12-2026): se vuelven a sellar con lo
+    de ahora para que nadie las ofrezca redibujar. Sin `planos`, todas las que
+    la pantalla dice que estan viejas. Las que tienen una nota sin aplicar se
+    quedan fuera: esa nota pide justo un dibujo nuevo.
+
+    Lo que ya estaba montado con ellas SIGUE montado: el sello de los rotulos y
+    del montaje lleva dentro el de la imagen, asi que se mueve a la vez."""
+    ctx = contexto(pid)
+    version = ctx.proyecto.version_activa("assets")
+    if not version:
+        raise ErrorApi(409, "todavía no hay imágenes de este vídeo")
+    pedidos = _cuerpo(cuerpo).get("planos")
+    if pedidos is not None and (not isinstance(pedidos, list)
+                                or not all(isinstance(x, str) for x in pedidos)):
+        raise ErrorApi(400, "'planos' tiene que ser una lista de planos")
+    with _cerrojo_de_cadena(ctx.id), _COLA_LOCK:
+        if _cola_dibujando(ctx) or _trabajo_que_toca(ctx, _PASOS_CON_IMAGENES):
+            raise ErrorApi(409, "este vídeo se está generando: espera a que termine")
+        viejas = [v for v in _viejas_con_motivo(ctx)
+                  if pedidos is None or v["id"] in set(pedidos)]
+        con_nota = [v["id"] for v in viejas if v["nota"]]
+        buenas = [v["id"] for v in viejas if not v["nota"]]
+        if buenas:
+            plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+            por_id = {str(e.get("id")): e for e in plan.get("escenas") or []}
+            for sid in buenas:
+                _apuntar_que_vale(ctx, version, por_id[sid])
+            _sellar_como_buenas(ctx, buenas)
+            ctx.bitacora.anotar("imagenes_dadas_por_buenas", "assets", {"planos": buenas})
+    return {"ok": True, "planos": buenas, "con_nota": con_nota}
+
+
+def _sellar_como_buenas(ctx, planos):
+    """Vuelve a sellar esos planos en `assets` y, en los rotulos y el montaje,
+    lo que ya estaba al dia ANTES: aceptar una imagen no puede dejar por montar
+    un video que ya la lleva."""
+    unidades = {f"escena:{s}" for s in planos}
+    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    unidades |= set(_con_sus_continuaciones(sorted(unidades), plan))
+    # CON TODO SUCIO (una voz nueva) no se sellan solo esas: las demas pasarian
+    # a ser «unas pocas sucias», que es lo que la tanda pide y PAGA una a una
+    sucias_a, declaradas = ctx.estado.unidades_obsoletas("assets"), ctx.estado.unidades_declaradas("assets")
+    todo_sucio = len(sucias_a) >= len(declaradas)
+    if todo_sucio:
+        siguen = {f"escena:{v['id']}" for v in _viejas_con_motivo(ctx)} | set(_unidades_viejas(ctx))
+        unidades |= set(declaradas) - siguen
+    # y la hoja del personaje que cambio, si ya no queda ningun plano suyo por
+    # rehacer: sola, dejaba «Poner al dia 1 imagen» que no cambiaba nada
+    quedan = {f"escena:{v['id']}" for v in _viejas_con_motivo(ctx)} - unidades
+    datos_u = (ctx.estado.params("assets") or {}).get("unidades") or {}
+    usadas = {a for u in quedan for a in ((datos_u.get(u) or {}).get("assets") or [])}
+    unidades |= {u for u in _unidades_viejas(ctx) if not u.startswith("escena:") and u not in usadas}
+    abajo = {}
+    for paso in ("callouts", "render"):
+        if ctx.proyecto.version_activa(paso):
+            sucias = set(ctx.estado.unidades_obsoletas(paso))
+            abajo[paso] = (ctx.estado.al_dia(paso),
+                           [u for u in ctx.estado.unidades_declaradas(paso) if u not in sucias])
+    motivo = "sus imágenes se dieron por buenas"
+    ctx.estado.adoptar("assets", unidades=sorted(unidades), motivo=motivo,
+                       quien="pantalla", sellar_paso=False)
+    # NO QUEDA NADA MAS PENDIENTE: el paso tambien se da por hecho, o la barra
+    # seguiria en «Poner al día» justo despues de cerrar el aviso
+    if not todo_sucio and not ctx.estado.unidades_obsoletas("assets") and ctx.estado.al_dia("voz") and not _voz_movida(ctx):
+        ctx.estado.adoptar("assets", unidades=[], motivo=motivo, quien="pantalla")
+    for paso, (al_dia, frescas) in abajo.items():
+        ctx.estado.adoptar(paso, unidades=frescas, motivo=motivo,
+                           quien="pantalla", sellar_paso=al_dia)
 
 
 # ------------------------------------------------ QUITAR UNA IMAGEN (unir-planos)
@@ -8842,7 +9015,7 @@ def _precio_de_una_imagen(ctx):
     params = ctx.estado.params("assets") or {}
     calidad = str(params.get("calidad") or "low")
     precio = AJUSTES.precio_por_imagen(calidad, modo=PASOS_MODULOS.p6_assets.modo_de(
-        params.get("estilo")))
+        params.get("estilo")), **_con_referencias(ctx))
     return calidad, round(float((precio or {}).get("usd") or 0.0), 4)
 
 
@@ -8883,6 +9056,27 @@ def _insertar_en_la_previa(plan, escena):
     return salida
 
 
+def _rotulos_de_antes(ctx, plan):
+    """Los planos con el diseno ANTERIOR de su rotulo. -> [sid]
+
+    Solo un aviso (`cartelas.VERSION_DIBUJO`): no mueve ninguna firma, y
+    rehacerlos son sus capas y su trozo del montaje, ni una imagen. Con las
+    capas ya obsoletas no se dice: el proximo montaje las rehace igual."""
+    if not ctx.estado.al_dia("callouts"):
+        return []
+    cartelas = PASOS_MODULOS.cartelas
+    salida = []
+    for escena in plan.get("escenas") or []:
+        if not cartelas.es_cartela(escena):
+            continue
+        ruta = _ruta_de_version(ctx, "callouts", "movimiento", f"{escena.get('id')}.ficha.json")
+        ficha = PASOS_MODULOS.medios.leer_json(
+            os.path.join(ctx.proyecto.raiz, *ruta.split("/")), {}) if ruta else {}
+        if ficha and cartelas.dibujo_anterior(ficha):
+            salida.append(str(escena["id"]))
+    return salida
+
+
 def _insertados_sin_aplicar(ctx, plan):
     """Lo apuntado como insertado que el corte de ahora NO tiene (la tanda
     falló o se canceló, o se volvió a una versión anterior): se enseña con su
@@ -8890,10 +9084,18 @@ def _insertados_sin_aplicar(ctx, plan):
     puestos = {(i.get("texto"), int(i.get("n") or 0), int(i.get("palabra") or 0))
                for e in plan.get("escenas") or [] if isinstance(e.get("insertada"), dict)
                for i in [e["insertada"]]}
+    # una insertada que LUEGO SE QUITO ya se dibujo: su trozo de voz vive en el
+    # `absorbe` de su vecino. Sin contarla, el Estudio decia «no llego a
+    # dibujarse» y no dejaba insertar ninguna mas en todo el video (23-12-2026)
+    p6 = PASOS_MODULOS.p6_assets
+    absorbidos = {p6._texto_clave({"narracion": a.get("narracion")})
+                  for e in plan.get("escenas") or [] for a in e.get("absorbe") or []
+                  if isinstance(a, dict)}
     return [{"id": e["id"], "texto": e["texto"], "n": e["n"], "palabra": e["palabra"],
              "que": e.get("que") or ""}
             for e in _insertar_planos().leer(ctx.proyecto.raiz)
-            if (e["texto"], e["n"], e["palabra"]) not in puestos]
+            if (e["texto"], e["n"], e["palabra"]) not in puestos
+            and not any(a and e["texto"].endswith(" " + a) for a in absorbidos)]
 
 
 def _ficha_insertando(ctx):
@@ -8938,7 +9140,7 @@ def insertar_imagen(pid: str, sid: str, cuerpo: dict = Body(default=None)):
     except (TypeError, ValueError):
         raise ErrorApi(400, "hace falta 'usd': el precio que se confirmó")
     if abs(visto - usd) > 0.0005:
-        raise ErrorApi(409, f"una imagen cuesta ahora {usd:.3f} $, no {visto:.3f} $: vuelve a "
+        raise ErrorApi(409, f"una imagen cuesta ahora {AJUSTES.dinero(usd, 3)}, no {AJUSTES.dinero(visto, 3)}: vuelve a "
                             "mirarlo antes de confirmar", {"usd": usd})
     with _cerrojo_de_cadena(ctx.id):
         _sin_nada_en_marcha(ctx, "insértala")
@@ -9262,6 +9464,8 @@ def leer_previsualizacion(pid: str):
         "quitados_sin_aplicar": _quitados_sin_aplicar(ctx, plan),
         # y lo insertado que no llegó a dibujarse (insertar-imagen)
         "insertados_sin_aplicar": _insertados_sin_aplicar(ctx, plan),
+        # los planos cuyo rotulo se dibujo con un diseno ya superado
+        "rotulos_de_antes": _rotulos_de_antes(ctx, plan),
         "audio": _audio_de_la_toma(ctx),
         # LA MUSICA Y LOS EFECTOS SOLO PARA EL PLAY SEGUIDO. Escena a escena se
         # oye la VOZ y nada mas: lo que se esta juzgando ahi es si la imagen
@@ -9816,7 +10020,8 @@ def _usd_por_imagen(ctx):
     try:
         # CON SU MODO: un plano de foto no cuesta lo que uno de ilustracion
         return round(float(AJUSTES.usd_por_imagen(
-            calidad, modo=PASOS_MODULOS.p6_assets.modo_de(assets.get("estilo"))) or 0.0), 4)
+            calidad, modo=PASOS_MODULOS.p6_assets.modo_de(assets.get("estilo")),
+            **_con_referencias(ctx)) or 0.0), 4)
     except Exception:                                       # noqa: BLE001
         return 0.0
 
@@ -10427,9 +10632,9 @@ def _revisar_y_apuntar(avisar, ctx, planos=None, forzar=False):
     if planos is not None:
         pedidos = {str(p) for p in planos}
         imagenes_pedidas = {p: r for p, r in imagenes.items() if p in pedidos}
-        mirar = revisor.sin_revisar(ctx.proyecto, imagenes_pedidas, forzar=forzar)
+        mirar = revisor.sin_revisar(ctx.proyecto, imagenes_pedidas, forzar=forzar, plan=plan)
     else:
-        mirar = revisor.sin_revisar(ctx.proyecto, imagenes, forzar=forzar)
+        mirar = revisor.sin_revisar(ctx.proyecto, imagenes, forzar=forzar, plan=plan)
     if not mirar:
         return {"revisados": 0, "bien": 0, "marcadas": [], "fallos": []}
     assets = ctx.estado.params("assets") or {}
@@ -10439,16 +10644,17 @@ def _revisar_y_apuntar(avisar, ctx, planos=None, forzar=False):
     except Exception:                                        # noqa: BLE001
         guia = ""
     encargo = str((ctx.estado.params("guion") or {}).get("prompt_general") or "")
-    veredictos = revisor.revisar(
-        ctx.proyecto, plan, imagenes, mirar, estilo=estilo, encargo=encargo,
-        reglas=_reglas_para_revisor(estilo, plan), guia=guia,
-        formato=str(plan.get("formato") or ""),
-        avisar=avisar,
-        # las reglas del estilo, con su gravedad (pasos/reglas_estilo.py)
-        reglas_estilo=_reglas_estilo().para_revisor(_reglas_estilo().de_estilo(estilo)),
-        # las imagenes base aprobadas (tipo de relato explicito; si no, {}):
-        # los planos editados desde una se comparan con ella
-        bases=p6.rutas_de_bases(ctx.proyecto, assets))
+    with COSTE.claude_de(ctx.proyecto, "assets"):          # con clave de API se paga
+        veredictos = revisor.revisar(
+            ctx.proyecto, plan, imagenes, mirar, estilo=estilo, encargo=encargo,
+            reglas=_reglas_para_revisor(estilo, plan), guia=guia,
+            formato=str(plan.get("formato") or ""),
+            avisar=avisar,
+            # las reglas del estilo, con su gravedad (pasos/reglas_estilo.py)
+            reglas_estilo=_reglas_estilo().para_revisor(_reglas_estilo().de_estilo(estilo)),
+            # las imagenes base aprobadas (tipo de relato explicito; si no, {}):
+            # los planos editados desde una se comparan con ella
+            bases=p6.rutas_de_bases(ctx.proyecto, assets))
     resumen = revisor.apuntar(ctx.proyecto, plan, veredictos)
     ctx.bitacora.anotar("revisor_imagenes", "assets", {
         "revisados": resumen.get("revisados"), "bien": resumen.get("bien"),
@@ -10521,7 +10727,11 @@ def _max_usd_del_revisor(ctx, revisor, ajustes):
     del_piloto = ajustes.get("piloto_tope_usd")
     if del_piloto is None:
         return tope
-    queda = float(del_piloto) - _piloto_gastado(ctx) - float(ajustes.get("piloto_portada_usd") or 0.0)
+    try:
+        gastado = _piloto_gastado(ctx)
+    except _PilotoPara:
+        return 0.0                      # sin saber lo gastado, el revisor no rehace nada
+    queda = float(del_piloto) - gastado - float(ajustes.get("piloto_portada_usd") or 0.0)
     try:
         ya = float(revisor.leer_estado(ctx.proyecto).get("gastado_usd") or 0.0)
     except Exception:                                       # noqa: BLE001
@@ -11945,7 +12155,7 @@ def colocar_logo(pid: str, cuerpo: dict = Body(default=None)):
     nuevo = dict(actual)
     if "posicion" in datos:
         if datos["posicion"] not in p8.POSICIONES_LOGO:
-            raise ErrorApi(400, "posicion: " + ", ".join(p8.POSICIONES_LOGO))
+            raise ErrorApi(400, "posición: " + ", ".join(p8.POSICIONES_LOGO))
         nuevo["posicion"] = datos["posicion"]
     for clave, bajo, alto in (("tamano", 0.04, 0.4), ("opacidad", 0.1, 1.0)):
         if clave in datos:
@@ -12051,7 +12261,7 @@ def _cambios_de_subtitulos(p, datos):
         if posicion in ("", "auto"):
             cambios["subtitulo_posicion"] = None
         elif posicion not in POSICIONES_SUBTITULO:
-            raise ErrorApi(400, "posicion: «auto», " + ", ".join(POSICIONES_SUBTITULO))
+            raise ErrorApi(400, "posición: «auto», " + ", ".join(POSICIONES_SUBTITULO))
         else:
             cambios["subtitulo_posicion"] = posicion
     return {k: v for k, v in cambios.items() if p.get(k) != v}
@@ -12257,6 +12467,9 @@ def aplicar_montaje(pid: str):
     with _CERROJO_MONTAJE:
         if _trabajo_que_toca(ctx, ("callouts", "render")):
             raise ErrorApi(409, "el vídeo ya se está montando")
+        cortar = _voz_movida(ctx)
+        if cortar and _trabajo_que_toca(ctx, "assets"):
+            raise ErrorApi(409, "se están dibujando imágenes de este vídeo: móntalo cuando terminen")
         marca = _montaje_pendiente(ctx)
         solo_mezcla = _solo_falta_mezclar(ctx) or bool(
             marca and marca.get("mezcla") and ctx.estado.al_dia("render")
@@ -12271,7 +12484,7 @@ def aplicar_montaje(pid: str):
                       else ["callouts", "render"])
             trabajo_id = ctx.gestor.lanzar("montaje", _correr_rehacer_montaje, ctx,
                                            tareas, solo_mezcla, paso="render",
-                                           toca=["callouts", "render"])
+                                           toca=["callouts", "render"] + (["assets"] if cortar else []))
             _registrar_trabajo(trabajo_id, ctx.id)
         _olvidar_montaje_pendiente(ctx)
     return {"trabajo_id": trabajo_id, "trabajo": ctx.gestor.estado(trabajo_id),
@@ -13056,7 +13269,12 @@ def _rasterizar_vista(svg, sid, W, H):
 
 
 def _correr_rehacer_montaje(avisar, ctx, tareas, solo_montar=False):
-    """Rehace lo que se pida del montaje (rotulos, banda sonora, MP4). Gratis."""
+    """Rehace lo que se pida del montaje (rotulos, banda sonora, MP4). Gratis.
+
+    Con una voz regrabada, antes se vuelve a cortar (tambien gratis): las capas
+    se montaban sobre el corte de antes y las imagenes caian fuera de sitio."""
+    if "callouts" in tareas:
+        _cortar_sin_dibujar(avisar, ctx)
     _regenerar_tras_repaso(avisar, ctx, tareas, "pendientes", solo_montar)
     return {"tareas": tareas}
 
@@ -13661,6 +13879,14 @@ def surtir_efectos(pid: str, cuerpo: dict = Body(default=None)):
 
 # ------------------------------------------------------------------ ajustes
 
+def _usd_minuto_dictado():
+    """El de tarifas.json (`openai.usd_por_minuto_dictado`) o el de fabrica."""
+    propio = (COSTE.tarifas().get("openai") or {}).get("usd_por_minuto_dictado")
+    if isinstance(propio, (int, float)) and propio > 0:
+        return float(propio)
+    return PASOS_MODULOS.dictado.USD_POR_MINUTO if PASOS_MODULOS is not None else 0.003
+
+
 @app.get("/api/ajustes")
 def leer_ajustes():
     """Lo que hay puesto, y lo que cuesta cada calidad de imagen.
@@ -13673,6 +13899,8 @@ def leer_ajustes():
             "calidades": list(AJUSTES.CALIDADES),
             "costes": AJUSTES.tabla_de_costes(),
             "tamano": AJUSTES.TAMANO,
+            # lo que cuesta dictar un minuto, para decirlo sin una cifra a mano en la pantalla
+            "usd_minuto_dictado": _usd_minuto_dictado(),
             "zona": AJUSTES.zona_en_uso()}
 
 
@@ -14008,7 +14236,7 @@ def _palabras_llanas(texto):
     return re.findall(r"\w+", sin.lower())
 
 
-def _retirar_lo_de_otro_texto(ctx, en_cola=()):
+def _retirar_lo_de_otro_texto(ctx, en_cola=(), sigue_a=None):
     """Las notas de un plano cuya FRASE CAMBIA: se mudan con su frase, o se van.
 
     EL FALLO (11-10-2026). Una nota aplicada deja su texto en
@@ -14030,6 +14258,9 @@ def _retirar_lo_de_otro_texto(ctx, en_cola=()):
     narracion entra en su firma) y que la tanda sella con los params de ahora:
     no se paga nada que no se fuera a pagar. Las notas que estan en la cola de
     imagenes (`en_cola`) no se tocan: son de ahora. -> [planos tocados]
+
+    `sigue_a`: {numero de antes: el plano que se lleva su dibujo} (`_a_donde_va`).
+    Con una frase repetida la nota es de ESE dibujo, no del primero que la dice.
     """
     p6 = PASOS_MODULOS.p6_assets
     assets = ctx.estado.params("assets") or {}
@@ -14055,9 +14286,12 @@ def _retirar_lo_de_otro_texto(ctx, en_cola=()):
     donde_ahora = {}
     for sid, frase in ahora.items():
         donde_ahora.setdefault(frase, sid)
+    suyo = {sid: destino for sid, destino in (sigue_a or {}).items()
+            if sid in antes and ahora.get(destino) == antes[sid]}
     cambiados = sorted(uid for uid in con_algo
                        if uid.startswith("escena:") and uid.split(":", 1)[1] in antes
-                       and antes[uid.split(":", 1)[1]] != ahora.get(uid.split(":", 1)[1]))
+                       and (antes[uid.split(":", 1)[1]] != ahora.get(uid.split(":", 1)[1])
+                            or suyo.get(uid.split(":", 1)[1], uid.split(":", 1)[1]) != uid.split(":", 1)[1]))
     if not cambiados:
         return []
     CAMPOS_A, CAMPOS_C = ("feedback", "alcance"), ("subtitulo_texto", "subtitulo_ancla")
@@ -14071,7 +14305,7 @@ def _retirar_lo_de_otro_texto(ctx, en_cola=()):
     # 2. y se mudan al numero donde su frase se dice ahora (si alli no hay ya
     #    una nota que se quede)
     for uid in cambiados:
-        destino = donde_ahora.get(antes[uid.split(":", 1)[1]])
+        destino = suyo.get(uid.split(":", 1)[1]) or donde_ahora.get(antes[uid.split(":", 1)[1]])
         if not destino:
             continue
         duid = f"escena:{destino}"
@@ -14099,18 +14333,113 @@ def _retirar_lo_de_otro_texto(ctx, en_cola=()):
     return cambiados
 
 
-def _correr_assets_de_tanda(avisar, ctx, unidades, opciones):
-    """Las imagenes de una tanda: antes, fuera las notas de una frase que ya no
-    se dice (`_retirar_lo_de_otro_texto`). La cola de notas NO pasa por aqui:
-    alli la nota es justo lo que se quiere dibujar."""
+def _mudar_notas(ctx, sigue_a=None):
+    """`_retirar_lo_de_otro_texto` sin tocar las notas que estan en la cola."""
     try:
         with _COLA_LOCK:
             estado = _COLA_NOTAS.get(ctx.id) or {}
             ids = set(estado.get("cola") or ()) | set((estado.get("actual") or {}).get("notas") or ())
         vivas = {str(n["plano"]) for n in _notas_de_imagenes(ctx) if n["id"] in ids} if ids else set()
-        _retirar_lo_de_otro_texto(ctx, en_cola=vivas)
+        _retirar_lo_de_otro_texto(ctx, en_cola=vivas, sigue_a=sigue_a)
     except Exception as fallo:                              # noqa: BLE001
         ctx.bitacora.anotar("notas_de_otro_texto_fallo", "assets", {"error": str(fallo)[:300]})
+
+
+def _mudar_direcciones(ctx, sigue_a=None):
+    """La direccion y el parrafo escritos para una FRASE se van con ella cuando
+    un corte nuevo le cambia el numero. Sin esto, lo que alguien habia pedido
+    cambiar en S003 se quedaba en el S003 nuevo, que dice otra cosa.
+
+    De que frase es: `direccion_de` si la lleva; si no, la que tenia ese numero
+    en el corte de antes. Se va al plano que se lleva su dibujo (`sigue_a`) o,
+    si no, al primero que dice esa frase. La que ya no se dice se queda donde
+    esta, menos si llega la de otra frase: entonces manda la que llega."""
+    p6 = PASOS_MODULOS.p6_assets
+    unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
+    viejo = p6.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    nuevo = _plan_de_planos(ctx) or {}
+    antes = {f"escena:{e.get('id')}": p6.huella_de_frase(e) for e in viejo.get("escenas") or []}
+    ahora = {f"escena:{e.get('id')}": p6.huella_de_frase(e) for e in nuevo.get("escenas") or []}
+    dibujo = {f"escena:{a}": f"escena:{b}" for a, b in (sigue_a or {}).items()}
+    donde = {}
+    for uid, frase in ahora.items():
+        if frase:
+            donde.setdefault(frase, uid)
+
+    def frase_de(uid, campo):
+        de = (unidades.get(uid) or {}).get("direccion_de") if campo == "direccion" else ""
+        return " ".join(str(de or "").split()).lower() or antes.get(uid)
+
+    cambios = {}
+    for campos in (("direccion", "direccion_de"), ("redactado", "redactado_set")):
+        mudan = {}
+        for uid, datos in unidades.items():
+            if not (isinstance(datos, dict) and datos.get(campos[0])):
+                continue
+            frase = frase_de(uid, campos[0])
+            destino = dibujo.get(uid) if frase and antes.get(uid) == frase else None
+            if not destino or ahora.get(destino) != frase:
+                destino = uid if ahora.get(uid) == frase else donde.get(frase)
+            if frase and destino and destino != uid:
+                mudan[uid] = destino
+        # el destino tiene la suya, y es de lo que dice ahora: se queda
+        mudan = {uid: d for uid, d in mudan.items()
+                 if d in mudan or not (unidades.get(d) or {}).get(campos[0]) or frase_de(d, campos[0]) != ahora.get(d)}
+        for uid in mudan:
+            base = cambios.setdefault(uid, dict(unidades[uid]))
+            for campo in campos:
+                base.pop(campo, None)
+        for uid, destino in sorted(mudan.items()):
+            base = cambios.setdefault(destino, dict(unidades.get(destino) or {}))
+            for campo in campos:
+                base.pop(campo, None)
+            base.update({k: unidades[uid][k] for k in campos if k in unidades[uid]})
+    if cambios:
+        ctx.estado.actualizar_params("assets", {"unidades": cambios}, del_propio_paso=True)
+
+
+@contextlib.contextmanager
+def _mudanza(ctx):
+    """Lo que se pidio para una frase (notas, subtitulo, descripcion) se va con
+    ella a su numero nuevo, antes de una pasada que vuelve a cortar. Si la
+    pasada no sale, los numeros son los de antes y todo vuelve a donde estaba."""
+    def unidades_de(paso):
+        return copy.deepcopy((ctx.estado.params(paso) or {}).get("unidades") or {})
+    sigue_a = {de: plano for plano, de in _corte_en_seco(ctx)["de"].items()}
+    previos = {p: unidades_de(p) for p in ("assets", "callouts")}
+    _mudar_notas(ctx, sigue_a)
+    _mudar_direcciones(ctx, sigue_a)
+    mudados = {p: unidades_de(p) for p in previos}
+    try:
+        yield
+    except BaseException:
+        for paso, unidades in previos.items():
+            # solo lo que movio la mudanza: lo que alguien haya guardado en
+            # esos segundos es suyo
+            ahora = unidades_de(paso)
+            vuelve = {u: unidades.get(u, {}) for u, d in mudados[paso].items()
+                      if d != unidades.get(u, {}) and ahora.get(u) == d}
+            if vuelve:
+                ctx.estado.actualizar_params(paso, {"unidades": vuelve}, del_propio_paso=True)
+        raise
+
+
+def _cortar_gratis(avisar, ctx, **opciones):
+    """Vuelve a cortar con lo de ahora sin dibujar, y muda lo pedido (`_mudanza`)."""
+    viejas = _unidades_viejas(ctx)          # con los numeros de ANTES
+    with _mudanza(ctx):
+        return _correr_paso(_avisar_del_corte(avisar), ctx, "assets", [],
+                            dict(opciones, solo_cortar=True, dejar_viejas=viejas))
+
+
+def _correr_assets_de_tanda(avisar, ctx, unidades, opciones):
+    """Las imagenes de una tanda: antes, fuera las notas de una frase que ya no
+    se dice (`_retirar_lo_de_otro_texto`). La cola de notas NO pasa por aqui:
+    alli la nota es justo lo que se quiere dibujar."""
+    # rehacer algunas con otra voz ya las muda `_correr_paso_marcado`: dos veces
+    # las dejaria en la frase de al lado
+    if not unidades or "dejar_viejas" in (opciones or {}) or not _voz_movida(ctx):
+        _mudar_notas(ctx)
     if (opciones or {}).get("tipos"):
         # las hojas y las piezas: el revisor solo mira planos
         return _correr_paso(avisar, ctx, "assets", unidades, opciones)
@@ -14121,6 +14450,26 @@ def _correr_assets_de_tanda(avisar, ctx, unidades, opciones):
     resultado = _correr_paso(avisar, ctx, "assets", unidades, opciones)
     _revisor_tras_tanda(avisar, ctx, antes)
     return resultado
+
+
+def _sin_las_viejas(ctx, args, receta):
+    """Los argumentos de una pasada de imagenes que dibuja SOLO lo que falta
+    (`conservar_viejas`, 23-12-2026): sin pedir ninguna unidad, p6 conserva todo
+    lo que existe. Las viejas se quedan como estan y siguen diciendose viejas.
+
+    Con `redibujar_viejas` se piden esas y solo esas, por su nombre, y lo demas
+    se sella: la tanda de siempre no pide ninguna cuando una voz nueva las ha
+    ensuciado todas, y daba por buenas sin dibujarlas las que se habia
+    preguntado redibujar."""
+    _ctx, _unidades, opciones = args
+    viejas = (receta or {}).get("redibujar_viejas")
+    if viejas is not None:
+        clase = "asset:" if opciones.get("tipos") else "escena:"
+        # las hojas van en su tarea: en la de los planos ya estan hechas
+        return _ctx, [u for u in viejas if u.startswith(clase)], dict(opciones, dejar_viejas=[])
+    if not (receta or {}).get("conservar_viejas"):
+        return args
+    return _ctx, None, dict(opciones, dejar_viejas=_unidades_viejas(ctx))
 
 
 def _que_hace(tarea_id, ctx, receta, modo="pendientes", solo_montar=False,
@@ -14164,16 +14513,18 @@ def _que_hace(tarea_id, ctx, receta, modo="pendientes", solo_montar=False,
     if tarea_id == "piezas":
         # personajes y piezas de una vez: es lo que hace falta antes de los
         # planos, y por separado son dos botones porque cada uno paga lo suyo
-        return _un_paso(ctx, "assets", modo,
-                        {"tipos": ["reparto", "mapa", "grafico", "cabecera"],
-                         "replantear": False})
+        funcion, args = _un_paso(ctx, "assets", modo,
+                                 {"tipos": ["reparto", "mapa", "grafico", "cabecera"],
+                                  "replantear": False})
+        return funcion, _sin_las_viejas(ctx, args, receta)
     if tarea_id == "assets":
         # en 'todo' las hojas ya las acaba de rehacer (y pagar) la tarea
         # «piezas» de esta misma receta: aqui se conservan (p6 `pedido`)
         conservar = modo == "todo" and "piezas" in _recetas().puestas_de("video", receta)
-        return _un_paso(ctx, "assets", modo, {"replantear": False,
-                                              **({"conservar_piezas": True}
-                                                 if conservar else {})})
+        funcion, args = _un_paso(ctx, "assets", modo, {"replantear": False,
+                                                       **({"conservar_piezas": True}
+                                                          if conservar else {})})
+        return funcion, _sin_las_viejas(ctx, args, receta)
     if tarea_id == "callouts":
         return _un_paso(ctx, "callouts", modo)
     if tarea_id == "banda_sonora":
@@ -14225,17 +14576,37 @@ def _esta_al_dia(ctx, tarea):
         return bool(plan.get("escenas"))
     if tid == "plan_cartelas":
         unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
-        return any((u or {}).get("cartela") for u in unidades.values())
+        if any((u or {}).get("cartela") for u in unidades.values()):
+            return True
+        # HECHO Y SALIO SIN NINGUNA (23-12-2026): con las imagenes al dia y el
+        # plan ya corrido, no falta nada. Sin esto un video recien hecho ponia
+        # «Imágenes por poner al día» y pulsar no lo quitaba nunca. Se lee de la
+        # bitacora y no de un param: nada de esto entra en ninguna firma.
+        return ctx.estado.al_dia("assets") and any(
+            r.get("evento") == "plan_cartelas" and (r.get("datos") or {}).get("aplicar")
+            for r in ctx.bitacora.leer(paso="assets"))
     if tid == "direccion":
         return _direccion_al_dia(ctx)
     if tid == "piezas":
         # las piezas viven dentro de assets: si assets esta al dia, estan
         return ctx.estado.al_dia("assets")
     if tid == "banda_sonora":
-        return bool((ctx.estado.params("render") or {}).get("musica"))
+        return bool((ctx.estado.params("render") or {}).get("musica")) \
+            or _montado_y_sin_clave(ctx, "JAMENDO_CLIENT_ID")
     if tid == "efectos":
-        return bool((ctx.estado.params("render") or {}).get("efectos"))
+        return bool((ctx.estado.params("render") or {}).get("efectos")) \
+            or _montado_y_sin_clave(ctx, "FREESOUND_API_KEY")
     return False
+
+
+def _montado_y_sin_clave(ctx, clave):
+    """El video esta montado y al dia, y falta la clave para lo que le falta.
+
+    Sin la clave de Jamendo o de FreeSound la tanda monta el video sin musica o
+    sin efectos y lo avisa. Despues la pantalla decia «Vídeo obsoleto» para
+    siempre: pulsar no podia arreglarlo. Con el video POR montar sigue sin estar
+    al dia, para que la tanda lo intente y lo diga (`_sonido_que_no_tumba`)."""
+    return ctx.estado.al_dia("render") and not (_sonido()._claves() or {}).get(clave)
 
 
 def _direccion_al_dia(ctx):
@@ -15287,6 +15658,9 @@ def _foto_para_asistente(pid, pantalla=None):
     except Exception as fallo:  # noqa: BLE001
         lineas.append(f"ajustes: no se han podido leer ({fallo})")
 
+    for marca, hora, ruta, tecnico in list(_IMPREVISTOS):
+        lineas.append(f"fallo inesperado, codigo {marca} ({hora}, {ruta}): {tecnico}")
+
     # -- los proyectos que hay
     try:
         fichas = [f for f in _listar_proyectos()
@@ -15403,6 +15777,7 @@ def estado_asistente():
             # dictado del navegador, si lo tiene
             "dictado": (AJUSTES.leer().get("dictado") != "navegador"
                         and PASOS_MODULOS.dictado.disponible()),
+            "dictado_usd_minuto": _usd_minuto_dictado(),
             "dictado_modo": AJUSTES.leer().get("dictado") or "auto"}
 
 
@@ -16487,9 +16862,8 @@ def _taller_de(ficha):
     """
     tid = ((ficha.get("datos") or {}).get("origen") or {}).get("taller")
     if not tid:
-        raise ErrorApi(409, "este preset no se hizo en el modo light, así que no "
-                            "tiene taller donde rehacer una parte. Edítalo desde "
-                            "el modo editor, o crea uno nuevo aquí")
+        raise ErrorApi(409, "este estilo es de la versión anterior y no se puede "
+                            "rehacer por partes: crea uno nuevo aquí")
     try:
         return contexto(tid)
     except ErrorApi:
@@ -19406,6 +19780,14 @@ TANDAS_LIGHT = [
 TANDAS_LIGHT_POR_ID = {t["id"]: t for t in TANDAS_LIGHT}
 
 
+#: MONTAR CON LO QUE HAY (23-12-2026). Lo que la tanda del MP4 NO corre cuando
+#: se le pide `sin_dibujar`: todo lo que sirve para dibujar. Queda ponerse al
+#: dia con la voz (volver a cortar, `_cortar_sin_dibujar`), las capas y el
+#: montaje: gratis siempre, aunque haya imagenes viejas.
+SIN_DIBUJAR = frozenset({"escenarios", "guia_estilo", "corte", "plan_cartelas",
+                         "direccion", "piezas", "assets"})
+
+
 def _sin_de_la_tanda(datos):
     """Las tareas que esta tanda NO corre, aunque la receta las de por puestas.
 
@@ -19419,7 +19801,8 @@ def _sin_de_la_tanda(datos):
     """
     ficha = TANDAS_LIGHT_POR_ID.get(
         str((datos or {}).get("tanda") or "").strip().lower()) or {}
-    return set(ficha.get("sin") or ())
+    return set(ficha.get("sin") or ()) | (
+        set(SIN_DIBUJAR) if (datos or {}).get("sin_dibujar") else set())
 
 
 # ------------------------------------------------- lo que lleva cada video
@@ -19586,8 +19969,8 @@ def _que_rehace(ctx, parte, cambios):
     calidad = ((cambios.get("assets") or {}).get("calidad") or calidad_antes)
     estilo_nuevo = (cambios.get("assets") or {}).get("estilo") \
         or (ctx.estado.params("assets") or {}).get("estilo")
-    usd_imagen = _light().usd_por_imagen(
-        str(calidad), modo=PASOS_MODULOS.p6_assets.modo_de(estilo_nuevo))
+    usd_imagen = float(AJUSTES.usd_por_imagen(
+        str(calidad), modo=PASOS_MODULOS.p6_assets.modo_de(estilo_nuevo), **_con_referencias(ctx)))
     if parte == "rotulos":
         return {"rehace": "rehace solo el montaje del vídeo", "usd": 0.0}
     if parte == "voz":
@@ -20004,10 +20387,74 @@ def _planos_previstos(ctx):
 _CORTES_DE_PRUEBA = {}
 
 
+def _plan_para_el_precio(ctx):
+    """El plan de este video o, sin ninguno, el del corte de prueba con los
+    ajustes de AHORA. -> plan o {}"""
+    try:
+        plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+        return plan if plan.get("escenas") else ((_corte_de_prueba(ctx) or {}).get("_plan") or {})
+    except Exception:                                       # noqa: BLE001
+        return {}
+
+
+def _referencias_por_plano(plan, params=None, proyecto=None):
+    """Cuantas imagenes adjuntas lleva de media un plano que se paga. -> float o None
+
+    La lamina del estilo, la hoja de cada personaje que sale, el sitio (la base
+    que se edita, o la imagen del espacio y el plano anterior de ese sitio) y la
+    foto real del parecido: lo que monta `p6_assets._referencias_escena`."""
+    p6 = PASOS_MODULOS.p6_assets
+    params = params or {}
+    escenas = [e for e in (plan or {}).get("escenas") or [] if e.get("id")]
+    pagan = [e for e in _escenas_que_pagan({"escenas": escenas}) if not e.get("componente")]
+    if not pagan:
+        return None
+    por_id = {e["id"]: e for e in escenas}
+    orden = [e["id"] for e in escenas]
+    bases = p6.rutas_de_bases(proyecto, params) if proyecto is not None else {}
+    principal = None
+    if p6.ruta_imagen_del_espacio(proyecto, params):
+        principal, _ = _catalogo_visual().ids_del_espacio(
+            _catalogo_visual().normalizar_espacio_fijo(params.get("espacio_fijo")))
+    total = 0
+    for escena in pagan:
+        total += 1 + len(set(escena.get("personajes") or [])) + len(p6._referencias_reales(escena, params))
+        if escena.get("editar_base") and (escena.get("base_clave") or escena.get("set")) in bases:
+            total += 1
+            continue
+        if escena.get("ref_clave") in bases or escena.get("set") in bases or (
+                principal and escena.get("set") == principal):
+            total += 1
+        total += len(p6.continuidad_de(escena, orden[:orden.index(escena["id"])], por_id))
+    return total / len(pagan)
+
+
+def _con_referencias(ctx, plan=None):
+    """Lo que se le pasa al cotizador, o {} si no se sabe: entonces, la mediana
+    de siempre. Solo con personajes: sin ellos la mediana ya es de videos asi.
+    Nunca tumba un precio: si algo falla, el de siempre."""
+    try:
+        plan = plan if plan is not None else _plan_para_el_precio(ctx)
+        if not any(e.get("personajes") for e in plan.get("escenas") or []):
+            return {}
+        cuantas = _referencias_por_plano(plan, ctx.estado.params("assets") or {}, ctx.proyecto)
+        return {"referencias": cuantas} if cuantas else {}
+    except Exception:                                       # noqa: BLE001
+        return {}
+
+
 def _planos_cortando_la_voz(ctx):
+    """El recuento del corte de prueba, sin su plan. -> {...} o None"""
+    corte = _corte_de_prueba(ctx)
+    return {k: v for k, v in corte.items() if k != "_plan"} if corte else None
+
+
+def _corte_de_prueba(ctx):
     """Los planos que saldrian cortando la voz que ya existe, sin escribir nada.
 
-    -> {"total", "con_imagen", "origen"} o None si no hay voz o no se puede.
+    -> {"total", "con_imagen", "origen", "_plan"} o None si no hay voz o no se
+    puede. El plan va en la MISMA entrada: guardado aparte, volver a unos ajustes
+    de antes cotizaba con el plan de los otros.
     Solo lee: `p6_assets.planificar` no llama a ningun modelo ni escribe el plan
     (eso es `cortar`). Nunca tumba nada: si algo falla, se vuelve a la cuenta
     por duracion de siempre.
@@ -20045,7 +20492,9 @@ def _planos_cortando_la_voz(ctx):
             if len(_CORTES_DE_PRUEBA) > 64:
                 _CORTES_DE_PRUEBA.clear()
             _CORTES_DE_PRUEBA[clave] = {"total": len(escenas), "con_imagen": len(con_imagen),
-                                        "origen": "cortando la voz de este video"}
+                                        "origen": "cortando la voz de este video",
+                                        "_plan": {"escenas": escenas,
+                                                  "assets": plan.get("assets") or {}}}
         return dict(_CORTES_DE_PRUEBA[clave])
     except Exception:                                        # noqa: BLE001
         return None
@@ -20240,7 +20689,9 @@ def _coste_previsto(ctx, pestanas, modo="pendientes"):
     assets = ctx.estado.params("assets") or {}
     calidad = str(assets.get("calidad") or "low").lower()
     modo_imagen = PASOS_MODULOS.p6_assets.modo_de(assets.get("estilo"))
-    usd_imagen = light.usd_por_imagen(calidad, modo=modo_imagen)
+    plan_precio = _plan_para_el_precio(ctx) if "video" in pestanas else {}
+    precio = AJUSTES.precio_por_imagen(calidad, modo=modo_imagen, **_con_referencias(ctx, plan_precio))
+    usd_imagen = float(precio["usd"])
     tarifas = COSTE.tarifas()
     usd_caracter = float(((tarifas.get("tts") or {}).get("usd_por_caracter")) or 0.0)
 
@@ -20284,7 +20735,16 @@ def _coste_previsto(ctx, pestanas, modo="pendientes"):
     hechas = (_imagenes_ya_generadas(ctx, planos, rehara) + hojas_hechas) if imagenes else 0
     hechas = min(hechas, imagenes)
     por_generar = max(0, imagenes - hechas)
-    precio = AJUSTES.precio_por_imagen(calidad, modo=modo_imagen)
+    if ("video" in pestanas and modo == "pendientes" and ctx.proyecto.version_activa("assets")
+            and planos.get("origen") == "el plan de este video"
+            and ctx.estado.entradas_movidas("assets") and ctx.estado.al_dia("voz")):
+        # LA TANDA VUELVE A CORTAR: con otro ritmo o una voz mas larga salen
+        # planos que el corte de ahora no tiene, y se pagaban sin decirlo
+        seco = _corte_en_seco(ctx)
+        huecos = len(seco["sin_imagen"]) + len(seco["sin_hoja"])
+        if huecos > por_generar:
+            por_generar, imagenes = huecos, max(imagenes, hechas + huecos)
+            usd_imagenes = round(imagenes * usd_imagen, 3)
     ficha = {"imagenes": imagenes, "calidad": calidad,
              "usd_por_imagen": usd_imagen, "usd_imagenes": usd_imagenes,
              "precio_de": precio.get("fuente"),
@@ -20295,6 +20755,14 @@ def _coste_previsto(ctx, pestanas, modo="pendientes"):
              "usd_tts_por_generar": round(usd_tts_por_generar, 4), "modo": modo,
              "usd_total": round(usd_imagenes + usd_tts, 3),
              "planos": planos}
+    if por_generar and not hechas and not (assets.get("catalogo") or {}) and not assets.get("sin_personas"):
+        # AUN NO SE SABE QUIEN SALE: el reparto lo saca Claude dentro de la misma
+        # tanda, y con gente se pagan sus hojas y cada plano lleva mas adjuntas.
+        # Se dice hasta donde puede llegar, con dos personajes en cada plano
+        con_gente = AJUSTES.precio_por_imagen(calidad, modo=modo_imagen, referencias=4)["usd"]
+        hasta = round((por_generar + 2) * con_gente + usd_tts_por_generar, 3)
+        if hasta > ficha["usd_por_generar"]:
+            ficha["usd_con_personajes"] = hasta
     # LO QUE SIGUE EN OTRA CALIDAD: no entra en lo que cuesta esta tanda (no se
     # redibuja), viaja al lado para que la pantalla lo diga y lo pregunte
     if "video" in pestanas:
@@ -20317,7 +20785,7 @@ def _coste_previsto(ctx, pestanas, modo="pendientes"):
 def _hojas_de_reparto(ctx, rehara=frozenset()):
     """(personajes del reparto en el plan, cuantos ya tienen su hoja dibujada
     y la tanda no la va a volver a dibujar)."""
-    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    plan = _plan_para_el_precio(ctx)
     reparto = [(k, str(f.get("nombre") or k.split(":", 1)[-1]))
                for k, f in (plan.get("assets") or {}).items()
                if isinstance(f, dict) and f.get("tipo") == "reparto"]
@@ -20476,14 +20944,261 @@ def _plan_de_generacion(ctx, pestanas, modo="pendientes", datos=None):
                           ctx, pestana,
                           [{"id": t["id"]} for t in pendientes])})
         total += segundos
+    coste = _coste_previsto(ctx, pestanas, modo)
+    if (datos or {}).get("sin_dibujar") or (datos or {}).get("conservar_viejas"):
+        coste = _coste_sin_dibujar(ctx, coste)
+    elif (datos or {}).get("redibujar_viejas"):
+        coste = _coste_sin_dibujar(ctx, coste)
+        coste["imagenes_por_generar"] += coste["viejas"]["imagenes"]
+        coste["usd_por_generar"] = coste["usd_total"] = round(coste["usd_por_generar"] + coste["viejas"]["usd"], 3)
     return {
         "pestanas": list(pestanas), "modo": modo,
         "fases": fases,
         "segundos": round(total, 1),
         "tareas": sum(len(f["pendientes"]) for f in fases),
-        "coste": _coste_previsto(ctx, pestanas, modo),
+        "coste": coste,
         "impedimentos": [i for f in fases for i in f["impedimentos"]],
     }
+
+
+def _planos_sin_su_imagen(ctx):
+    """Los planos del corte de ahora que no tienen fichero. -> (pagan, libres)
+
+    `libres` son la segunda mitad de un plano largo: copia la primera, no se
+    paga. Sin ella en disco no se puede montar, y con ella hecha se arregla
+    sola (`_cortar_sin_dibujar`)."""
+    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    carpetas = [os.path.join(c, "escenas") for c in _carpetas_de_assets(ctx)]
+    pagan, libres = [], []
+    for escena in plan.get("escenas") or []:
+        if PASOS_MODULOS.cartelas.sin_imagen(escena):
+            continue
+        if any(os.path.exists(os.path.join(c, f"{escena['id']}.png")) for c in carpetas):
+            continue
+        (libres if escena.get("sigue_a") else pagan).append(str(escena["id"]))
+    return pagan, libres
+
+
+def _viejas_con_motivo(ctx):
+    """Los planos con imagen que una tanda normal volveria a dibujar (y a
+    pagar), y POR QUE salen viejos. -> [{id, motivo, nota}]
+
+    Se dice el motivo porque casi siempre la imagen vale: lo mas corriente es
+    que haya cambiado el rotulo que va encima (C6M01, 23-12-2026: diez imagenes
+    buenas «viejas» solo por eso)."""
+    rehara = set(_unidades_viejas(ctx))
+    sucias = set(ctx.estado.unidades_obsoletas("assets"))
+    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    sin_imagen = set(_planos_sin_su_imagen(ctx)[0])
+    con_nota = {str(n["plano"]) for n in _notas_de_imagenes(ctx)}
+    salida = []
+    for escena in _escenas_que_pagan(plan):
+        sid = str(escena["id"])
+        if f"escena:{sid}" not in sucias or sid in sin_imagen:
+            continue
+        # la de otra frase cuenta aunque este TODO sucio, que es cuando la
+        # tanda de siempre no la pide y la daba por buena sin decirlo
+        vieja = _obsolescencia(ctx, escena)
+        if f"escena:{sid}" not in rehara and not vieja:
+            continue
+        if sid in con_nota:
+            motivo = "tiene una nota sin aplicar"
+        elif vieja.get("linea_cambiada"):
+            motivo = "cambió su línea «Visual:»"
+        elif vieja:
+            motivo = "la voz dice ahora otra frase"
+        else:
+            motivo = ("lo que se oye es lo mismo: cambió su rótulo, su descripción o una nota "
+                      "después de dibujarla")
+        salida.append({"id": sid, "motivo": motivo, "nota": sid in con_nota})
+    return salida
+
+
+def _unidades_viejas(ctx):
+    """Las unidades de `assets` que alguien ha cambiado y no se han vuelto a
+    dibujar, TAMBIEN cuando la voz nueva las ha ensuciado todas (ahi la tanda no
+    pide ninguna y `_unidades_que_rehara` sale vacio). -> [uid]"""
+    return sorted(set(_unidades_que_rehara(ctx) or ()) | set(ctx.estado.unidades_cambiadas("assets")))
+
+
+def _que_se_redibuja(ctx):
+    """Las unidades de «redibujar las viejas»: esos planos, sus continuaciones y
+    las hojas de personaje que hayan cambiado. -> [uid]"""
+    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    planos = _con_sus_continuaciones([f"escena:{v['id']}" for v in _viejas_con_motivo(ctx)], plan)
+    return planos + [u for u in _unidades_viejas(ctx) if u in (plan.get("assets") or {})]
+
+
+def _marcas_de(ruta):
+    """Lo que el corte lee de una toma de voz (su reloj), o None sin fichero."""
+    meta = PASOS_MODULOS.medios.leer_json(ruta, {}) if ruta and os.path.exists(ruta) else {}
+    return [meta.get(k) for k in ("duracion", "palabras", "escenas", "bloques")] if meta else None
+
+
+def _voz_movida(ctx):
+    """Si la voz de ahora no es la que corto los planos. -> bool
+
+    SOLO la voz obliga a volver a cortar antes de montar: sin ello las imagenes
+    caen fuera de sitio. Un ritmo, un estilo o una linea «Visual:» cambiados y
+    sin generar NO: se monta con el corte que hay, y lo pendiente sigue
+    pendiente en Imagenes. Con `entradas_movidas` tambien cortaban ellos, y
+    poner unos subtitulos dejaba el video con planos sin imagen (arbitro)."""
+    if not ctx.proyecto.version_activa("assets"):
+        return False
+    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    de_antes = (plan.get("narracion") or {})
+    params = ctx.estado.params("assets") or {}
+    actual = params.get("audio_meta") or PASOS_MODULOS.medios.salida_de(
+        ctx.proyecto, "voz", claves=("meta", "audio_meta", "marcas"),
+        patrones=(r"audio_meta\.json", r".*_meta\.json"))
+    if not actual or not os.path.exists(actual) or not de_antes.get("meta"):
+        return False
+    # por carpeta de version y fichero: el proyecto pudo venir de otra maquina
+    def cola(ruta):
+        return str(ruta).replace("\\", "/").split("/")[-2:]
+    if cola(de_antes["meta"]) == cola(actual):
+        return False
+    viejo = os.path.join(os.path.dirname(os.path.dirname(actual)), *cola(de_antes["meta"]))
+    antes, despues = _marcas_de(viejo), _marcas_de(actual)
+    if antes is None:
+        return despues is not None and de_antes.get("duracion") != despues[0]
+    return antes != despues
+
+
+def _corte_en_seco(ctx):
+    """Que pasaria con las imagenes al volver a cortar con lo de ahora: lo de
+    `p6_assets.ensayar_recolocado`. No escribe ni paga. Con memoria, que el
+    precio se pide en cada repintado."""
+    try:
+        p6 = PASOS_MODULOS.p6_assets
+        version = ctx.proyecto.version_activa("assets")
+        # `trabajo/` tambien: lo pagado en una tanda cortada no se vuelve a pagar
+        sitios = [ctx.proyecto.ruta_trabajo("assets", crear=False), ctx.proyecto.ruta_paso("assets", version)]
+        escenas = [os.path.join(c, "escenas") for c in sitios]
+        hojas = [os.path.join(c, "assets", "reparto") for c in sitios]
+        sueltos = [os.path.join(str(ctx.proyecto.raiz), n)
+                   for n in ("planos_insertados.json", "planos_quitados.json")]
+        clave = (str(ctx.proyecto.raiz), version, ctx.proyecto.version_activa("voz"),
+                 ctx.estado.firma("assets"),
+                 tuple(os.path.getmtime(r) if os.path.exists(r) else 0 for r in escenas + hojas + sueltos))
+        if clave not in _CORTES_EN_SECO:
+            if len(_CORTES_EN_SECO) > 64:
+                _CORTES_EN_SECO.clear()
+            plan = p6.planificar(ctx.proyecto, ctx.estado.params("assets") or {}) or {}
+            ficha = dict(p6.ensayar_recolocado(plan, *escenas), sin_hoja=[
+                uid for uid, f in (plan.get("assets") or {}).items()
+                if isinstance(f, dict) and f.get("tipo") == "reparto"
+                and not any(os.path.exists(os.path.join(c, f"{f.get('nombre') or uid.split(':', 1)[-1]}.png"))
+                            for c in hojas)])
+            ficha["piezas"] = set(plan.get("assets") or {})
+            pagan = {str(e["id"]) for e in _escenas_que_pagan(plan)}
+            for cual in ("otra_frase", "otra_linea"):
+                ficha[cual] = [s for s in ficha[cual] if s in pagan]
+            _CORTES_EN_SECO[clave] = ficha
+            return ficha
+        return dict(_CORTES_EN_SECO[clave])
+    except Exception:                                       # noqa: BLE001
+        return {"sin_imagen": [], "de": {}, "otra_frase": [], "sin_hoja": [], "piezas": set()}
+
+
+_CORTES_EN_SECO = {}
+
+
+def _coste_sin_dibujar(ctx, coste):
+    """El coste de la tanda del MP4 cuando monta con lo que hay.
+
+    -> `faltan`: las imagenes que no existen y sin las que no hay montaje (con
+    su precio en `usd_por_generar`), y `viejas`: las que si existen y nadie
+    tiene por que redibujar. SIEMPRE por separado: con una de cada, la pantalla
+    decia «faltan 2», no hablaba de la vieja y la cambiaba por otra (arbitro)."""
+    if not ctx.proyecto.version_activa("assets"):
+        return dict(coste, faltan=coste.get("imagenes_por_generar") or 0)
+    pagan = _planos_sin_su_imagen(ctx)[0]
+    viejas = _viejas_con_motivo(ctx)
+    usd_imagen = float(coste.get("usd_por_imagen") or 0)
+    rehara = set(_unidades_viejas(ctx))
+    ids_viejas = {v["id"] for v in viejas}
+    total, al_dia = _hojas_de_reparto(ctx, rehara)
+    con_hoja = _hojas_de_reparto(ctx)[1]
+    sin_hoja, hojas_viejas = total - con_hoja, con_hoja - al_dia
+    faltan = len(pagan)
+    movidas = ctx.estado.entradas_movidas("assets")
+    voz = _voz_movida(ctx)
+    # dibujar una sola vuelve a cortar con lo de ahora (otro ritmo tambien):
+    # entonces cuentan los huecos del corte NUEVO, no los del viejo
+    seco = _corte_en_seco(ctx) if movidas or voz else None
+    if voz:
+        faltan = max(faltan, len(seco["sin_imagen"]))
+    elif movidas and (coste.get("planos") or {}).get("origen") == "el guion visual aprobado":
+        # lineas «Visual:» nuevas: planos que el corte de ahora no tiene
+        faltan = max(faltan, (coste.get("planos") or {}).get("con_imagen", 0) - len(_escenas_que_pagan(
+            PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {})))
+    if seco:
+        sin_hoja = max(sin_hoja, len(seco["sin_hoja"]))
+        faltan = max(faltan, len(seco["sin_imagen"])) if faltan else 0
+    # la hoja de un personaje solo hace falta si hay un plano que dibujar
+    a_pagar = faltan + (sin_hoja if faltan else 0)
+    usd = round(a_pagar * usd_imagen, 3)
+    ficha = dict({k: v for k, v in coste.items() if k != "otra_calidad"},
+                 faltan=faltan, imagenes=a_pagar, imagenes_hechas=0, imagenes_por_generar=a_pagar,
+                 usd_por_generar=usd, usd_total=usd, usd_imagenes=usd)
+    # REDIBUJAR LAS VIEJAS rehace tambien la hoja que haya cambiado y, con otro
+    # ritmo pendiente, dibuja los planos nuevos del corte: va en su precio
+    nuevas = len(seco["sin_imagen"]) if seco and not faltan else 0
+    if seco and seco["de"]:
+        # se redibuja sobre el corte NUEVO: la que ya no se dice no se paga, y
+        # las que ahora dicen otra frase, o piden otra «Visual:», si
+        siguen = set(seco["de"].values())
+        viejas = [v for v in viejas if v["id"] in siguen]
+        # la hoja de un personaje que ya no sale tampoco se dibuja
+        hojas_viejas = max(0, hojas_viejas - len([u for u in rehara if u.startswith("asset:")
+                                                  and u not in seco["piezas"]]))
+        nuevas += len([s for s in seco["otra_frase"] + seco["otra_linea"] if seco["de"].get(s) not in ids_viejas])
+    mas = nuevas + hojas_viejas + (0 if faltan else sin_hoja)
+    ficha["viejas"] = {"imagenes": len(viejas), "planos": viejas, "ademas": mas if viejas else 0,
+                       "usd": round((len(viejas) + mas) * usd_imagen, 3) if viejas else 0.0}
+    # con la voz de ahora, los planos cuyo dibujo se hizo para otra frase: se
+    # monta con ellos, pero se dice antes
+    ficha["otra_frase"] = seco["otra_frase"] if voz else []
+    return ficha
+
+
+def _avisar_del_corte(avisar):
+    """El `avisar` de volver a cortar antes de montar: son segundos y no mueve
+    la barra. Conserva la cancelacion en el acto."""
+    def tramo(valor, mensaje="", *_, **__):
+        avisar(None, "poniendo los planos al día con la voz" + (f" · {mensaje}" if mensaje else ""))
+    tramo.al_cancelar = getattr(avisar, "al_cancelar", None)
+    return tramo
+
+
+def _cortar_sin_dibujar(avisar, ctx):
+    """Pone los planos al dia con la voz SIN dibujar ni pagar nada, y para si a
+    alguno le falta su imagen, sin tocar la version de ahora.
+
+    Solo corta si la voz es otra (`_voz_movida`): montar las capas sobre el
+    corte de antes dejaria las imagenes fuera de sitio."""
+    con_la_voz = ""
+    try:
+        if _voz_movida(ctx):
+            con_la_voz = "con la voz de ahora, "
+            _cortar_gratis(avisar, ctx, sin_huecos=True)
+        libres = _planos_sin_su_imagen(ctx)[1]
+        if libres:
+            _correr_paso(_avisar_del_corte(avisar), ctx, "assets", [f"escena:{s}" for s in libres],
+                         {"solo_pedidas": True})
+        pagan, libres = _planos_sin_su_imagen(ctx)
+        faltan = pagan or libres
+    except RuntimeError as fallo:
+        faltan = getattr(fallo, "planos", None)             # p6_assets.SinImagenes
+        if not faltan:
+            raise
+        ctx.estado.limpiar_marca("assets")
+    if faltan:
+        raise RuntimeError(
+            f"no se ha montado ni se ha pagado nada: {con_la_voz}"
+            f"{'un plano se queda' if len(faltan) == 1 else f'{len(faltan)} planos se quedan'} sin imagen "
+            f"({', '.join(faltan[:8])}). Dibújalas en «Imágenes» (ahí ves su precio) y vuelve a montar")
 
 
 #: Las tandas lanzadas de un video, con lo prometido y cuando empezaron y
@@ -20538,6 +21253,15 @@ def _correr_cadena(avisar, ctx, pestanas, modo, datos, plan):
     # dentro de cada pestana, que es lo que impide un «9 de 8».
     total_publico = sum(len(f["pendientes"]) for f in plan["fases"])
     hechas_antes = 0
+    datos = dict(datos or {})
+    if datos.get("sin_dibujar"):
+        _cortar_sin_dibujar(avisar, ctx)
+    if datos.get("redibujar_viejas") or datos.get("conservar_viejas"):
+        # primero se corta (gratis): con los numeros de ahora se sabe cuales son
+        if ctx.proyecto.version_activa("assets") and ctx.estado.entradas_movidas("assets"):
+            _cortar_gratis(avisar, ctx)
+    if datos.get("redibujar_viejas"):
+        datos["redibujar_viejas"] = _que_se_redibuja(ctx)
     for ficha in plan["fases"]:
         pestana = ficha["pestana"]
         desde = float(ficha["desde"]) / total
@@ -20553,6 +21277,9 @@ def _correr_cadena(avisar, ctx, pestanas, modo, datos, plan):
         avisar_fase.al_cancelar = getattr(avisar, "al_cancelar", None)
 
         receta = _receta_de_video(ctx, pestana, datos)
+        for clave in ("conservar_viejas", "redibujar_viejas"):
+            if datos.get(clave):
+                receta = dict(receta, **{clave: datos[clave]})
         sin = _sin_de_la_tanda(datos)
         puestas = [t for t in recetas.puestas_de(pestana, receta)
                    if t not in sin]
@@ -20666,11 +21393,22 @@ def _cerrojo_de_cadena(pid):
         return _CERROJOS_CADENA.setdefault(str(pid), threading.RLock())
 
 
+def _solo_en_la_del_mp4(tanda):
+    """`sin_dibujar` es montar con lo que hay: en otra tanda no significa nada."""
+    if str(tanda or "").strip().lower() != "render":
+        raise ErrorApi(400, "'sin_dibujar' es solo para la tanda 'render'")
+    return True
+
+
 @app.get("/api/proyectos/{pid}/generar")
 def plan_de_generacion(pid: str, tanda: str = Query(default=""),
                        pestanas: str = Query(default=""),
-                       modo: str = Query(default="pendientes")):
+                       modo: str = Query(default="pendientes"),
+                       sin_dibujar: int = Query(default=0)):
     """Lo que va a hacer, cuanto tarda y cuanto cuesta. NO lanza nada.
+
+    `sin_dibujar=1` (solo con `tanda=render`): montar con las imagenes que hay.
+    El coste sale a cero y las viejas viajan aparte, en `coste.viejas`.
 
     Es lo que se lee al lado del boton antes de pulsarlo. Una cifra inventada en
     la pantalla y otra distinta durante la generacion serian dos mentiras, y la
@@ -20683,6 +21421,8 @@ def plan_de_generacion(pid: str, tanda: str = Query(default=""),
              "pestanas": [p for p in pestanas.split(",") if p.strip()] or None}
     if not tanda and not datos["pestanas"]:
         datos.pop("pestanas")
+    if sin_dibujar:
+        datos["sin_dibujar"] = _solo_en_la_del_mp4(tanda)
     modo = str(modo or "pendientes").strip().lower()
     if modo not in ("todo", "pendientes"):
         raise ErrorApi(400, f"modo desconocido: {modo!r}. Usa 'todo' o 'pendientes'")
@@ -20727,6 +21467,18 @@ def generar_video(pid: str, cuerpo: dict = Body(default=None)):
     modo = str(datos.get("modo") or "pendientes").strip().lower()
     if modo not in ("todo", "pendientes"):
         raise ErrorApi(400, f"modo desconocido: {modo!r}. Usa 'todo' o 'pendientes'")
+    if datos.get("sin_dibujar"):
+        datos["sin_dibujar"] = _solo_en_la_del_mp4(datos.get("tanda"))
+    for clave in ("conservar_viejas", "redibujar_viejas"):
+        if datos.get(clave):
+            datos[clave] = True
+    if (datos.get("conservar_viejas") or datos.get("redibujar_viejas")) and str(datos.get("tanda") or "").strip().lower() \
+            not in ("render", "video"):
+        raise ErrorApi(400, "'conservar_viejas' y 'redibujar_viejas' son solo para las tandas 'video' y 'render'")
+    como = [c for c in ("sin_dibujar", "conservar_viejas", "redibujar_viejas") if datos.get(c)]
+    if len(como) > 1 or (como and modo == "todo"):
+        raise ErrorApi(400, "'sin_dibujar', 'conservar_viejas' y 'redibujar_viejas' van de uno en uno "
+                            "y con lo pendiente (no con modo 'todo')")
     elegidas = _con_origen(ctx, _pestanas_pedidas(datos))
 
     # MIRAR-Y-LANZAR, DENTRO DEL CERROJO. Comprobar fuera no vale: entre la
@@ -20778,8 +21530,13 @@ def generar_video(pid: str, cuerpo: dict = Body(default=None)):
         if plan["impedimentos"]:
             primero = plan["impedimentos"][0]
             raise ErrorApi(409, primero["que"], {"impedimentos": plan["impedimentos"]})
+        faltan = plan["coste"].get("faltan")
+        if datos.get("sin_dibujar") and faltan:
+            raise ErrorApi(409, f"{faltan} {'plano no tiene' if faltan == 1 else 'planos no tienen'} "
+                                "imagen todavía: dibújalas en «Imágenes» y vuelve a montar")
         recetas = _recetas()
-        producidos = set()
+        # volver a cortar tambien escribe en las imagenes
+        producidos = {"assets"} if datos.get("sin_dibujar") else set()
         for ficha in plan["fases"]:
             for tarea in ficha["tareas"]:
                 producidos.add(recetas.TAREAS_POR_ID[tarea["id"]]["paso"])
@@ -20918,6 +21675,20 @@ def crear_video_light(preset_id: str, cuerpo: dict = Body(default=None)):
         proyecto = Proyecto.crear(raiz_proyectos(), nombre)
     except OSError as fallo:
         raise ErrorApi(500, f"no se ha podido crear el vídeo: {fallo}")
+    try:
+        return _vestir_video_light(proyecto, preset_id, ficha_preset, nombre, datos, lleva, montaje_pedido)
+    except Exception:
+        # NACIDO A MEDIAS, FUERA (A12 del 22-12-2026): cada reintento dejaba otro
+        # vídeo vacío en Tus proyectos. Es la carpeta que se acaba de crear aquí
+        # mismo, sin nada pagado dentro
+        with _LOCK:
+            _CONTEXTOS.pop(proyecto.id, None)
+        shutil.rmtree(proyecto.raiz, ignore_errors=True)
+        raise
+
+
+def _vestir_video_light(proyecto, preset_id, ficha_preset, nombre, datos, lleva, montaje_pedido):
+    """El vídeo recién creado con su estilo y su encargo puestos. -> la ficha"""
     ctx = contexto(proyecto.id)
     ctx.proyecto.config[CONFIG_VIDEO_LIGHT] = True
     ctx.proyecto.config[CONFIG_ESTILO_LIGHT] = preset_id
@@ -22516,6 +23287,14 @@ def _publicar():
     return PUBLICAR
 
 
+if PUBLICAR is not None:
+    @app.exception_handler(PUBLICAR.ErrorPublicar)
+    async def _manejar_error_publicar(peticion, fallo):
+        """Uno que no pasó por `_por_publicar` (p. ej. la ficha dañada: 503) se dice
+        con su código, no como un 500 con la traza."""
+        return _respuesta_error(fallo.codigo, str(fallo))
+
+
 def _por_publicar(fn, *args, **kwargs):
     """Llama a pasos/publicar.py y convierte su fallo en un ErrorApi."""
     try:
@@ -23506,7 +24285,7 @@ def _proyecto_parrilla(cid, peticion):
 
 
 def _estilos_para_parrilla(peticion):
-    """[{id, nombre, cliente}] de los estilos que quien pregunta puede ver."""
+    """[{id, nombre, cliente, laminas}] de los estilos que quien pregunta puede ver."""
     cerrados = _cerrados(peticion)
     asignaciones = CLIENTES._leer(raiz_proyectos())
     try:
@@ -23518,7 +24297,11 @@ def _estilos_para_parrilla(peticion):
         cid = CLIENTES.cliente_de(raiz_proyectos(), f.get("id") or "", datos=asignaciones)
         if cerrados and cid in cerrados:
             continue
+        laminas = ((f.get("datos") or {}).get("estilo") or {}).get("referencias")
+        # cuantas laminas tiene: con menos de tres no se puede dibujar, y el
+        # dialogo del piloto lo dice antes de empezar
         salida.append({"id": f.get("id"), "nombre": f.get("nombre") or f.get("id"),
+                       "laminas": len(laminas) if isinstance(laminas, list) else 0,
                        "cliente": cid or _parrilla().SIN_PROYECTO})
     return salida
 
@@ -23748,11 +24531,34 @@ def parrilla_borrar_matriz(cid: str, mid: str, peticion: Request):
     return {"ok": True}
 
 
+def _guiones_repetidos(cid, texto):
+    """Los codigos (sin codigo, el titulo) de `texto` que YA estan en la
+    Parrilla de ese proyecto o que vienen dos veces en el propio texto."""
+    P = _parrilla()
+    clave = lambda g: str(g.get("codigo") or g.get("titulo") or "").strip().lower()  # noqa: E731
+    vistos = {clave(g) for m in _por_parrilla(P.listar, raiz_proyectos(), cid)["matrices"]
+              for g in m["guiones"]}
+    repetidos = []
+    for trozo in P.separar(str(texto or "")[:P.MAX_UNA_LLAMADA * 20]):
+        g = P.leer_guion(trozo)
+        if clave(g) and clave(g) in vistos:
+            repetidos.append(str(g.get("codigo") or g.get("titulo")).strip())
+        vistos.add(clave(g))
+    return repetidos
+
+
 @app.post("/api/parrilla/proyectos/{cid}/guiones", status_code=201)
 def parrilla_anadir_en_formato(cid: str, peticion: Request, cuerpo: dict = Body(default=None)):
-    """Sin Claude: {texto (ya en el formato), matriz?, nombre?} -> {matriz, guiones}"""
+    """Sin Claude: {texto (ya en el formato), matriz?, nombre?, avisar_repetidos?}
+    -> {matriz, guiones}. Con `avisar_repetidos`, si alguno ya esta en la
+    Parrilla no guarda nada: 409 con `repetidos` para que la pantalla pregunte."""
     cid = _proyecto_parrilla(cid, peticion)
     d = _cuerpo(cuerpo)
+    if d.get("avisar_repetidos"):
+        repetidos = _guiones_repetidos(cid, d.get("texto"))
+        if repetidos:
+            raise ErrorApi(409, "ya hay guiones con ese código en la Parrilla: "
+                                + ", ".join(repetidos[:8]), {"repetidos": repetidos})
     mid, gids = _por_parrilla(_parrilla().anadir_en_formato, raiz_proyectos(), cid,
                               str(d.get("matriz") or ""), d.get("texto"),
                               nombre=d.get("nombre") or "")
@@ -23902,10 +24708,21 @@ def parrilla_guion(cid: str, gid: str, peticion: Request):
 @app.put("/api/parrilla/proyectos/{cid}/guiones/{gid}")
 def parrilla_guardar_guion(cid: str, gid: str, peticion: Request,
                            cuerpo: dict = Body(default=None)):
-    """{texto?, uso?, formato?, duracion_s?, estado?} -> el guion."""
+    """{texto?, uso?, formato?, duracion_s?, estado?, texto_antes?} -> el guion.
+    `texto_antes` es el texto que la pantalla tenia leido: si el guardado ya no
+    es ese (otra pestaña, el chat), 409 y no se pisa nada (23-12-2026)."""
     cid = _proyecto_parrilla(cid, peticion)
-    return _con_estilo_del_guion(_por_parrilla(
-        _parrilla().guardar_guion, raiz_proyectos(), cid, gid, _cuerpo(cuerpo)), peticion)
+    P = _parrilla()
+    cambios = _cuerpo(cuerpo)
+    antes = cambios.pop("texto_antes", None)
+    with P._lock(P._cid(cid)):
+        if antes is not None and "texto" in cambios:
+            guardado = _por_parrilla(P.leer, raiz_proyectos(), cid, gid)["texto"]
+            if guardado not in (str(antes), str(cambios.get("texto") or "")):
+                raise ErrorApi(409, "el guion ha cambiado en otra pestaña desde que lo abriste",
+                               {"cambio_fuera": True})
+        guion = _por_parrilla(P.guardar_guion, raiz_proyectos(), cid, gid, cambios)
+    return _con_estilo_del_guion(guion, peticion)
 
 
 @app.delete("/api/parrilla/proyectos/{cid}/guiones/{gid}")
@@ -24213,7 +25030,7 @@ except Exception as _fallo_cuentas:  # noqa: BLE001
 
 def _cuentas():
     if CUENTAS is None:
-        raise ErrorApi(503, f"«Analizar una cuenta» no se ha podido cargar: {ERROR_CUENTAS}")
+        raise ErrorApi(503, f"«Cuentas que te gustan» no se ha podido cargar: {ERROR_CUENTAS}")
     return CUENTAS
 
 
@@ -24542,11 +25359,22 @@ def _piloto_vigilar():
             anotar_global("piloto_fallo", {"vigia": str(fallo)[:300]})
 
 
-def _piloto_cupo_lleno(tope_pct):
+def _claude_por_uso():
+    """¿Claude cobra cada llamada (clave de API puesta en el servidor)? -> bool"""
+    try:
+        return CONSUMO_CLAUDE is not None and any(
+            CONSUMO_CLAUDE.pago_por_uso(c) for c in _cuentas_para_medir())
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
+def _piloto_cupo_lleno(tope_pct, esperando=False):
     """El motivo para NO arrancar un video por el cupo de Claude, o "".
 
     Con varias cuentas manda la MEJOR: el CLI pasa a la siguiente cuando una se
-    agota. Sin medida no se para (y se pide una, en segundo plano)."""
+    agota. Sin medida no se para (y se pide una, en segundo plano). `esperando`
+    (el vigia, con un video en la cola): si sigue lleno, se vuelve a medir cada
+    media hora aunque nadie use Claude, o no se enteraria de que ha vuelto."""
     cc = CONSUMO_CLAUDE
     if cc is None:
         return ""
@@ -24557,21 +25385,35 @@ def _piloto_cupo_lleno(tope_pct):
                 cc.medir_en_segundo_plano(cuenta)
         cupos = cc.leer_cupo()
         ahora_ = time.time()
-        mejor = None
+        mejor, sin_saldo = None, False
         for cuenta in cuentas:
             ficha = cupos.get(cc.clave_de(cuenta))
             if not isinstance(ficha, dict):
                 return ""                             # una cuenta sin medir: no se para
-            uso = 1.0 if ficha.get("estado") == "rejected" else 0.0
-            for v in (ficha.get("ventanas") or {}).values():
+            agotado = cc.agotado(ficha, ahora_)
+            if agotado and ficha.get("sin_saldo"):
+                sin_saldo = True
+            uso = 1.0 if agotado else 0.0
+            # CON CLAVE DE API NO HAY CUPO que llenar: las ventanas son de la
+            # suscripcion de antes (A7 del 22-12-2026). Lo que la para es el saldo
+            for v in ({} if cc.pago_por_uso(cuenta) else ficha.get("ventanas") or {}).values():
                 reinicia = v.get("reinicia")
                 if reinicia and float(reinicia) <= ahora_:
                     continue
                 uso = max(uso, float(v.get("uso") or 0))
+            if agotado and cc.pago_por_uso(cuenta) and not ficha.get("sin_saldo"):
+                uso = 0.0                             # el agotado es de la suscripcion
             mejor = uso if mejor is None else min(mejor, uso)
+        if esperando and mejor is not None and mejor * 100 >= float(tope_pct):
+            for cuenta in cuentas:
+                if not cc.midiendo() and cc.toca_medir(cuenta, esperando=True):
+                    cc.medir_en_segundo_plano(cuenta)
     except Exception:                                       # noqa: BLE001
         return ""
     if mejor is not None and mejor * 100 >= float(tope_pct):
+        if sin_saldo:
+            return ("esperando cupo de Claude: la clave de API se ha quedado sin saldo. Recárgala "
+                    "en la web de Anthropic o vuelve a tu suscripción")
         return (f"esperando cupo de Claude: va por el {mejor * 100:.0f} % y el piloto no "
                 f"arranca vídeos por encima del {int(tope_pct)} %")
     return ""
@@ -24603,20 +25445,30 @@ def _piloto_retomar_ocupados(P, raiz):
     porque el video tenia otra cosa en marcha (algo lanzado a mano, una tanda
     de notas). En cuanto termina, vuelve a la cola como con «Reintentar» --sigue
     donde iba, sin repagar lo hecho--. Las demas paradas (el tope, las
-    imagenes marcadas, los vistos buenos) siguen esperando a una persona."""
+    imagenes marcadas, los vistos buenos) siguen esperando a una persona.
+
+    Y «cupo» (A10 del 22-12-2026): a Claude se le acabo el cupo a mitad. Sigue
+    cuando vuelve, con su mismo tope, y como mucho PILOTO_CUPO_VECES veces."""
     for ficha in P.listar(raiz):
-        if ficha.get("estado") != "parado" or ficha.get("tipo_parada") != "ocupado":
+        tipo = ficha.get("tipo_parada")
+        if ficha.get("estado") != "parado" or tipo not in PILOTO_SIGUE_SOLO:
             continue
         # solo las de este proceso, y nunca uno que ya salio en Publicar
         if ficha["id"] not in _PILOTO_ESPERAS or not ficha.get("pid") \
                 or _video_salio(ficha["pid"]) or _piloto_ocupado(ficha["pid"]):
             continue
+        if tipo == "cupo" and (
+                _PILOTO_CUPO.get(ficha["id"], 0) > PILOTO_CUPO_VECES
+                or _piloto_cupo_lleno(P.ajustes_del_video(raiz, ficha)["cupo_max_pct"], esperando=True)):
+            continue
         try:
             # y SOLO si sigue parado por eso (comprobado dentro del cerrojo del
             # piloto: entre mirar y retomar alguien pudo pararlo por otra cosa)
-            if P.preparar_reintento(raiz, ficha["id"], solo_si_tipo="ocupado") is None:
+            if P.preparar_reintento(raiz, ficha["id"], solo_si_tipo=tipo) is None:
                 continue
-            P.cambiar(raiz, ficha["id"], mensaje="retomado solo: lo que tenía en marcha ya terminó")
+            P.cambiar(raiz, ficha["id"], mensaje=(
+                "retomado solo: ha vuelto el cupo de Claude" if tipo == "cupo"
+                else "retomado solo: lo que tenía en marcha ya terminó"))
         except P.ErrorPiloto:
             pass
         _PILOTO_ESPERAS.discard(ficha["id"])
@@ -24642,7 +25494,7 @@ def _piloto_una_vuelta():
     for ficha in P.siguientes(raiz, ajustes["a_la_vez"]):
         if ficha["id"] in vivos:
             continue
-        motivo = _piloto_cupo_lleno(P.ajustes_del_video(raiz, ficha)["cupo_max_pct"])
+        motivo = _piloto_cupo_lleno(P.ajustes_del_video(raiz, ficha)["cupo_max_pct"], esperando=True)
         if motivo:
             if ficha.get("mensaje") != motivo:
                 try:
@@ -24690,7 +25542,7 @@ def _piloto_correr(raiz, vid):
                     raise _PilotoPara("se están rehaciendo imágenes con tus notas en ese vídeo "
                                       "(«Abrir el vídeo» → Imágenes): el piloto sigue solo "
                                       "cuando acaben", "Imágenes", "ocupado")
-                trabajo_id = ctx.gestor.lanzar("generar:piloto", _piloto_cadena, ctx, raiz, vid,
+                trabajo_id = ctx.gestor.lanzar("generar:piloto", _piloto_cadena_medida, ctx, raiz, vid,
                                                paso="ingesta", toca=[p["id"] for p in PASOS])
         _registrar_trabajo(trabajo_id, ctx.id)
         P.cambiar(raiz, vid, trabajo=trabajo_id)
@@ -24699,6 +25551,13 @@ def _piloto_correr(raiz, vid):
             ctx.gestor.cancelar(trabajo_id)
         final = ctx.gestor.esperar(trabajo_id)
         ahora_ficha = P.leer(raiz, vid)
+        if final["estado"] in ("cancelado", "error"):
+            # LO GASTADO TAMBIEN AL PARARLO O AL FALLAR: la cadena solo lo apunta
+            # si acaba o se detiene sola, y la tarjeta decia 0 $ con imagenes pagadas
+            try:
+                P.cambiar(raiz, vid, coste_usd=round(_piloto_gastado(ctx), 3))
+            except Exception:                               # noqa: BLE001
+                pass                      # sin la cifra, el estado se apunta igual
         if final["estado"] == "cancelado":
             P.cambiar(raiz, vid, estado="cancelado", trabajo="", terminado=ahora(), saltar="",
                       cancelar=False, mensaje="lo has parado tú: «Reintentar» sigue donde iba")
@@ -24735,17 +25594,44 @@ def _piloto_nombre_etapa(etapa):
 #: reinicio o de un despliegue la decide una persona (lo mismo que hace
 #: `piloto.al_arrancar` con lo interrumpido).
 _PILOTO_ESPERAS = set()
+#: las paradas que no esperan a nadie: siguen solas cuando pasa lo que las paro
+PILOTO_SIGUE_SOLO = ("ocupado", "cupo")
+#: vid -> cuantas veces se ha parado por el cupo a mitad, y lo mas que se retoma
+#: solo: un cupo que se agota una y otra vez lo mira una persona
+_PILOTO_CUPO = {}
+PILOTO_CUPO_VECES = 3
+
+
+def _piloto_sin_cupo(fallo):
+    """La `LimiteAgotado` que hay detras de un fallo (los pasos la envuelven), o
+    None. Por el NOMBRE de la clase y nunca por el texto: OpenAI y Cartesia
+    tambien hablan de «limit»."""
+    vistos = set()
+    while fallo is not None and id(fallo) not in vistos:
+        if type(fallo).__name__ == "LimiteAgotado":
+            return fallo
+        vistos.add(id(fallo))
+        fallo = fallo.__cause__ or fallo.__context__
+    return None
 
 
 def _piloto_parar(raiz, vid, parada):
     P = _piloto()
-    if getattr(parada, "tipo", "") == "ocupado":
+    # EL PERMISO DE «SEGUIR IGUALMENTE» NO SE PIERDE si se para sin haberlo
+    # gastado: se aparto solo (A14 del 22-12-2026) y al retomarse volvia a parar
+    # por el mismo tope que ya habias mirado
+    saltar = ""
+    if getattr(parada, "tipo", "") in PILOTO_SIGUE_SOLO:
+        saltar = str(P.leer(raiz, vid).get("saltar") or "")
+    if getattr(parada, "tipo", "") == "cupo":
+        _PILOTO_CUPO[vid] = _PILOTO_CUPO.get(vid, 0) + 1
+    if getattr(parada, "tipo", "") in PILOTO_SIGUE_SOLO:
         _PILOTO_ESPERAS.add(vid)
     else:
         _PILOTO_ESPERAS.discard(vid)
     # EL PORQUE Y EL DONDE VAN EN LA FICHA, no en «Para revisar»: al retomarlo
     # se borran (ya no son verdad), y lo apuntado para revisar se queda
-    P.cambiar(raiz, vid, estado="parado", trabajo="", terminado=ahora(), saltar="",
+    P.cambiar(raiz, vid, estado="parado", trabajo="", terminado=ahora(), saltar=saltar,
               tipo_parada=parada.tipo, porque=str(parada)[:400], donde=parada.donde[:80],
               mensaje=("Detenido: " + str(parada))[:400])
 
@@ -24781,6 +25667,9 @@ def _piloto_opciones(encargo):
     # «Personas: no» de la Parrilla (rama direccion-al-dia)
     if encargo.get("sin_personas") is True:
         salida["sin_personas"] = True
+    # «Diagramas: …» de la Parrilla
+    if encargo.get("diagramas"):
+        salida["diagramas"] = encargo["diagramas"]
     if isinstance(encargo.get("visuales"), list) and encargo["visuales"]:
         salida["visuales"] = encargo["visuales"][:400]
         # LOS ESTADOS DEL ESPACIO (rama piloto-estados, 07-11): viajan con las
@@ -24882,10 +25771,23 @@ def _piloto_tanda(avisar, ctx, tanda):
 
 
 def _piloto_gastado(ctx):
+    """Lo gastado de verdad en el video, para el tope. SIN CIFRA NO SE SIGUE
+    (A6 del 22-12-2026), como en `_piloto_previsto`: contaba 0 $ y el tope
+    dejaba pasar lo que no habia podido sumar."""
     try:
         return float(medidor(ctx).total().get("total_usd") or 0.0)
-    except Exception:                                       # noqa: BLE001
-        return 0.0
+    except Exception as fallo:                              # noqa: BLE001
+        raise _PilotoPara(f"no se ha podido leer lo que ya lleva gastado este vídeo "
+                          f"({str(fallo)[:120]}): sin esa cifra el tope no protege",
+                          "Piloto → Ajustes", "tope") from None
+
+
+def _piloto_coste_para_ficha(ctx):
+    """Lo mismo, solo para ENSENARLO en la ficha: None si no se puede leer."""
+    try:
+        return round(_piloto_gastado(ctx), 3)
+    except _PilotoPara:
+        return None
 
 
 def _piloto_usd_portada_pendiente(raiz, vid, aj):
@@ -25118,8 +26020,8 @@ def _piloto_decidir(ctx, raiz, vid, aj, forzar):
                                       f"{'imagen' if len(marcadas) == 1 else 'imágenes'}: {lista}",
                            "Imágenes", tipo="imagen_marcada")
     if resumen.get("sin_revisar"):
-        P.apuntar_revision(raiz, vid, f"{resumen['sin_revisar']} imágenes no se pudieron revisar "
-                                      "(Claude no contestó): míralas tú", "Imágenes", tipo="imagen_sin_revisar")
+        P.apuntar_revision(raiz, vid, f"{'1 imagen no se pudo' if resumen['sin_revisar'] == 1 else str(resumen['sin_revisar']) + ' imágenes no se pudieron'}"
+                                      " revisar (Claude no contestó): mírala tú", "Imágenes", tipo="imagen_sin_revisar")
     if ((plan.get("informe") or {}).get("guion_visual") or {}).get("descuadre"):
         # la voz ya no es la de las escenas: no se publica solo sin que alguien mire
         P.apuntar_revision(raiz, vid, "La voz no dice lo mismo que las escenas de la Parrilla: mira que "
@@ -25184,7 +26086,10 @@ def _piloto_portada_ia_cabe(ctx, aj, tope_usd):
     igualmente» sobre el tope: None), o sin portada de IA pedida, si."""
     if tope_usd is None or aj.get("portadas") not in ("ambas", "ia"):
         return True
-    return _piloto_gastado(ctx) + _piloto_usd_portada(aj) <= float(tope_usd)
+    try:
+        return _piloto_gastado(ctx) + _piloto_usd_portada(aj) <= float(tope_usd)
+    except _PilotoPara:
+        return False                    # sin saber lo gastado, la del plano (gratis)
 
 
 def _piloto_portadas(avisar, ctx, raiz, vid, aj, tope_usd=None):
@@ -25251,7 +26156,7 @@ def _piloto_portadas(avisar, ctx, raiz, vid, aj, tope_usd=None):
     sin_sitio = "ia" not in hechas and not _piloto_portada_ia_cabe(ctx, aj, tope_usd)
     if sin_sitio:
         P.apuntar_revision(raiz, vid, f"La portada con IA no se hizo: pasaría tu tope de "
-                                      f"{float(tope_usd):.2f} $"
+                                      f"{AJUSTES.dinero(float(tope_usd))}"
                            + (" (el guion traía una portada propuesta: está en Publicar → Portada)"
                               if del_guion else "")
                            + ". Hazla en Publicar → Portada si la quieres", "Publicar → Portada", tipo="portada_ia_tope")
@@ -25351,9 +26256,9 @@ def _piloto_tope_inicial(ctx, aj, previsto):
         return
     ya = _piloto_gastado(ctx)
     if ya + previsto > aj["tope_usd"]:
-        raise _PilotoPara(f"costaría unos {previsto:.2f} $"
-                          + (f" más los {ya:.2f} $ ya gastados" if ya > 0 else "")
-                          + f" y tu tope por vídeo es {aj['tope_usd']:.2f} $: sube el tope "
+        raise _PilotoPara(f"costaría unos {AJUSTES.dinero(previsto)}"
+                          + (f" más los {AJUSTES.dinero(ya)} ya gastados" if ya > 0 else "")
+                          + f" y tu tope por vídeo es {AJUSTES.dinero(aj['tope_usd'])}: sube el tope "
                           "o pulsa «Seguir igualmente»", "Piloto → Ajustes", "tope")
 
 
@@ -25363,7 +26268,10 @@ def _piloto_tope_antes_de_dibujar(ctx, raiz, vid, aj):
     `queda` es lo que el revisor puede gastar rehaciendo; `portada`, lo que
     falta pagar de portada. Lanza `_PilotoPara` si lo que falta pasa el tope."""
     try:
-        por_dibujar = float(_coste_previsto(ctx, ["video"]).get("usd_por_generar") or 0.0)
+        previsto = _coste_previsto(ctx, ["video"])
+        por_dibujar = float(previsto.get("usd_por_generar") or 0.0)
+        # sin saber aun quien sale, el tope se mira con lo que costaria con gente
+        con_gente = max(por_dibujar, float(previsto.get("usd_con_personajes") or 0.0))
         portada = _piloto_usd_portada_pendiente(raiz, vid, aj)
     except Exception as fallo:                              # noqa: BLE001
         raise _PilotoPara(f"no se ha podido calcular lo que costarían las imágenes "
@@ -25373,11 +26281,19 @@ def _piloto_tope_antes_de_dibujar(ctx, raiz, vid, aj):
     # dibujado, lo que falta (montar) es gratis y no se para (G01, tren del
     # 12-11). La portada de IA mira el tope en su paso: si no cabe, no se hace
     # sin la portada (punto C del tren): si no cabe, se queda la del plano en su paso
-    if por_dibujar > 0 and gastado + por_dibujar > aj["tope_usd"]:
-        raise _PilotoPara(f"las imágenes que faltan costarían unos {por_dibujar:.2f} $, ya van "
-                          f"{gastado:.2f} $ y tu tope es {aj['tope_usd']:.2f} $",
+    if por_dibujar > 0 and gastado + con_gente > aj["tope_usd"]:
+        dicho = AJUSTES.dinero(por_dibujar) + (
+            f" ({AJUSTES.dinero(con_gente)} si salen personajes)" if con_gente > por_dibujar else "")
+        raise _PilotoPara(f"las imágenes que faltan costarían unos {dicho}, ya van "
+                          f"{AJUSTES.dinero(gastado)} y tu tope es {AJUSTES.dinero(aj['tope_usd'])}",
                           "Piloto → Ajustes", "tope")
     return max(0.0, aj["tope_usd"] - gastado - por_dibujar - portada), portada
+
+
+def _piloto_cadena_medida(avisar, ctx, raiz, vid):
+    """La cadena, con lo que cobre Claude (clave de API) contado en este video."""
+    with COSTE.claude_de(ctx.proyecto, "render"):
+        return _piloto_cadena(avisar, ctx, raiz, vid)
 
 
 def _piloto_cadena(avisar, ctx, raiz, vid):
@@ -25438,8 +26354,21 @@ def _piloto_cadena(avisar, ctx, raiz, vid):
         etapa("portadas", "preparando las portadas")
         _piloto_portadas(_piloto_tramo(avisar, "portadas"), ctx, raiz, vid, aj,
                          None if saltar == "tope" else aj["tope_usd"])
-    except _PilotoPara as parada:
-        P.cambiar(raiz, vid, coste_usd=round(_piloto_gastado(ctx), 3))
+    except Exception as fallo:                              # noqa: BLE001
+        # SIN CUPO DE CLAUDE A MITAD (A10 del 22-12-2026): no es un fallo del
+        # video. Se aparta y sigue solo cuando vuelve; sin SALDO (clave de API)
+        # no vuelve solo, asi que eso espera a una persona
+        limite = None if isinstance(fallo, _PilotoPara) else _piloto_sin_cupo(fallo)
+        if isinstance(fallo, _PilotoPara):
+            parada = fallo
+        elif limite is not None and not PASOS_MODULOS.medios.es_cancelado(fallo):
+            parada = (_PilotoPara(str(limite)[:300], "Configuración → Consumo de Claude")
+                      if getattr(limite, "sin_saldo", False) else
+                      _PilotoPara("se acabó el cupo de Claude a mitad: el piloto sigue solo donde iba "
+                                  "cuando vuelva", "Configuración → Consumo de Claude", "cupo"))
+        else:
+            raise
+        P.cambiar(raiz, vid, coste_usd=_piloto_coste_para_ficha(ctx))
         _piloto_parar(raiz, vid, parada)
         salida["parado"] = str(parada)
         avisar(1.0, f"el piloto se ha detenido: {parada}", "Detenido")
@@ -25447,7 +26376,7 @@ def _piloto_cadena(avisar, ctx, raiz, vid):
     final = P.leer(raiz, vid)
     estado = "revisar" if final.get("revisar") else "listo"
     P.cambiar(raiz, vid, estado=estado, etapa="fin", trabajo="", terminado=ahora(),
-              coste_usd=round(_piloto_gastado(ctx), 3), saltar="",
+              coste_usd=_piloto_coste_para_ficha(ctx), saltar="",
               mensaje=("listo para publicar" if estado == "listo"
                        else "listo para publicar, con cosas que revisar"))
     ctx.bitacora.anotar("piloto_terminado", None, {"piloto": vid, "estado": estado})
@@ -25526,8 +26455,9 @@ def _piloto_para_pantalla(ficha):
         salida["salio"] = _video_salio(ficha["pid"])
     # una parada por «ocupado» que se retoma sola (la vio nacer este proceso);
     # una de antes de un reinicio espera a «Reintentar», como todas
-    if ficha.get("estado") == "parado" and ficha.get("tipo_parada") == "ocupado":
-        salida["espera_sola"] = ficha.get("id") in _PILOTO_ESPERAS
+    if ficha.get("estado") == "parado" and ficha.get("tipo_parada") in PILOTO_SIGUE_SOLO:
+        salida["espera_sola"] = (ficha.get("id") in _PILOTO_ESPERAS
+                                 and _PILOTO_CUPO.get(ficha.get("id"), 0) <= PILOTO_CUPO_VECES)
     # TERMINADO A MANO (rama piloto-al-dia, X01 e Y05 del 12-11): fallo o se paro
     # antes del montaje, alguien lo arreglo y lo monto, y la tarjeta seguia
     # diciendo «Falló» (y ofrecia «Reintentar», que puede volver a pagar el
@@ -25541,7 +26471,11 @@ def _piloto_para_pantalla(ficha):
     if AUTO is not None and AUTO.es_automatico(ficha):
         a = ficha["auto"]
         salida["auto"] = {k: v for k, v in a.items() if k not in ("telegram", "avisado",
-                                                                  "envios_antes")}
+                                                                  "envios_antes", "aviso_pendiente")}
+        # PARARLO SUELTA SU HUECO y el piloto empieza (y paga) el guion siguiente:
+        # la pantalla lo dice al pulsar «Parar» (22-12-2026)
+        if ficha.get("estado") in ("en_cola", "trabajando"):
+            salida["auto"]["empieza_otro"] = _auto_empieza_otro(a)
         salida["auto"]["vivo"] = AUTO.estado_vivo(ficha, _auto_envios(ficha.get("pid")))
         salida["auto"]["hueco_texto"] = AUTO.bonito(a.get("hueco"))
         # ya no es «para publicar a mano»: lo lleva el automático
@@ -25636,19 +26570,29 @@ def piloto_parar(vid: str, peticion: Request):
     P = _piloto()
     ficha = _piloto_ficha_o_404(vid, peticion)
     if ficha["estado"] == "en_cola":
-        return _piloto_para_pantalla(P.cambiar(raiz_proyectos(), vid, estado="cancelado",
-                                               terminado=ahora(), mensaje="lo has parado tú"))
+        # SOLO SI SIGUE EN COLA: el vigia pudo arrancarlo entre leer y escribir, y
+        # decia «parado» mientras se hacia y se pagaba entero (A4 del 22-12-2026)
+        parada = P.parar_en_cola(raiz_proyectos(), vid, "lo has parado tú")
+        if parada is not None:
+            return _piloto_para_pantalla(parada)
+        ficha = _por_piloto(P.leer, raiz_proyectos(), vid)
     if ficha["estado"] != "trabajando":
         raise ErrorApi(409, "este vídeo no está trabajando")
+    return _piloto_para_pantalla(_piloto_cancelar(raiz_proyectos(), vid))
+
+
+def _piloto_cancelar(raiz, vid):
+    """Cancela un video que esta TRABAJANDO. -> su ficha"""
+    P = _piloto()
     # LA MARCA PRIMERO: si todavia se esta creando el video (sin trabajo), el
     # hilo la mira antes y despues de lanzarlo (`_piloto_correr`)
-    ficha = P.cambiar(raiz_proyectos(), vid, cancelar=True, mensaje="parando…")
+    ficha = P.cambiar(raiz, vid, cancelar=True, mensaje="parando…")
     if ficha.get("trabajo") and ficha.get("pid"):
         try:
             contexto(ficha["pid"]).gestor.cancelar(ficha["trabajo"])
         except (KeyError, ErrorApi):
             pass
-    return _piloto_para_pantalla(ficha)
+    return ficha
 
 
 @app.post("/api/piloto/videos/{vid}/seguir")
@@ -25683,7 +26627,11 @@ def piloto_seguir(vid: str, peticion: Request, cuerpo: dict = Body(default=None)
 def piloto_quitar(vid: str, peticion: Request):
     """Lo quita de la lista. El video, si se creo, se queda en Tus proyectos."""
     P = _piloto()
-    _piloto_ficha_o_404(vid, peticion)
+    antes = _piloto_ficha_o_404(vid, peticion)
+    if AUTO is not None and AUTO.es_automatico(antes) and antes["auto"].get("paso") in AUTO.EN_UPLOAD:
+        # la pantalla no ofrece el botón, pero una pestaña vieja sí: saldría
+        # igual en las redes y aquí ya no habría dónde pararlo (22-12-2026)
+        raise ErrorApi(409, "este vídeo ya está en Upload-Post y saldría igual: pulsa antes «No publicar»")
     ficha = _por_piloto(P.quitar, raiz_proyectos(), vid)
     return {"quitado": vid, "pid": ficha.get("pid") or ""}
 
@@ -25767,13 +26715,17 @@ def _auto_ahora():
     return _publicar().ahora_lima()
 
 
-def _auto_envios(pid):
-    """Los envíos de Publicar de un vídeo (lista vacía si no hay)."""
+def _auto_envios(pid, estricto=False):
+    """Los envíos de Publicar de un vídeo (lista vacía si no hay). `estricto`,
+    para quien DECIDE con ellos: una ficha que no se puede leer lanza, porque
+    «sin envíos» lo volvería a mandar."""
     if not pid or PUBLICAR is None:
         return []
     try:
         return list((PUBLICAR._leer_video(raiz_proyectos(), pid) or {}).get("envios") or [])
-    except Exception:                                       # noqa: BLE001
+    except Exception as fallo:                              # noqa: BLE001
+        if estricto and getattr(fallo, "codigo", 503) != 404:
+            raise
         return []
 
 
@@ -25861,7 +26813,17 @@ def _auto_avisar(raiz, ficha, tipo, extra="", silencioso=False, clave=""):
                 viejo["viejo"] = True
         mid = TELEGRAM.enviar(texto, silencioso=silencioso)
     except Exception as fallo:                              # noqa: BLE001
-        anotar_global("piloto_auto_telegram", {"piloto": ficha["id"], "fallo": str(fallo)[:200]})
+        # QUEDA PENDIENTE y se reintenta en cada vuelta (A8 del 22-12-2026): casi
+        # todos los avisos salen UNA vez, al cambiar de paso, y con Telegram caído
+        # en ese momento no te enterabas nunca de que esperaba tu OK
+        nuevo = {"tipo": tipo, "extra": extra, "silencioso": bool(silencioso), "clave": clave,
+                 "paso": a.get("paso") or "preparando"}
+        if a.get("aviso_pendiente") != nuevo:
+            anotar_global("piloto_auto_telegram", {"piloto": ficha["id"], "fallo": str(fallo)[:200]})
+            try:
+                PILOTO.cambiar_auto(raiz, ficha["id"], {"aviso_pendiente": nuevo}, contar_rev=False)
+            except PILOTO.ErrorPiloto:
+                pass
         return
     avisado[clave] = time.time()
     mensajes.append({"mensaje": mid, "tipo": tipo, "cuando": ahora(), "texto": texto, "clave": clave})
@@ -25870,10 +26832,33 @@ def _auto_avisar(raiz, ficha, tipo, extra="", silencioso=False, clave=""):
         # abierta recibiría un «se cambió en otro sitio» falso
         actual = PILOTO.leer(raiz, ficha["id"]).get("auto") or {}
         avisado = dict(actual.get("avisado") or {}, **{clave: avisado[clave]})
-        PILOTO.cambiar_auto(raiz, ficha["id"], {"avisado": avisado, "telegram": mensajes[-10:]},
-                            contar_rev=False)
+        PILOTO.cambiar_auto(raiz, ficha["id"], {"avisado": avisado, "telegram": mensajes[-10:],
+                                                "aviso_pendiente": None}, contar_rev=False)
     except PILOTO.ErrorPiloto:
         pass
+
+
+def _auto_aviso_pendiente(raiz, ficha):
+    """Reintenta el aviso que no salió. Si el vídeo ya va por otro paso, no: lo
+    que decía ya no es verdad (el paso nuevo trae el suyo). -> la ficha al día"""
+    a = ficha.get("auto") or {}
+    p = a.get("aviso_pendiente")
+    if not isinstance(p, dict) or TELEGRAM is None or not TELEGRAM.conectado() or TELEGRAM.en_pausa():
+        return ficha
+    if p.get("paso") != (a.get("paso") or "preparando"):
+        return PILOTO.cambiar_auto(raiz, ficha["id"], {"aviso_pendiente": None}, contar_rev=False)
+    _auto_avisar(raiz, ficha, p.get("tipo"), p.get("extra") or "", bool(p.get("silencioso")),
+                 p.get("clave") or "")
+    return PILOTO.leer(raiz, ficha["id"])
+
+
+def _auto_empieza_otro(a):
+    """Si al parar este vídeo el piloto automático de su proyecto sigue
+    encendido y empezará otro para el mismo hueco. -> bool"""
+    try:
+        return bool((AUTO.leer_ficha(raiz_proyectos(), a.get("cid")) or {}).get("activo"))
+    except Exception:                                       # noqa: BLE001
+        return False
 
 
 def _auto_aviso_proyecto(raiz, cid, clave, tipo, texto, horas=24):
@@ -26030,7 +27015,7 @@ def _auto_enviar(raiz, ficha, quien, redes=None, cuando=None):
     # LA BARRERA, para TODOS los caminos que publican (vigía, reprogramar,
     # reinicio, el OK y reintentar una red): nunca en las cuentas de otro
     # cliente, ni un vídeo que ya salió por otro lado
-    propios = AUTO.envios_del_intento(a, _auto_envios(pid))
+    propios = AUTO.envios_del_intento(a, _auto_envios(pid, estricto=True))
     barrera = ("este vídeo ya no es de este proyecto: no lo publico en sus cuentas"
                if not hechos["cliente_ok"] else
                f"no lo publico: {hechos['salio']}" if hechos["salio"] and not propios else "")
@@ -26152,9 +27137,43 @@ def _auto_refrescar(lotes=()):
     hilo.start()
 
 
+def _auto_terminado_a_mano(raiz, ficha, ahora_):
+    """EL AUTOMÁTICO QUE FALLÓ Y TERMINASTE TÚ (A9 del 22-12-2026). -> None si no
+    lo es; si lo es, lo mismo que `_auto_seguir`.
+
+    Seguía «detenido» para siempre: no se podía aprobar, mandaba «Nueva hora» y
+    ocupaba un hueco tras otro, también después de publicarlo desde Publicar.
+    Nunca lo publica él solo, ni en el nivel 3: pasa a esperar tu OK."""
+    a = ficha["auto"]
+    envios = _auto_envios(ficha["pid"])
+    dec = AUTO.reconciliar(dict(a, paso="espera_ok"), envios)
+    if dec["paso"]:
+        # ya lo publicaste o programaste tú desde Publicar
+        cambios = dict(AUTO.sincronizar(a, envios, ahora_, _publicar().REDES), paso=dec["paso"])
+        f = PILOTO.cambiar_auto(raiz, ficha["id"], cambios, si_paso=("preparando",))
+        if f is not None and dec["paso"] == "publicado":
+            _auto_avisar(raiz, f, "publicado", clave="publicado")
+        return dec["paso"] != "publicado"
+    if ((ficha.get("etapa") or "crear") not in _PILOTO_ANTES_DEL_MONTAJE
+            or ficha.get("id") in _PILOTO_ESPERAS or not _piloto_render_al_dia(ficha["pid"])):
+        return None
+    auto = dict(a, paso="espera_ok", rev=int(a.get("rev") or 0) + 1)
+    try:
+        auto["huella_mp4_final"] = _info_para_publicar(contexto(ficha["pid"])).get("mp4_huella") or ""
+    except Exception:                                       # noqa: BLE001
+        pass
+    # de una vez: con solo el paso cambiado, «aprobar» seguiría viéndolo a medias
+    f = PILOTO.cambiar(raiz, ficha["id"], estado="revisar", etapa="fin", trabajo="", porque="", donde="",
+                       tipo_parada="", saltar="", mensaje="lo terminaste tú a mano en el Studio", auto=auto)
+    _auto_avisar(raiz, f, "espera_ok", f"Lo terminaste a mano. Iría el {AUTO.bonito(a.get('hueco'))}.",
+                 clave="espera_ok")
+    return False
+
+
 def _auto_seguir(raiz, ficha, ahora_):
     """Los pasos 1-5 del vigía para UN vídeo automático (aunque la ficha del
     proyecto esté apagada). -> True si hay que preguntar a Upload-Post."""
+    ficha = _auto_aviso_pendiente(raiz, ficha)
     a = ficha["auto"]
     paso = a.get("paso") or "preparando"
     if paso in AUTO.PASOS_FINALES:
@@ -26180,6 +27199,10 @@ def _auto_seguir(raiz, ficha, ahora_):
         if estado in ("listo", "revisar"):
             _auto_al_terminar(raiz, ficha, ahora_)
             return False
+        if estado in ("parado", "error", "interrumpido") and pid:
+            hecho = _auto_terminado_a_mano(raiz, ficha, ahora_)
+            if hecho is not None:
+                return hecho
         if estado in ("parado", "error", "interrumpido"):
             razon = (AUTO.razones_durante(ficha) or [{"texto": "se detuvo"}])[0]
             _auto_avisar(raiz, ficha, "detenido", f"{razon['texto']}. {razon.get('que_hacer') or ''}",
@@ -26194,7 +27217,12 @@ def _auto_seguir(raiz, ficha, ahora_):
         if AUTO.vencido(a.get("hueco"), ahora_) and not a.get("sin_hueco"):
             _auto_mover(raiz, ficha, ahora_)
         return False
-    envios = _auto_envios(pid)
+    try:
+        envios = _auto_envios(pid, estricto=True)
+    except Exception as fallo:                              # noqa: BLE001
+        # sin saber si ya salió no se decide nada: se dice y se espera
+        _auto_avisar(raiz, ficha, "razon", str(fallo)[:300], clave="ficha_danada")
+        return False
     if paso == "espera_ok":
         dec = AUTO.reconciliar(a, envios)
         if dec["paso"]:
@@ -26713,7 +27741,7 @@ def aprobar_no_publicar(vid: str, peticion: Request, cuerpo: dict = Body(default
         ficha = _auto_ficha_o_404(vid, peticion)
         a = ficha["auto"]
         paso = a.get("paso")
-        vivos = AUTO.resumen_envios(a, _auto_envios(ficha.get("pid")))["vivas"]
+        vivos = AUTO.resumen_envios(a, _auto_envios(ficha.get("pid"), estricto=True))["vivas"]
         if paso in AUTO.SIN_PROGRAMAR and vivos:
             # algo se publicó a mano desde Publicar mientras esperaba: se retira
             ficha = _auto_cambiar(vid, rev, {"paso": "retirando",
@@ -26723,9 +27751,11 @@ def aprobar_no_publicar(vid: str, peticion: Request, cuerpo: dict = Body(default
             if ficha.get("estado") == "trabajando":
                 raise ErrorApi(409, "se está haciendo ahora mismo: páralo antes con «Parar»")
             ficha = _auto_cambiar(vid, rev, {"paso": "no_publicar"}, si_paso=AUTO.SIN_PROGRAMAR)
-            if ficha.get("estado") == "en_cola":
-                PILOTO.cambiar(raiz, vid, estado="cancelado", terminado=ahora(),
-                               mensaje="no se publica: lo dijiste tú")
+            if ficha.get("estado") == "en_cola" and PILOTO.parar_en_cola(
+                    raiz, vid, "no se publica: lo dijiste tú") is None:
+                # arrancó en este mismo instante: se para como cualquier otro (A4)
+                if PILOTO.leer(raiz, vid).get("estado") == "trabajando":
+                    _piloto_cancelar(raiz, vid)
         elif paso in ("programado", "reprogramando", "publicando", "fallo"):
             ficha = _auto_cambiar(vid, rev, {"paso": "retirando",
                                              "devolver_al_retirar": bool(datos.get("devolver"))},
@@ -28791,6 +29821,10 @@ def _ficha_para_cliente(registro):
     fechas = sorted(str(e.get("cuando") or "") for e in datos.get("envios") or []
                     if e.get("estado") in ("espera_ok", "programado")
                     and not e.get("sin_hora") and e.get("cuando"))
+    # sin nada programado, la que se eligió al pedir el enlace (si no ha pasado)
+    prevista = str(registro.get("fecha") or "")
+    if not fechas and prevista > P._iso_lima()[:16]:
+        fechas = [prevista]
     return {
         "video": info.get("nombre") or "", "proyecto": info.get("cliente_nombre") or "",
         "hay_video": bool(info.get("montado")), "formato": info.get("formato") or "",
@@ -28907,7 +29941,7 @@ def aprobacion_ver(pid: str, peticion: Request):
 
 @app.post("/api/publicar/videos/{pid}/aprobacion")
 def aprobacion_crear(pid: str, peticion: Request, cuerpo: dict = Body(default=None)):
-    """{dias?, nota?} -> {token (SOLO ahora), enlace, …}. Anula los anteriores."""
+    """{dias?, nota?, fecha?} -> {token (SOLO ahora), enlace, …}. Anula los anteriores."""
     ctx = _ctx_publicable(pid, peticion)
     ve = _lo_que_ve_el_cliente(ctx)
     info, huella = ve["info"], ve["huella"]
@@ -28916,7 +29950,7 @@ def aprobacion_crear(pid: str, peticion: Request, cuerpo: dict = Body(default=No
                             "la aprobación del cliente")
     cuerpo = _cuerpo(cuerpo)
     hecho = _por_aprobacion(_aprobacion().crear, raiz_proyectos(), ctx.id,
-                            cuerpo.get("dias"), cuerpo.get("nota"), huella)
+                            cuerpo.get("dias"), cuerpo.get("nota"), huella, cuerpo.get("fecha"))
     ctx.bitacora.anotar("aprobacion_enlace", "render", {"caduca": hecho["enlace"]["caduca"]})
     return {"token": hecho["token"], **_aprobacion_para_dueno(ctx)}
 

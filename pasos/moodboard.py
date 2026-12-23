@@ -665,7 +665,7 @@ def aprobar(referencias, raiz=None):
     clave = clave_de(referencias)
     origen = os.path.join(raiz_propuestas(raiz), clave)
     if not clave or not os.path.isdir(origen):
-        raise RuntimeError("no hay ningun moodboard propuesto para este estilo "
+        raise RuntimeError("no hay ningún moodboard propuesto para este estilo "
                            "que aprobar")
     destino = os.path.join(raiz_banco(raiz), clave)
     os.makedirs(destino, exist_ok=True)
@@ -885,7 +885,7 @@ def dibujar_desde_guia(estilo, destino, ejes=None, calidad="medium",
     avisar = avisar or (lambda *a, **k: None)
     pedidos = [e for e in (ejes or EJES) if e in EJES]
     if not pedidos:
-        raise RuntimeError("no hay ningun eje que dibujar")
+        raise RuntimeError("no hay ningún eje que dibujar")
     peticiones = peticiones or {}
     os.makedirs(destino, exist_ok=True)
 
@@ -894,8 +894,8 @@ def dibujar_desde_guia(estilo, destino, ejes=None, calidad="medium",
     guia = p6_assets.guia_escrita(estilo)
     if not guia:
         raise RuntimeError(
-            "un estilo descrito no tiene fotogramas, asi que la guia escrita es "
-            "lo unico que describe el dibujo: sin ella las laminas saldrian con "
+            "un estilo descrito no tiene fotogramas, así que la guía escrita es "
+            "lo único que describe el dibujo: sin ella las láminas saldrían con "
             "el estilo por defecto del generador")
     bloque = _reglas_de(reglas, estilo)
     foto = _modo_de(estilo) == "foto"
@@ -908,7 +908,7 @@ def dibujar_desde_guia(estilo, destino, ejes=None, calidad="medium",
     if not aportadas:
         raise RuntimeError(
             "no hay ninguna imagen de referencia del estilo en el disco: las "
-            "laminas se dibujan copiando el trazo de las imagenes que adjuntaste. "
+            "láminas se dibujan copiando el trazo de las imágenes que adjuntaste. "
             "Vuelve a subir al menos una imagen al estilo")
     cache = os.path.join(os.path.dirname(os.path.abspath(destino)),
                          "_lamina_aportadas")
@@ -917,7 +917,7 @@ def dibujar_desde_guia(estilo, destino, ejes=None, calidad="medium",
                    os.path.join(cache, "aportadas.png"))
     if not hoja:
         raise RuntimeError(
-            "ninguna de las imagenes adjuntas se ha podido abrir como imagen: "
+            "ninguna de las imágenes adjuntas se ha podido abrir como imagen: "
             "vuelve a subirlas en PNG, JPG o WEBP")
     refs = [imagen.normalizar(hoja, cache)]
 

@@ -418,7 +418,7 @@ def prueba_datos():
     P.borrar_guion(raiz, "cliente1", otro[0])
     ok(lanza(P.leer, raiz, "cliente1", otro[0]).codigo == 404, "borrar un guion")
     vacia = P.crear_matriz(raiz, "cliente1", "")
-    ok(any(m["id"] == vacia and m["nombre"].startswith("Matriz del") for m in P.listar(raiz, "cliente1")["matrices"]),
+    ok(any(m["id"] == vacia and m["nombre"].startswith("Guiones del") for m in P.listar(raiz, "cliente1")["matrices"]),
        "una matriz sin nombre se llama por su fecha")
     P.borrar_matriz(raiz, "cliente1", mid)
     igual([m["id"] for m in P.listar(raiz, "cliente1")["matrices"]], [vacia], "borrar una matriz con sus guiones")

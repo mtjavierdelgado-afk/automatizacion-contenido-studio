@@ -166,11 +166,11 @@ def falta(red, ajustes):
     """Lo que falta en los ajustes del proyecto para poder enviar a esa red, o ""."""
     ajustes = ajustes or {}
     if red == "pinterest" and not ajustes.get("pinterest_tablero"):
-        return ("Pinterest necesita el tablero donde va el pin (Cuentas y ajustes → "
-                "Redes de este proyecto → Pinterest)")
+        return ("Pinterest necesita el tablero donde va el pin (Publicar → Ajustes → "
+                "Redes → Pinterest)")
     if red == "google_business" and ajustes.get("gbp_cta") not in ("", None, "CALL") \
             and not ajustes.get("gbp_cta_url"):
-        return "el botón de Google Business necesita su enlace (Cuentas y ajustes)"
+        return "el botón de Google Business necesita su enlace (Publicar → Ajustes → Redes)"
     return ""
 
 
@@ -212,7 +212,8 @@ def campos(red, texto, titulo, textos_red, ajustes, info, marcar_ia):
             c["pinterest_ai_disclosures"] = "AI_MODIFIED"
     elif red == "bluesky":
         c["bluesky_title"] = texto
-        c["bluesky_langs"] = "es"
+        # una copia en otro idioma manda el suyo, como YouTube
+        c["bluesky_langs"] = str((info or {}).get("idioma_traducido") or "").strip().lower() or "es"
     elif red == "discord":
         c["discord_title"] = texto
         mp4 = (info or {}).get("mp4") or ""

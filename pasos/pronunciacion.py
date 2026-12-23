@@ -191,9 +191,50 @@ def aplicar(texto, lista):
         def poner(m, fila=fila):
             marcas.append(fila["dicho"])
             return f"\x00{len(marcas) - 1}\x00"
-        trozo = _patron(fila["escrito"]).sub(poner, trozo)
+        trozo = (fila.get("patron") or _patron(fila["escrito"])).sub(poner, trozo)
     trozo = re.sub(r"\x00(\d+)\x00", lambda m: marcas[int(m.group(1))], trozo)
     return re.sub(r"\x01(\d+)\x01", lambda m: apartadas[int(m.group(1))], trozo)
+
+
+#: LOS SIMBOLOS QUE LA VOZ NO SABE LEER (23-12-2026). «S/ 1,200» escrito a mano
+#: llegaba como `<spell>S</spell>/ 1,200` (la S deletreada y una barra suelta) y
+#: «°C» igual. Se cambian AQUI, al mandar, y no en `marcas_tts.sanear`: el
+#: texto saneado es el que se guarda y se compara con lo grabado, y tocarlo
+#: ofreceria regrabar voces ya pagadas.
+_NUMERO = r"(\d+(?:[.,]\d+)*(?: \d{3}\b)*)"
+_CUANTIA = r"(?:\s+(mil|mill[oó]n(?:es)?)\b)?"
+_SIMBOLOS = (
+    (r"(?<![\w>])(?:<spell>S</spell>|S)/\.?(\s*)" + _NUMERO + _CUANTIA, "S/", "sol", "soles"),
+    (r"(?<![\w>])US\$(\s*)" + _NUMERO + _CUANTIA, "US$", "dólar", "dólares"),
+    (_NUMERO + r"(\s*)°\s?(?:<spell>C</spell>|C\b)", "°C", "grado", "grados"),
+)
+
+
+def con_simbolos(lista, textos, idioma=None):
+    """La lista, mas una fila por cada «S/ 1,200», «US$ 350» o «5 °C» que haya en
+    `textos` (YA saneados). Sirve igual para `aplicar` y para `devolver`: el
+    guion y los subtitulos siguen viendo «S/ 1,200». Solo con voz en español."""
+    lista = list(lista or [])
+    if idioma and str(idioma).strip().lower() != "es":
+        return lista
+    vistas = set()
+    for texto in textos or []:
+        texto = str(texto or "")
+        for regla, simbolo, uno, varios in _SIMBOLOS:
+            for m in re.finditer(regla, texto):
+                if m.group(0) in vistas:
+                    continue
+                vistas.add(m.group(0))
+                if simbolo == "°C":
+                    numero, cuantia = m.group(1), None
+                else:
+                    numero, cuantia = m.group(2), m.group(3)
+                unidad = uno if numero == "1" and not cuantia else varios
+                dicho = " ".join(x for x in (
+                    numero, cuantia, "de" if (cuantia or "").startswith("mill") else "", unidad) if x)
+                lista.append({"escrito": re.sub(r"</?spell>", "", m.group(0)), "dicho": dicho,
+                              "patron": re.compile(re.escape(m.group(0)) + r"(?!\w|[.,]\d)")})
+    return lista
 
 
 # ------------------------------------------------------------------ devolver

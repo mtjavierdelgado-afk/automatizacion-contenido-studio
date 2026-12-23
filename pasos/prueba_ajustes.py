@@ -139,7 +139,7 @@ def prueba_orden():
     igual(orden[orden.index("--effort") + 1], "high", "y el esfuerzo elegido")
 
     falla(lambda: cli_claude.construir_orden(sistema="dos\nlineas"),
-          "una sola linea",
+          "una sola línea",
           "un prompt de sistema con salto de linea se rechaza (en Windows "
           "partiria la orden de claude.cmd)")
 
@@ -229,11 +229,11 @@ def prueba_ejecucion():
 
         subprocess.Popen = lambda *a, **k: ProcesoFalso(
             {"is_error": True, "result": "sin credito"})
-        falla(lambda: cli_claude.ejecutar("hola"), "devolvio error",
+        falla(lambda: cli_claude.ejecutar("hola"), "devolvió error",
               "un is_error del CLI es un error del paso")
 
         subprocess.Popen = lambda *a, **k: ProcesoFalso({"result": "   "})
-        falla(lambda: cli_claude.ejecutar("hola"), "vacia",
+        falla(lambda: cli_claude.ejecutar("hola"), "vacía",
               "una respuesta en blanco no se da por buena")
     finally:
         subprocess.Popen = original_popen
@@ -453,7 +453,7 @@ def prueba_login():
        "un id vacio no deja la ruta a medias")
 
     # de la sesion por defecto no se puede echar a nadie desde aqui
-    falla(lambda: login_cli.salir(""), "terminal",
+    falla(lambda: login_cli.salir(""), "sesión principal",
           "cerrar la sesion por defecto se rechaza: es la misma con la que el "
           "usuario tiene su consola abierta")
 

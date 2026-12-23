@@ -13,10 +13,14 @@ CON QUE CONTEXTO CONTESTA, y por que asi
 ----------------------------------------
 Tres capas, de mas fija a mas viva:
 
-1. **La documentacion del producto**, entera y en el primer mensaje: CLAUDE.md,
-   README.md, docs/RETOMAR.md y docs/API.md. Son unas 45.000 letras y van una
-   sola vez por charla: los turnos siguientes REANUDAN la sesion del CLI
-   (`--resume`), que ya las tiene leidas.
+1. **Lo que necesita quien usa el Studio**, en el primer mensaje: el manual
+   entero (docs/MANUAL.md), la lista de guias de escritura y las ultimas
+   novedades (`LETRAS_NOVEDADES`). Unas 100.000 letras, una sola vez por
+   charla: los turnos siguientes REANUDAN la sesion del CLI (`--resume`), que
+   ya las tiene leidas. Hasta el 23-12-2026 iban tambien CLAUDE.md, README,
+   RETOMAR, la API y TODAS las novedades: 465.000 letras de cupo (o de dinero,
+   con clave de API) por charla, y un historico que le hacia explicar el
+   producto de antes. Todo eso lo busca con Grep cuando hace falta.
 2. **El codigo**, a demanda. El CLI corre con la carpeta del Estudio de trabajo
    y con Read, Grep y Glob permitidos, y nada mas: ni Bash, ni escribir, ni
    salir a internet. Asi «me ha dado este error» se resuelve buscando el texto
@@ -91,8 +95,11 @@ TIEMPO_MAX_S = 420
 
 #: Lo que se le da a leer en el primer turno, en este orden. Lo que no exista
 #: se salta sin avisar: un despliegue puede no llevar la carpeta docs/.
-DOCUMENTOS = ("CLAUDE.md", "README.md", "docs/MANUAL.md", "docs/NOVEDADES.md",
-              "docs/RETOMAR.md", "docs/API.md")
+DOCUMENTOS = ("docs/MANUAL.md", "docs/NOVEDADES.md")
+
+#: Cuanto de las novedades (de lo mas nuevo a lo mas antiguo) va en el primer
+#: mensaje. Lo anterior esta en los ficheros y se busca.
+LETRAS_NOVEDADES = 15_000
 
 #: Lo que puede hacer ademas de contestar: LEER el codigo, y las herramientas
 #: del Estudio (pasos/mcp_estudio.py): probar las claves, ver el estado, los
@@ -236,8 +243,10 @@ def sistema():
     """
     return (
         "Eres el asistente de CrearIA Studio (Automatizacion de contenido), un producto que convierte texto en "
-        "un video narrado en ocho pasos (ingesta, brief, guion, voz, revision de "
-        "audio, assets, callouts, render). Hablas con la persona que lo esta usando "
+        "un video narrado en seis pasos, los que se ven en la pantalla (Estilo, "
+        "Encargo, Guion, Voz, Imagenes y Video; por dentro, en los registros, se "
+        "llaman ingesta, brief, guion, voz, revision_audio, assets, callouts y "
+        "render: a la persona se le habla con los de la pantalla). Hablas con la persona que lo esta usando "
         "desde la propia pantalla del Estudio, y tu trabajo es resolver dudas y "
         "problemas: que significa un estado, por que un paso esta obsoleto o "
         "parado, que dice un error y que hacer con el, como conseguir o cambiar "
@@ -366,8 +375,25 @@ def documentos(raiz=None):
                 texto = _novedades.juntar(texto, [t for _n, t in _novedades.fragmentos(raiz)])
             except Exception:  # noqa: BLE001 -- sin la carpeta, el fichero de siempre
                 pass
+            if len(texto) > LETRAS_NOVEDADES:
+                texto = (texto[:LETRAS_NOVEDADES].rsplit("\n", 1)[0]
+                         + "\n(... lo anterior, en docs/novedades/ y docs/NOVEDADES.md)")
         salida.append((relativo, texto))
     return salida
+
+
+def lista_de_guias():
+    """Las guias de escritura, por su nombre y su sitio en la pantalla. El texto
+    de cada una (66.000 letras en total) lo lee en pasos/guias.py si hace falta."""
+    try:
+        try:
+            from . import guias as _guias  # noqa: PLC0415
+        except ImportError:  # con la carpeta pasos en sys.path
+            import guias as _guias  # noqa: PLC0415
+        return "\n".join(f"- {clave}: {g.get('titulo')} ({g.get('donde')})"
+                         for clave, g in _guias.GUIAS.items())
+    except Exception:  # noqa: BLE001 -- sin ellas tambien se contesta
+        return ""
 
 
 def _bloque(titulo, cuerpo):
@@ -381,11 +407,17 @@ def mensaje_de_arranque(foto, pregunta, raiz=None, historia=()):
     perdio la sesion del CLI. Vacia en una charla nueva.
     """
     partes = [
-        "Esto es todo lo que hay que saber del Estudio, tal como esta escrito en "
-        "su repositorio. Leelo entero antes de contestar; despues, en cada turno, "
-        "recibiras una foto del estado y una pregunta.\n"]
+        "Esto es lo que hay que saber del Estudio para ayudar a quien lo usa: el "
+        "manual, las ultimas novedades y las guias que hay. Leelo antes de "
+        "contestar; despues, en cada turno, recibiras una foto del estado y una "
+        "pregunta. Lo tecnico se busca con Grep y Read cuando haga falta: "
+        "CLAUDE.md, README.md, docs/API.md y el codigo. docs/RETOMAR.md y las "
+        "novedades viejas son HISTORICO: cuentan como era, no como es hoy.\n"]
     for nombre, texto in documentos(raiz):
         partes.append(_bloque(f"DOCUMENTO {nombre}", texto))
+    guias = lista_de_guias()
+    if guias:
+        partes.append(_bloque("GUIAS DE ESCRITURA (pasos/guias.py, leelas ahi)", guias))
     if historia:
         lineas = []
         for turno in list(historia)[-TURNOS_AL_REEMPEZAR:]:
@@ -627,11 +659,11 @@ class Charla:
         if len(pregunta) > MAX_PREGUNTA:
             raise ErrorAsistente(
                 f"la pregunta pasa de {MAX_PREGUNTA} caracteres; si es un log, "
-                f"pega solo el trozo donde esta el error")
+                f"pega solo el trozo donde está el error")
         with self._lock:
             if self.ocupada():
-                raise Ocupada("todavia esta contestando la anterior; espera "
-                              "o cancelala")
+                raise Ocupada("todavía estoy contestando la anterior; espera "
+                              "o cancélala")
             self.tocada = time.time()
             self.pid = str(pid or "")
             imagenes = [str(r) for r in (imagenes or ()) if r]

@@ -21,7 +21,35 @@
  * demas y se niegan si ya la usa otra.
  */
 const { hashPassword, verifyPassword, generatePassword } = require('../lib/auth');
+const fs = require('fs');
+const path = require('path');
+const Database = require('better-sqlite3');
+const config = require('../lib/config');
 const { stmt, db, limpiarBloqueo } = require('../lib/db');
+
+/** Cierra las sesiones abiertas de esa cuenta. Cambiar la contrasena es lo que
+ *  se hace cuando alguien mas la tiene: sin esto, quien ya habia entrado seguia
+ *  dentro. Las guarda better-sqlite3-session-store en sessions.db. */
+function cerrarSesiones(userId) {
+  const ruta = path.join(config.dataDir, 'sessions.db');
+  if (!fs.existsSync(ruta)) return 0;
+  const sesiones = new Database(ruta);
+  try {
+    sesiones.pragma('busy_timeout = 5000');
+    if (!sesiones.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'").get()) return 0;
+    let n = 0;
+    for (const fila of sesiones.prepare('SELECT sid, sess FROM sessions').all()) {
+      let suya = false;
+      try { suya = JSON.parse(fila.sess).userId === userId; } catch { /* no es una sesion legible */ }
+      if (suya) { sesiones.prepare('DELETE FROM sessions WHERE sid = ?').run(fila.sid); n += 1; }
+    }
+    return n;
+  } finally { sesiones.close(); }
+}
+
+function decirSesiones(n) {
+  if (n) console.log(`  ${n === 1 ? 'Se ha cerrado 1 sesion abierta' : `Se han cerrado ${n} sesiones abiertas`}: hay que volver a entrar.`);
+}
 
 function parseArgs(argv) {
   const flags = {};
@@ -113,8 +141,10 @@ async function main() {
       const { password, generated } = await contrasenaPedida(flags);
       await exigirUnica(password, user.id);
       stmt.updatePassword.run(await hashPassword(password), user.id);
+      const cerradas = cerrarSesiones(user.id);
 
       console.log(`\n  Contrasena actualizada para ${user.username}.`);
+      decirSesiones(cerradas);
       if (generated) console.log(`  Nueva contrasena: ${password}\n`);
       else console.log('');
       break;
@@ -131,6 +161,7 @@ async function main() {
       if (user) {
         stmt.updatePassword.run(hash, user.id);
         console.log(`\n  Contrasena puesta a la cuenta ${user.username}.`);
+        decirSesiones(cerrarSesiones(user.id));
       } else {
         stmt.insertUser.run({
           username: target, display_name: flags.name || null, email: flags.email || null,

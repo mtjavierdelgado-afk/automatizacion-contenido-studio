@@ -1859,7 +1859,7 @@ def prueba_exigir_estilo():
         p6_assets._exigir_estilo({"estilo": {"referencias": [aqui]}})
         ok(False, "tendria que haber levantado")
     except RuntimeError as fallo:
-        ok("guia escrita" in str(fallo), "y lo dice claro")
+        ok("guía escrita" in str(fallo), "y lo dice claro")
     try:
         p6_assets._exigir_estilo(
             {"estilo": {"referencias": [aqui], "guia": ESTILO_MONIGOTE["guia"]}})

@@ -620,7 +620,7 @@ def etiquetas_youtube(ajustes, palabra, tags, info=None):
 
 #: Dónde se pone lo que es del PROYECTO: el nombre de verdad de la pantalla
 #: (antes unos decían «Lo fijo → SEO» y otros «Cuentas y ajustes → SEO»).
-DONDE_SEO_PROYECTO = "Publicar → Cuentas y ajustes → SEO de este proyecto"
+DONDE_SEO_PROYECTO = "Publicar → Ajustes → SEO"
 
 
 def nota(red, textos_red, compuesto, ajustes, datos_video, info, palabra):

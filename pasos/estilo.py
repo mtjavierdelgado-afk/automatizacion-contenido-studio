@@ -429,7 +429,7 @@ def generar_guia(proyecto, rutas, modelo=None, esfuerzo=None, avisar=None,
     rutas = validar_seleccion(rutas)
     if len(rutas) < 3:
         raise ValueError("hacen falta al menos 3 fotogramas para escribir una "
-                         "guia de estilo: con menos se describe una escena, no "
+                         "guía de estilo: con menos se describe una escena, no "
                          "un estilo")
     # El escalon de ESTA fase, no el general del CLI. Llamada sin ajuste -- desde
     # un script, desde una prueba -- caia en el defecto global y escribia la guia
@@ -480,7 +480,7 @@ def generar_guia(proyecto, rutas, modelo=None, esfuerzo=None, avisar=None,
     datos = comun.extraer_json(texto, "la guia de estilo")
     guia = " ".join(str(datos.get("guia") or "").split())
     if not guia:
-        raise RuntimeError("el modelo no ha devuelto ninguna guia de estilo")
+        raise RuntimeError("el modelo no ha devuelto ninguna guía de estilo")
 
     estadisticas.anotar(PASO_GUIA, segundos, tamano=len(rutas), ajuste=ajuste,
                         proyecto=proyecto_id, unidades=len(rutas),
@@ -569,7 +569,7 @@ def validar_seleccion(rutas):
         else:
             faltan.append(ruta)
     if faltan:
-        raise ValueError("estas imagenes de estilo no existen en el disco del "
+        raise ValueError("estas imágenes de estilo no existen en el disco del "
                          "servidor: " + ", ".join(faltan[:5]))
     return limpias
 
@@ -702,9 +702,9 @@ def guia_de_descripcion(proyecto, descripcion, modelo=None, esfuerzo=None,
     rutas = [r for r in (rutas or []) if os.path.exists(r)]
     descripcion = " ".join(str(descripcion or "").split())
     if not rutas and len(descripcion) < 8:
-        raise ValueError("para escribir la guia hace falta material: adjunta "
-                         "alguna imagen, o describe el estilo grafico con algo "
-                         "mas de detalle (con dos palabras se lo inventa todo)")
+        raise ValueError("para escribir la guía hace falta material: adjunta "
+                         "alguna imagen, o describe el estilo gráfico con algo "
+                         "más de detalle (con dos palabras se lo inventa todo)")
 
     por_fase = cli_claude.por_defecto_de(PASO_GUIA)
     modelo = cli_claude.normalizar_modelo(modelo or por_fase["modelo"],
@@ -762,7 +762,7 @@ def guia_de_descripcion(proyecto, descripcion, modelo=None, esfuerzo=None,
     datos = comun.extraer_json(texto, "la guia de estilo")
     guia = " ".join(str(datos.get("guia") or "").split())
     if not guia:
-        raise RuntimeError("el modelo no ha devuelto ninguna guia de estilo")
+        raise RuntimeError("el modelo no ha devuelto ninguna guía de estilo")
 
     estadisticas.anotar(PASO_GUIA, segundos, tamano=len(rutas), ajuste=ajuste,
                         proyecto=proyecto_id, unidades=len(rutas),

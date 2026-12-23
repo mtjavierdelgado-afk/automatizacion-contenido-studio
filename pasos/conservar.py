@@ -544,7 +544,7 @@ def aplicar(estado, ficha, motivo="", quien="analisis"):
     """
     if not ficha.get("posible"):
         raise RuntimeError(ficha.get("por_que_no")
-                           or "no hay nada que conservar todavia")
+                           or "no hay nada que conservar todavía")
     hecho = {}
     for paso, reparto in (ficha.get("pasos") or {}).items():
         if paso == "voz":

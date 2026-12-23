@@ -96,6 +96,7 @@ De ahi las tres reglas que gobiernan ahora los reintentos:
      una apuesta se puede perder. Si el segundo vuelve peor que el primero, se
      entrega el primero y se dice.
 """
+import difflib
 import json
 import os
 import re
@@ -296,7 +297,7 @@ def _normalizar(params, estricto=True):
             opciones[clave] = int(opciones[clave])
         except (TypeError, ValueError):
             if estricto:
-                raise ValueError(f"{clave} tiene que ser un numero entero")
+                raise ValueError(f"{clave} tiene que ser un número entero")
             opciones[clave] = PARAMS_POR_DEFECTO[clave]
         if estricto and opciones[clave] < minimo:
             raise ValueError(f"{clave} tiene que ser al menos {minimo}")
@@ -309,7 +310,7 @@ def _normalizar(params, estricto=True):
         opciones["tiempo_max_s"] = int(opciones["tiempo_max_s"])
     except (TypeError, ValueError):
         if estricto:
-            raise ValueError("tiempo_max_s tiene que ser un numero entero")
+            raise ValueError("tiempo_max_s tiene que ser un número entero")
         opciones["tiempo_max_s"] = PARAMS_POR_DEFECTO["tiempo_max_s"]
     if estricto and 0 < opciones["tiempo_max_s"] < 30:
         raise ValueError("tiempo_max_s tiene que ser al menos 30 "
@@ -334,7 +335,7 @@ def _normalizar(params, estricto=True):
     estructura = str(opciones.get("estructura") or "").strip().lower()
     if estructura not in ESTRUCTURAS:
         if estricto:
-            raise ValueError("estructura: vacia (la de siempre) o «clase»")
+            raise ValueError("estructura: vacía (la de siempre) o «clase»")
         estructura = ""
     opciones["estructura"] = estructura
     opciones["variante_idioma"] = str(opciones.get("variante_idioma") or "").strip().lower()
@@ -1732,6 +1733,34 @@ def _problemas(bloques, palabras, brief, opciones, idioma):
     return motivos
 
 
+def _cambios_en_el_propio(original, final):
+    """Con «Esto YA es el guion», ¿ha cambiado el texto? -> aviso o "".
+
+    A Claude se le deja ajustarlo a la duracion (`REGLA_GUION_PROPIO`) y nadie
+    comparaba el resultado: el recorte se oia con la voz ya pagada. Las cifras
+    no cuentan, porque escribirlas con letras es lo que se le pide.
+    """
+    def fichas(texto):
+        return re.findall(r"[^\W\d_]+", str(texto or "").lower())
+
+    a, b = fichas(original), fichas(final)
+    if not a:
+        return ""
+    quitadas, puestas, trozos = 0, 0, []
+    for que, a1, a2, b1, b2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if que == "equal":
+            continue
+        quitadas, puestas = quitadas + a2 - a1, puestas + b2 - b1
+        if a2 - a1 >= 3:
+            trozos.append(" ".join(a[a1:a1 + 8]) + ("…" if a2 - a1 > 8 else ""))
+    # unas pocas palabras son cifras en letras o una errata corregida
+    if max(quitadas, puestas) <= max(6, len(a) * 0.08):
+        return ""
+    return (f"este guion era para respetarlo tal cual y ha cambiado: tenía {len(a)} palabras y ahora "
+            f"{len(b)}." + (f" Falta, por ejemplo, «{'», «'.join(trozos[:2])}»." if trozos else "")
+            + " Míralo antes de grabar la voz; si lo quieres entero, cambia la duración y vuelve a generarlo")
+
+
 def _avisos(bloques, palabras, brief, idioma):
     """Lo que hay que contarle al usuario aunque el guion se de por bueno."""
     _, minimo, maximo = _horquilla(brief, idioma)
@@ -1857,8 +1886,8 @@ def _pedir(instruccion, opciones, trabajo, avisar, tramo, mensaje, prevision,
                 if mejor is None:
                     raise
                 return mejor[0], mejor[1], intento, list(motivos_mejor) + [
-                    f"el intento {intento} devolvio algo ilegible ({fallo}); se "
-                    f"entrega el intento {mejor[2]}"]
+                    f"la respuesta {intento} de Claude no se pudo leer ({fallo}): se ha "
+                    f"dejado la versión {mejor[2]}"]
             correcciones = [f"la respuesta anterior no se pudo leer ({fallo}). "
                             "Devuelve solo el objeto JSON pedido."]
             previo = None
@@ -1871,9 +1900,9 @@ def _pedir(instruccion, opciones, trabajo, avisar, tramo, mensaje, prevision,
             pendientes = list(motivos_mejor)
             if mejor[2] != intento:
                 pendientes.append(
-                    f"se entrega el intento {mejor[2]} y no el {intento}: el "
-                    f"ultimo volvio con mas problemas ({len(motivos)} frente a "
-                    f"{len(motivos_mejor)})")
+                    f"Claude lo escribió {intento} veces y se ha dejado la versión {mejor[2]}: "
+                    + ("la última tenía más cosas que corregir"
+                       if len(motivos) > len(motivos_mejor) else "la última no la mejoraba"))
             return mejor[0], mejor[1], intento, pendientes
         correcciones = motivos
         previo = datos
@@ -1882,7 +1911,7 @@ def _pedir(instruccion, opciones, trabajo, avisar, tramo, mensaje, prevision,
     # es posible si alguien cambia la condicion de reintento, y entonces vale
     # mas devolver lo mejor que hubiera que reventar sin explicacion
     if mejor is None:
-        raise RuntimeError("el paso de guion no llego a obtener ninguna respuesta")
+        raise RuntimeError("el paso de guion no llegó a obtener ninguna respuesta")
     return mejor[0], mejor[1], posibles, list(motivos_mejor)
 
 
@@ -1955,8 +1984,8 @@ def _redactar(proyecto, params, avisar):
     transcript, metadatos, de_donde = fuentes.material_de(proyecto)
     if not transcript:
         raise RuntimeError(
-            "no hay material para el guion: el paso «Origen» no ha dejado "
-            "nada. Escribe o pega de que va este video y vuelve a lanzarlo")
+            "no hay material para el guion: escríbelo en el Encargo y "
+            "vuelve a intentarlo")
 
     # NO HAY «VIDEO DE ORIGEN» aparte del material: el material es uno y es el
     # que se escribio. `origen` se queda --el prompt tiene su seccion-- para el
@@ -2036,6 +2065,11 @@ def _redactar(proyecto, params, avisar):
                for b in bloques]
     avisos = list(_avisos(bloques, palabras, brief_doc, idioma))
     avisos.extend(pendientes)
+    if opciones.get("guion_propio"):
+        cambio = _cambios_en_el_propio(" ".join(t.get("texto", "") for t in transcript),
+                                       " ".join(marcas_tts.limpiar(b["texto"]) for b in bloques))
+        if cambio:
+            avisos.insert(0, cambio)
     tokens = comun.tokens_de_cli(sobre)
 
     avisar(0.96, "guardando el guion")

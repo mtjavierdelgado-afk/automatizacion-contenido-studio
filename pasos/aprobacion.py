@@ -193,7 +193,7 @@ def _publico(registro):
 
 # ------------------------------------------------------------- el dueño
 
-def crear(raiz, pid, dias=None, nota="", huella=""):
+def crear(raiz, pid, dias=None, nota="", huella="", fecha=""):
     """Un enlace nuevo para este vídeo (anula los anteriores del mismo vídeo).
     -> {"token": … (solo esta vez), "enlace": {…}}"""
     try:
@@ -202,6 +202,10 @@ def crear(raiz, pid, dias=None, nota="", huella=""):
         raise ErrorAprobacion("los días van en número, de 1 a 30") from None
     if not 1 <= dias <= DIAS_MAXIMO:
         raise ErrorAprobacion("un enlace dura de 1 a 30 días")
+    # la fecha elegida en «Cuándo» y aún sin programar: el cliente la ve
+    fecha = str(fecha or "")[:16]
+    if fecha and not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d", fecha):
+        raise ErrorAprobacion("la fecha va como 2026-10-17T19:00 (hora de Lima)")
     token = secrets.token_urlsafe(32)
     ahora = _ahora()
     registro = {
@@ -211,7 +215,7 @@ def crear(raiz, pid, dias=None, nota="", huella=""):
         "visto": False, "visto_al": "", "nota": str(nota or "")[:300], "historial": [],
         # el montaje que se le pide aprobar: si se vuelve a montar, lo aprobado
         # deja de valer (`espera_al_cliente` dice «cambiado»)
-        "huella": str(huella or ""), "huella_aprobada": "",
+        "huella": str(huella or ""), "huella_aprobada": "", "fecha": fecha,
     }
     with _LOCK:
         datos = _leer(raiz)

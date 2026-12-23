@@ -601,13 +601,13 @@ def prueba_fallos_cli():
     COLGADO = ProcesoFalso(al_comunicar=subprocess.TimeoutExpired("claude", 420))
 
     casos = [
-        (ProcesoFalso(1, b"", b"boom: modelo no disponible"), "codigo 1",
+        (ProcesoFalso(1, b"", b"boom: modelo no disponible"), "código 1",
          "el CLI devuelve codigo distinto de cero"),
-        (ProcesoFalso(0, b"no soy json"), "no devolvio json",
+        (ProcesoFalso(0, b"no soy json"), "no devolvió json",
          "el CLI escribe algo que no es JSON"),
         (ProcesoFalso(0, json.dumps({"is_error": True, "result": "sin credito"}).encode()),
-         "devolvio error", "el CLI marca is_error"),
-        (ProcesoFalso(0, sobre_cli("   ")), "respuesta vacia",
+         "devolvió error", "el CLI marca is_error"),
+        (ProcesoFalso(0, sobre_cli("   ")), "respuesta vacía",
          "el CLI contesta en blanco"),
         # El plazo NO se escribe a mano: se deriva del esfuerzo por defecto del
         # paso, asi que cambiar ese defecto no rompe la prueba (y si alguien lo
@@ -722,7 +722,7 @@ def prueba_reintento():
         igual(salidas["titulo"], "El bueno",
               "si el reintento vuelve peor, se entrega el intento anterior")
         igual(salidas["intentos"], 2, "sin mentir sobre cuantas llamadas se pagaron")
-        comprobar(any("se entrega el intento 1 y no el 2" in a
+        comprobar(any("se ha dejado la versión 1" in a
                       for a in salidas["avisos"]),
                   "y se dice cual se ha entregado")
 

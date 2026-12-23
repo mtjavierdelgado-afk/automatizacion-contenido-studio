@@ -34,6 +34,9 @@ MODELO_RESPALDO = "whisper-1"
 #: pesa ~1 MB, asi que esto solo para un error.
 MAX_BYTES = 25 * 1024 * 1024
 TIEMPO_S = 90
+#: Lo que cuesta un minuto con ese modelo, en dolares. Se puede corregir en
+#: tarifas.json (`openai.usd_por_minuto_dictado`) sin tocar el codigo.
+USD_POR_MINUTO = 0.003
 EXTENSIONES = {"audio/webm": ".webm", "audio/ogg": ".ogg", "audio/mp4": ".m4a",
                "audio/x-m4a": ".m4a", "audio/aac": ".m4a", "audio/mpeg": ".mp3",
                "audio/wav": ".wav", "audio/x-wav": ".wav", "video/webm": ".webm"}

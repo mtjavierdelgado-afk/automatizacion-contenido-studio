@@ -505,6 +505,9 @@ _CABECERAS = {
     "imágenes": "imagenes", "imagenes": "imagenes",
     # rama direccion-al-dia: imagenes sin personas (opcional)
     "personas": "personas",
+    "sin personas": "sin_personas_linea",
+    # cuanto se explica dibujando: la linea que ensena la guia «Diagramas»
+    "diagramas": "diagramas",
     # rama direccion-al-dia: el estilo con el que se hace (opcional)
     "estilo": "estilo_pedido",
     # rama cierre-studio: como se ordena lo que cuenta el guion (opcional)
@@ -516,7 +519,7 @@ def _limpia(linea):
     """La línea sin el adorno de markdown que a veces cuela un modelo."""
     linea = str(linea or "").rstrip()
     linea = re.sub(r"^\s{0,3}#{1,6}\s*", "", linea)
-    return linea.replace("**", "").replace("__", "").strip()
+    return linea.replace("**", "").replace("__", "").replace("：", ":").strip()
 
 
 def _sin_comillas(texto):
@@ -531,6 +534,9 @@ def segundos(texto):
     t = re.sub(r"\([^)]*\)", " ", str(texto or "")).strip().lower()
     if not t or "elij" in t or "encargo" in t or "elegir" in t or "…" in t:
         return None
+    horas = re.search(r"\b(\d+)\s*:\s*(\d{2})\s*:\s*(\d{2})\b", t)
+    if horas:
+        return (int(horas.group(1)) * 3600 + int(horas.group(2)) * 60 + int(horas.group(3))) or None
     m = re.search(r"(\d+)\s*:\s*(\d{1,2})\b", t)
     if m:
         total = int(m.group(1)) * 60 + int(m.group(2))
@@ -542,7 +548,14 @@ def segundos(texto):
         total += float(mm.group(1).replace(",", ".")) * 60
     if ss:
         total += float(ss.group(1).replace(",", "."))
-    if not mm and not ss:
+    elif mm:
+        # «1min30», «1 min 30»: los segundos sin su letra
+        sueltos = re.match(r"\s*(\d{1,2})\b", t[mm.end():])
+        total += int(sueltos.group(1)) if sueltos else 0
+    hh = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:h\b|horas?\b)", t)
+    if hh:
+        total += float(hh.group(1).replace(",", ".")) * 3600
+    if not mm and not ss and not hh:
         solo = re.fullmatch(r"\s*(\d+)\s*", t)
         if solo:
             total = int(solo.group(1))
@@ -563,10 +576,18 @@ def _nueva_escena(n, tiempo=""):
 
 #: «Visual (entra con «abre el menú»): …» (rama visual-anclado): esa imagen entra
 #: cuando la voz dice esas palabras. Las comillas pueden ser «», "" o “”.
-_RE_ENTRA_CON = re.compile(r"^Visual\s*\(\s*entra\s+con\s*:?\s*[«\"“]?(.*?)[»\"”]?\s*\)\s*:\s*(.*)$", re.I)
+_RE_ENTRA_CON = re.compile(r"^Visual(?:es)?\s*\d*\s*[(\[]\s*entra\s+(?:con|cuando)\s*:?\s*[«\"“]?(.*?)[»\"”]?\s*[)\]]\s*:\s*(.*)$", re.I)
+#: Lo mismo escrito al final de la línea: «Visual: un menú (entra con «abre»)».
+_RE_ENTRA_AL_FINAL = re.compile(r"^(.*?)\s*[(\[]\s*entra\s+(?:con|cuando)\s*:?\s*[«\"“]?([^)\]]*?)[»\"”]?\s*[)\]]\s*\.?$", re.I)
 
 
-_RE_ESCENA = re.compile(r"^ESCENA\s+(\d+)\s*(?:\((.*)\))?\s*[:.]?\s*(.*)$", re.I)
+_NUMEROS = {n: i + 1 for i, n in enumerate(
+    "uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis "
+    "diecisiete dieciocho diecinueve veinte".split())}
+_NUMEROS["dieciseis"] = 16
+_RE_ESCENA = re.compile(
+    r"^(ESCENA|ESC\.?)\s*(?:#|n[.º°]*\s*(?=\d))?\s*(\d+|" + "|".join(_NUMEROS) + r")(?!\w)\s*(?:[(\[]([^)\]]*)[)\]])?\s*(.*)$",
+    re.I)
 _RE_SECCION = re.compile(
     r"^(CIERRE DE MARCA|MARCA DEL CLIENTE|VERSIONES POR RED|PARA EL ENCARGO|ESPACIO FIJO|"
     r"ESTADOS DEL ESPACIO|AVISOS|(?-i:PORTADA)(?=\s*(?:\(.*\))?\s*:?\s*(?:(?i:texto|titular|t[ií]tulo|imagen|fondo|descripci[oó]n)\s*:.*)?$))\b\s*(.*)$",
@@ -579,6 +600,60 @@ _RE_ITEM_ENCARGO = re.compile(
     r"^[-•*]?\s*(Material|Indicaciones|Llamadas a la acci[oó]n|Duraci[oó]n)\s*:\s*(.*)$", re.I)
 
 
+# LO QUE NO SE ENTIENDE NO SE LEE EN VOZ ALTA (rama medios-motor, 23-12-2026).
+# «Música: suave» o «Nota: aquí mirar a cámara» debajo de «Voz:» se pegaban a la
+# locución, y con «Uso: exacto» iban camino de grabarse y pagarse. Ahora se
+# reconocen las formas corrientes de cada etiqueta, las acotaciones se quedan
+# fuera y todo lo que no se usa se dice, con su escena (`no_leido`).
+
+#: Lo que va delante de una etiqueta sin ser parte de ella: viñeta, emoji, «1. ».
+_RE_ADORNO = re.compile(r"^(?:[^\w«»\"“”'¿¡(\[…$€+]+|\d{1,2}\s*[.)]\s+)+")
+_RE_ETIQUETA = re.compile(
+    r"^(?P<nombre>Visual(?:es)?|Imagen|Voz en off|Voz|Voice over|Locuci[oó]n|Narraci[oó]n|Narradora?|"
+    r"Textos? en pantalla|Texto|R[oó]tulo|Estado|Marca)\s*\d*\s*(?:[(\[](?P<nota>[^)\]]*)[)\]])?\s*:\s*(?:\*\s+)?(?P<valor>.*)$", re.I)
+_ETIQUETAS = {"visual": "visual", "visuales": "visual", "imagen": "visual", "estado": "estado",
+              "marca": "marca", "texto": "texto en pantalla", "texto en pantalla": "texto en pantalla",
+              "textos en pantalla": "texto en pantalla", "rótulo": "texto en pantalla",
+              "rotulo": "texto en pantalla"}
+_ETIQUETAS_DE_SIEMPRE = ("visual", "voz", "texto en pantalla", "estado", "marca")
+#: Acotaciones de rodaje: nunca son locución. Las de cámara y luz, detrás de una
+#: «Visual:», sí dicen cómo es la imagen y se quedan con ella, como siempre.
+_DE_LA_IMAGEN = r"plano|c[aá]mara|encuadre|luz|iluminaci[oó]n|acci[oó]n|escenario|lugar|ambiente"
+_RE_ACOTACION = re.compile(
+    r"^(?:(?P<imagen>" + _DE_LA_IMAGEN + r")|m[uú]sica|sonidos?|audio|sfx|fx|efectos?(?: de sonido| sonoros?)?|"
+    r"notas?|transici[oó]n|tiempo|duraci[oó]n|movimiento|subt[ií]tulos?|personajes?|vestuario|hashtags?)"
+    r"\s*(?:[(\[][^)\]]*[)\]])?\s*:", re.I)
+_RE_ENTRE_PARENTESIS = re.compile(r"^(?:\([^)]*\)|\[[^\]]*\])[.]?$")
+
+
+def _escena_en(linea):
+    """«ESCENA 2 (5-10 s)», «ESC. 2», «Escena #2», «🎬 ESCENA DOS» -> (2, tiempo)
+    o None. En minúsculas y con una frase detrás es locución («Escena 3 de la
+    película»), no una escena nueva."""
+    m = _RE_ESCENA.match(_RE_ADORNO.sub("", linea))
+    if not m:
+        return None
+    if not m.group(1).startswith("ESC") and m.group(4)[:1].islower():
+        return None
+    numero = m.group(2).lower()
+    return (_NUMEROS.get(numero) or int(numero)), (m.group(3) or "").strip()
+
+
+def _seccion_en(linea):
+    """La sección que abre la línea, o None. «Avisos de lluvia…» o «Para el
+    encargo de mañana…», escritos en minúsculas y seguidos, son una frase."""
+    m = _RE_SECCION.match(linea)
+    if m and not m.group(1).isupper() and m.group(2)[:1].islower():
+        return None
+    return m
+
+
+def _comillas_abiertas(texto):
+    """¿Quedó una «Voz: «…» sin cerrar? Lo que sigue es la misma frase."""
+    t = str(texto or "")
+    return t.count("«") > t.count("»") or t.count("“") > t.count("”") or t.count('"') % 2 == 1
+
+
 def leer_guion(texto):
     """El texto de UN guion en el formato del anexo → sus partes.
 
@@ -589,11 +664,17 @@ def leer_guion(texto):
     g = {"codigo": "", "titulo": "", "cliente": "", "uso": "", "red": "", "formato": "",
          "duracion_s": None, "duracion_texto": "", "locucion": "", "objetivo": "", "cta": "",
          "tono": "", "escenas": [], "cierre": "", "marca": {"mostrar": "", "evitar": "", "otras": ""},
-         "versiones": "", "encargos": [], "avisos": [], "espacio_fijo": {}, "estados": {}, "portada": {}}
+         "versiones": "", "encargos": [], "avisos": [], "espacio_fijo": {}, "estados": {}, "portada": {},
+         # lo que no se ha entendido o no se usa: [{escena, linea, voz}]
+         "no_leido": []}
+
+    def no_leida(linea, voz=False):
+        g["no_leido"].append({"escena": escena["n"] if escena else 0, "linea": linea[:120],
+                              **({"voz": True} if voz else {})})
     i = 0
     while i < len(lineas) and not lineas[i]:
         i += 1
-    if i < len(lineas) and not _RE_ESCENA.match(lineas[i]) and not _es_cabecera(lineas[i]):
+    if i < len(lineas) and not _escena_en(lineas[i]) and not _es_cabecera(lineas[i]):
         primera = lineas[i]
         partes = re.split(r"\s+[—–]\s+", primera, maxsplit=1)
         if len(partes) != 2:
@@ -615,14 +696,14 @@ def leer_guion(texto):
     for linea in lineas[i:]:
         if not linea:
             continue
-        m = _RE_ESCENA.match(linea)
-        if m:
+        cual = _escena_en(linea)
+        if cual:
             seccion = "escena"
-            escena = _nueva_escena(int(m.group(1)), (m.group(2) or "").strip())
+            escena = _nueva_escena(*cual)
             g["escenas"].append(escena)
             clave_escena = ""
             continue
-        m = _RE_SECCION.match(linea)
+        m = _seccion_en(linea)
         if m:
             nombre = m.group(1).upper()
             resto = m.group(2).lstrip(":").strip()
@@ -666,29 +747,42 @@ def leer_guion(texto):
                 _imagenes(g, valor)
             elif clave == "personas":
                 _personas(g, valor)
+            elif clave == "sin_personas_linea":
+                # «Sin personas: sí» es «Personas: no» dicho al revés
+                dicho = re.sub(r"\(.*?\)", "", valor).strip(" .").lower()
+                _personas(g, {"si": "no", "sí": "no", "no": "si"}.get(dicho, valor))
+            elif clave == "diagramas":
+                _diagramas(g, valor)
             elif clave == "estilo_pedido":
                 _estilo_pedido(g, valor)
             elif clave == "estructura":
                 _estructura(g, valor)
             elif clave:
                 g[clave] = valor
+            elif not linea.startswith("(") and re.match(r"^[^\W\d_][^:]{0,40}:\s*\S", linea):
+                no_leida(linea)
             continue
         if seccion == "escena":
-            anclada = _RE_ENTRA_CON.match(linea)
+            en_la_voz = clave_escena == "voz"
+            dentro = en_la_voz and _comillas_abiertas(escena["voz"])
+            sin_adorno = _RE_ADORNO.sub("", linea)
+            anclada = _RE_ENTRA_CON.match(sin_adorno)
             if anclada:
                 # visual-anclado: la línea Visual con su «entra con»
                 escena["visual"].append(anclada.group(2).strip())
                 escena["entra_con"].append(" ".join(anclada.group(1).split()))
                 clave_escena = "visual"
                 continue
-            m = re.match(r"^(Visual|Voz|Texto en pantalla|Estado|Marca)\s*:\s*(.*)$", linea, re.I)
-            if m and m.group(1).lower() == "marca" and marca_de_escena(m.group(2)) is None:
+            m = _RE_ETIQUETA.match(sin_adorno)
+            if m and dentro and m.group("nombre").lower() not in _ETIQUETAS_DE_SIEMPRE:
+                m = None                       # entre comillas, «Imagen: …» es locución
+            if m and _ETIQUETAS.get(m.group("nombre").lower()) == "marca" and marca_de_escena(m.group("valor")) is None:
                 # «Marca: no mostrar el logo»: no es la cruz ni el check, es
                 # texto (la marca comercial, o la voz que sigue): como siempre
                 m = None
             if m:
-                clave_escena = m.group(1).lower()
-                valor = m.group(2).strip()
+                clave_escena = _ETIQUETAS.get(m.group("nombre").lower(), "voz")
+                valor = m.group("valor").strip()
                 if clave_escena == "estado":
                     # rama parrilla-estados: el estado del sitio en esta escena
                     escena["estado"] = _etiqueta_estado(valor)
@@ -698,18 +792,32 @@ def leer_guion(texto):
                     escena["marca"] = marca_de_escena(valor)
                     clave_escena = ""
                 elif clave_escena == "visual":
-                    escena["visual"].append(valor)
-                    escena.setdefault("entra_con", []).append("")
+                    if (m.group("nota") or "").strip():
+                        valor = f"{valor} ({m.group('nota').strip()})"      # «Visual (primer plano): …»
+                    al_final = _RE_ENTRA_AL_FINAL.match(valor)
+                    escena["visual"].append(al_final.group(1) if al_final else valor)
+                    escena["entra_con"].append(" ".join(al_final.group(2).split()) if al_final else "")
                 elif clave_escena == "voz":
                     escena["voz"] = (escena["voz"] + " " + valor).strip()
                 else:
                     escena["texto_pantalla"] = (escena["texto_pantalla"] + " " + valor).strip()
+            elif dentro:
+                # las comillas mandan: es la misma frase. Si parece una nota, se dice
+                if _RE_ACOTACION.match(sin_adorno):
+                    no_leida(linea, voz=True)
+                escena["voz"] = (escena["voz"] + " " + linea).strip()
+            elif _es_acotacion(sin_adorno, clave_escena, escena["voz"]):
+                no_leida(linea)
+            elif re.fullmatch(r"[\W_]+", linea):
+                continue                       # «---», «***»: una raya entre escenas
             elif clave_escena == "visual" and escena["visual"]:
                 escena["visual"][-1] = (escena["visual"][-1] + " " + linea).strip()
             elif clave_escena == "voz":
                 escena["voz"] = (escena["voz"] + " " + linea).strip()
             elif clave_escena == "texto en pantalla":
                 escena["texto_pantalla"] = (escena["texto_pantalla"] + " " + linea).strip()
+            else:
+                no_leida(linea)
             continue
         if seccion == "cierre":
             g["cierre"] = (g["cierre"] + " " + linea).strip()
@@ -801,6 +909,21 @@ def leer_guion(texto):
     g["estados"] = {k: _cambio_de_estado(v) for k, v in g["estados"].items()}
     g["portada"] = _portada(portada)
     return g
+
+
+def _es_acotacion(linea, clave, voz):
+    """¿Es una nota de rodaje y no parte de lo que se estaba leyendo?"""
+    m = _RE_ACOTACION.match(linea)
+    if m:
+        return not (clave == "visual" and m.group("imagen"))
+    if clave != "voz":
+        return False
+    if _RE_ENTRE_PARENTESIS.match(linea):
+        return True                            # «(pausa de 1 segundo)»
+    # con la voz ya cerrada entre comillas, otra «Palabra:» no es locución. Sin
+    # comillas no se sabe: «Uno: todo blanco» se lee en voz alta y se queda
+    return bool(voz.strip()) and voz.strip()[-1:] in "»”\"" \
+        and bool(re.match(r"^[^\W\d_][^:«\"“]{0,30}:\s*\S", linea))
 
 
 MAX_TEXTO_PORTADA = 80
@@ -976,6 +1099,26 @@ def _personas(g, valor):
                                "no lleven personas; se dejan como diga el estilo")
 
 
+def _diagramas(g, valor):
+    """«Diagramas: equilibrada» → g["diagramas"]. La plantilla sin rellenar no
+    elige nada y lo que no se entiende se avisa; sin la línea manda el estilo."""
+    try:
+        from . import diagramas                                   # noqa: PLC0415
+    except ImportError:                                           # pragma: no cover
+        import diagramas                                          # noqa: PLC0415
+    limpio = _sin_corchete_vacio(re.sub(r"\(.*?\)", "", str(valor or "")).strip()).strip(" .«»\"")
+    if not limpio or "|" in limpio or "…" in limpio:
+        return
+    try:
+        modo = diagramas.normalizar(limpio)
+    except ValueError:
+        g["diagramas_aviso"] = (f"«Diagramas: {limpio}» no se entiende: vale ninguna, solo_si_lo_pide, "
+                                "equilibrada o didactica; se usa lo del estilo")
+        return
+    if modo:
+        g["diagramas"] = modo
+
+
 def _estilo_pedido(g, valor):
     """«Estilo: Interiores de noche» → g["estilo_pedido"] (rama direccion-al-dia).
     Aqui solo se apunta el NOMBRE: los estilos viven en el servidor, y es
@@ -992,6 +1135,13 @@ def _falta_estructura(leido, texto):
             and bool(re.search(r"(?im)^\W*estructura(?: del guion)?\s*:", str(texto or ""))))
 
 
+def _leido_de_antes(g, leido):
+    """¿Se leyó antes de saber apartar las notas de la voz (23-12-2026)? Solo en
+    los que nadie ha usado: el material de un vídeo ya hecho no cambia, o el
+    piloto creería que se tocó su guion."""
+    return "no_leido" not in leido and (g.get("estado") or "pendiente") == "pendiente"
+
+
 def _estructura(g, valor):
     """«Estructura: clase» → g["estructura"] (rama cierre-studio, 22-12-2026).
     Solo «clase» elige algo: «relato», la plantilla sin rellenar o la linea
@@ -1006,7 +1156,7 @@ def _estructura(g, valor):
 
 
 def _cabecera(linea):
-    m = re.match(r"^([A-Za-zÁÉÍÓÚáéíóúñÑ /]+?)\s*:\s*(.*)$", linea)
+    m = re.match(r"^([A-Za-zÁÉÍÓÚáéíóúñÑ /]+?)\s*:\s*(.*)$", _RE_ADORNO.sub("", linea))
     if not m:
         return "", ""
     clave = _CABECERAS.get(m.group(1).strip().lower())
@@ -1116,6 +1266,77 @@ def _avisos_entra_con(escenas, uso, imagenes=""):
     return avisos
 
 
+def _es_hueco(texto):
+    """¿Es un hueco de la plantilla sin rellenar («[la del CTA]», «…»), o nada?
+    «[FALTA CTA]» también lo es: es no tenerlo. Un «No.» es texto."""
+    return bool(re.fullmatch(r"\s*(?:\[[^\]]*\]|[….\s]*)\s*[.]?\s*", _sin_comillas(texto)))
+
+
+def _sin_huecos(texto):
+    return "\n".join(x for x in str(texto or "").split("\n") if not _es_hueco(x)).strip()
+
+
+def _sin_lineas_en_hueco(escena):
+    """La escena sin las «Visual:» de la plantilla («[una imagen fija…]», «…»):
+    se dibujaría el corchete. Con la misma forma si no hay ninguna."""
+    lineas = list(escena.get("visual") or [])
+    if not any(_es_hueco(x) for x in lineas):
+        return escena
+    marcas = list(escena.get("entra_con") or []) + [""] * len(lineas)
+    quedan = [k for k, x in enumerate(lineas) if not _es_hueco(x)]
+    return dict(escena, visual=[lineas[k] for k in quedan], entra_con=[marcas[k] for k in quedan])
+
+
+def _citar(lineas, tope=3):
+    citas = [f"«{x['linea'][:60]}»" + (f" (escena {x['escena']})" if x.get("escena") else "")
+             for x in lineas[:tope]]
+    return ", ".join(citas) + (f" y {len(lineas) - tope} más" if len(lineas) > tope else "")
+
+
+def _avisos_de_lectura(g):
+    """Lo que el guion trae y el Studio no usa, con la línea y su escena."""
+    avisos, escenas = [], g.get("escenas") or []
+    fuera = [x for x in g.get("no_leido") or [] if not x.get("voz")]
+    de_escena = [x for x in fuera if x.get("escena")]
+    if de_escena:
+        avisos.append(f"no se leen en voz alta ni se usan, porque el Studio no las conoce: {_citar(de_escena)}. "
+                      "Si alguna es locución, ponla dentro de las comillas de «Voz:»")
+    arriba = [x for x in fuera if not x.get("escena")]
+    if arriba:
+        avisos.append(f"el Studio no conoce estas líneas de la cabecera y no las aplica: {_citar(arriba)}")
+    leidas = [x for x in g.get("no_leido") or [] if x.get("voz")]
+    if leidas:
+        avisos.append(f"esto parece una nota, pero está dentro de las comillas de «Voz:» y se leerá en voz "
+                      f"alta: {_citar(leidas)}")
+    mudas = [str(e.get("n")) for e in escenas if _es_hueco(e.get("voz"))]
+    if mudas and len(mudas) < len(escenas):
+        avisos.append(f"sin «Voz:» en la escena {', '.join(mudas[:8])}: nadie habla en ella")
+    if any(not _es_hueco(e.get("texto_pantalla")) for e in escenas):
+        avisos.append("«Texto en pantalla:» todavía no se pone solo: si lo quieres, añádelo al vídeo en "
+                      "«✨ Elementos de esta imagen»")
+    return avisos
+
+
+def _no_cabe(material, duracion):
+    """Con «Uso: exacto», si el texto no cuadra con la duración, el paso Guion lo
+    recorta o lo alarga: se dice antes. -> aviso o "" (margen: el del guion)."""
+    try:
+        from . import p2_brief                                    # noqa: PLC0415
+    except ImportError:                                           # pragma: no cover
+        import p2_brief                                           # noqa: PLC0415
+    palabras = len(str(material or "").split())
+    if not palabras or not duracion:
+        return ""
+    h = p2_brief.horquilla_de(duracion, "es")
+    if h["palabras_minimo"] <= palabras <= h["palabras_maximo"]:
+        return ""
+    # 10 s es lo mínimo que admite un vídeo
+    real = max(10, int(round(duracion * palabras / max(1, h["presupuesto_palabras"]))))
+    return (f"la voz tiene {palabras} palabras, unos {real} s, y pides {int(duracion)} s: aunque sea «exacto», "
+            f"el Studio la {'recortará' if palabras > h['palabras_maximo'] else 'alargará'} para que cuadre. "
+            f"Pon «Duración: {real} s» si la quieres tal cual")
+
+
 def encargo_de(guion, indice=0):
     """Lo que se pone en «Un vídeo nuevo»: {nombre, material, indicaciones, cta,
     duracion_objetivo_s, formato, guion_propio, espacio_fijo, avisos}.
@@ -1136,17 +1357,21 @@ def encargo_de(guion, indice=0):
         if material:
             avisos.append("el guion no trae «PARA EL ENCARGO»: el material es la voz de sus escenas")
     material = _sin_comillas(material) if "\n" not in material else material
+    # la voz de la plantilla sin rellenar («[lo que se oye]», «…») no es material
+    material = _sin_huecos(material)
     if not material:
         avisos.append("no hay material: ni «PARA EL ENCARGO» ni voz en las escenas")
-    indicaciones = str(enc.get("indicaciones") or "").strip()
+    # LOS HUECOS DE LA PLANTILLA no son texto: «[la del CTA]» llegaba al Encargo
+    # como si fuera la llamada, tapaba la de «CTA:» y el piloto no lo frenaba
+    indicaciones = _sin_huecos(enc.get("indicaciones"))
     if not indicaciones:
         partes = []
-        if g.get("tono"):
+        if not _es_hueco(g.get("tono")):
             partes.append(f"Tono: {g['tono']}")
-        if g.get("objetivo"):
+        if not _es_hueco(g.get("objetivo")):
             partes.append(f"Objetivo: {g['objetivo']}")
         indicaciones = "\n".join(partes)
-    llamadas = str(enc.get("llamadas") or g.get("cta") or "").strip()
+    llamadas = _sin_huecos(enc.get("llamadas")) or _sin_huecos(g.get("cta"))
     falta_cta = (not llamadas) or "FALTA CTA" in llamadas.upper()
     if falta_cta:
         avisos.append("falta la llamada a la acción ([FALTA CTA])")
@@ -1155,7 +1380,13 @@ def encargo_de(guion, indice=0):
     if not uso:
         avisos.append("el guion no dice si es «exacto» o «adaptar»: se trata como «adaptar»")
     exacto = uso == "exacto"
+    avisos.extend(_avisos_de_lectura(g))
     duracion = enc.get("duracion_s") or g.get("duracion_s")
+    # recortar pierde palabras tuyas: aviso (el piloto lo deja «a revisar»).
+    # Alargar no pierde nada: una nota, y el piloto termina como siempre
+    no_cabe = _no_cabe(material, duracion) if exacto else ""
+    if "recortará" in no_cabe:
+        avisos.append(no_cabe)
     if not duracion:
         avisos.append("sin duración: elígela en el Encargo")
     formato = enc.get("formato") or g.get("formato") or ""
@@ -1168,7 +1399,7 @@ def encargo_de(guion, indice=0):
                "cta_final": {"puesto": True, "texto": llamadas[:600]}}
     if g.get("avisos"):
         avisos.append(f"el guion trae {len(g['avisos'])} aviso(s) ⚠: míralos antes")
-    nombre = " — ".join(x for x in (g.get("codigo"), g.get("titulo")) if x) or "Vídeo de la Parrilla"
+    nombre = " — ".join(x for x in (g.get("codigo"), g.get("titulo")) if x and not _es_hueco(x)) or "Vídeo de la Parrilla"
     extra = {}
     if g.get("tipo_relato"):
         # como se cuenta en imágenes (rama tipo-de-relato); solo si la línea está
@@ -1187,6 +1418,11 @@ def encargo_de(guion, indice=0):
         extra["sin_personas"] = True
     if g.get("personas_aviso"):
         avisos.append(g["personas_aviso"])
+    # cuanto se explica dibujando; solo si la linea «Diagramas:» lo dice
+    if g.get("diagramas"):
+        extra["diagramas"] = g["diagramas"]
+    if g.get("diagramas_aviso"):
+        avisos.append(g["diagramas_aviso"])
     # la estructura del guion (rama cierre-studio): la misma condicion que
     # `app._clase_aplica`; donde no haria nada, se dice en vez de callarlo
     if g.get("estructura") == "clase":
@@ -1199,13 +1435,25 @@ def encargo_de(guion, indice=0):
             extra["estructura"] = "clase"
     if g.get("estructura_aviso"):
         avisos.append(g["estructura_aviso"])
+    escenas = [_sin_lineas_en_hueco(e) for e in g.get("escenas") or []]
     visuales = [dict({"voz": _sin_comillas(e.get("voz")), "visual": list(e.get("visual") or [])},
                      **({"estado": e["estado"]} if e.get("estado") else {}),
                      # la cruz o el check de la escena (rama parrilla-marca)
                      **({"marca": e["marca"]} if e.get("marca") in ("si", "no") else {}),
                      # desde qué palabras de la voz entra cada línea (rama visual-anclado)
                      **({"entra_con": list(e["entra_con"])} if any(e.get("entra_con") or []) else {}))
-                for e in g.get("escenas") or [] if e.get("visual")]
+                for e in escenas if e.get("visual")]
+    if g.get("imagenes") == "guion":
+        vistas = {}
+        for e in escenas:
+            for linea in e.get("visual") or []:
+                vistas.setdefault((" ".join(linea.lower().split()).strip(" ."), e.get("estado") or ""),
+                                  []).append(str(e.get("n")))
+        gemelas = [(k[0], v) for k, v in vistas.items() if len(v) > 1]
+        if gemelas:
+            avisos.append("la misma línea «Visual:» está repetida (" + "; ".join(
+                f"escenas {' y '.join(v)}: «{t[:50]}»" for t, v in gemelas[:3])
+                + "): saldrían dos imágenes iguales. Cambia una, por ejemplo con otro encuadre")
     avisos.extend(_avisos_entra_con(g.get("escenas") or [], uso, g.get("imagenes") or ""))
     # LOS ESTADOS DEL ESPACIO (rama parrilla-estados, 03-11): viajan con las
     # lineas «Visual:» y, en un espacio que cambia, mandan sobre los que deduce
@@ -1242,17 +1490,25 @@ def encargo_de(guion, indice=0):
                       "imágenes siguen el guion (elige «Lo que dice el guion» en el Encargo)")
     if any(e.get("marca") and not e.get("visual") for e in g.get("escenas") or []):
         avisos.append("una escena trae «Marca:» sin líneas «Visual:»: esa marca no sale")
+    # NOTAS, no avisos: lo que siempre se dice y no es ningún problema. El
+    # formato obliga a escribir «Visual:», así que como aviso salía en todos los
+    # guiones y enseñaba a no leer ninguno (medios-motor, 23-12-2026)
+    notas = [no_cabe] if no_cabe and "recortará" not in no_cabe else []
+    if g.get("escenas"):
+        n, con_voz = len(g["escenas"]), sum(not _es_hueco(e.get("voz")) for e in g["escenas"])
+        notas.append(f"He leído {n} escena{'s' if n != 1 else ''}: {con_voz} con «Voz:» y "
+                     f"{len(visuales)} con «Visual:»")
     if visuales:
         extra["visuales"] = visuales
         if g.get("imagenes") != "guion":
-            avisos.append("el guion trae líneas «Visual:», pero las imágenes dibujarán lo que "
-                          "dice la voz: elige «Lo que dice el guion» en el Encargo para usarlas")
+            notas.append("Las imágenes dibujarán lo que dice la voz. Para que sigan las líneas «Visual:», "
+                         "elige «Lo que dice el guion» en el Encargo o escribe «Imágenes: guion» en el guion")
     return {**extra, "nombre": nombre[:60], "material": material, "indicaciones": indicaciones,
             "llamadas": llamadas, "cta": cta, "duracion_objetivo_s": int(duracion) if duracion else None,
             "formato": formato, "guion_propio": exacto, "uso": uso or "adaptar",
             # todo el vídeo en un mismo sitio ({} si el guion no lo fija)
             "espacio_fijo": dict(g.get("espacio_fijo") or {}),
-            "avisos": avisos}
+            "avisos": avisos, "notas": notas}
 
 
 def cambiar_cabecera(texto, clave, valor):
@@ -1264,7 +1520,7 @@ def cambiar_cabecera(texto, clave, valor):
     etiqueta = nombres[clave]
     lineas = str(texto or "").split("\n")
     fin_cabecera = next((i for i, x in enumerate(lineas)
-                         if _RE_ESCENA.match(_limpia(x)) or _RE_SECCION.match(_limpia(x))), len(lineas))
+                         if _escena_en(_limpia(x)) or _seccion_en(_limpia(x))), len(lineas))
     hecho = False
     for i in range(min(fin_cabecera, len(lineas))):
         c, _v = _cabecera(_limpia(lineas[i]))
@@ -1516,7 +1772,7 @@ def leer(raiz, cid, gid):
     if any("marca" not in e for e in leido.get("escenas") or []) or (
             "estilo_pedido" not in leido
             and re.search(r"(?im)^\W*estilo\s*:", str(g.get("texto") or ""))) \
-            or _falta_estructura(leido, g.get("texto")):
+            or _falta_estructura(leido, g.get("texto")) or _leido_de_antes(g, leido):
         # leído antes de la rama parrilla-marca (una «Marca:» se habría perdido)
         # o de direccion-al-dia (un «Estilo:» se habría perdido)
         leido = leer_guion(g.get("texto"))
@@ -1527,7 +1783,7 @@ def leer(raiz, cid, gid):
 
 
 def crear_matriz(raiz, cid, nombre, origen=None):
-    nombre = " ".join(str(nombre or "").split())[:120] or f"Matriz del {ahora()[:10]}"
+    nombre = " ".join(str(nombre or "").split())[:120] or f"Guiones del {ahora()[:10]}"
     with _lock(_cid(cid)):
         datos = _leer(raiz, cid)
         m = {"id": "m" + uuid.uuid4().hex[:8], "nombre": nombre, "creada": ahora(),
@@ -1559,7 +1815,7 @@ def _matriz_destino(datos, mid, nombre, origen):
     if mid:
         return _matriz(datos, mid)
     m = {"id": "m" + uuid.uuid4().hex[:8],
-         "nombre": " ".join(str(nombre or "").split())[:120] or f"Matriz del {ahora()[:10]}",
+         "nombre": " ".join(str(nombre or "").split())[:120] or f"Guiones del {ahora()[:10]}",
          "creada": ahora(), "origen": origen or {}, "guiones": []}
     datos["matrices"].append(m)
     return m
@@ -1694,9 +1950,13 @@ def pasar_al_encargo(raiz, cid, gid, indice=0, estilo=""):
         leido = g.get("leido") or leer_guion(g.get("texto"))
         if "espacio_fijo" not in leido or "estados" not in leido or "portada" not in leido \
                 or any("marca" not in e for e in leido.get("escenas") or []) \
-                or _falta_estructura(leido, g.get("texto")):
+                or _falta_estructura(leido, g.get("texto")) or _leido_de_antes(g, leido):
             # leído antes de que existiera ESPACIO FIJO: se lee otra vez
             leido = leer_guion(g.get("texto"))
+            if g.get("estado", "pendiente") == "pendiente":
+                # lo que se usa es lo que queda: al pasar a «usado» ya no se
+                # relee, y otro material parecería un guion cambiado
+                g["leido"] = leido
         n = len(leido.get("encargos") or [])
         try:
             indice = int(indice or 0)

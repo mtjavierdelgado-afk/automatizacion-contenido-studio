@@ -505,17 +505,17 @@ def guardar(peticion):
         raise ErrorReceta("se esperaba un objeto con la receta")
     pestana = str(peticion.get("pestana") or "").strip()
     if pestana not in PESTANAS:
-        raise ErrorReceta(f"pestana desconocida: {pestana!r}. Son "
+        raise ErrorReceta(f"pestaña desconocida: {pestana!r}. Son "
                           + ", ".join(PESTANAS))
     nombre = str(peticion.get("nombre") or "").strip()
     if not nombre:
-        raise ErrorReceta("una receta sin nombre no se puede elegir despues")
+        raise ErrorReceta("una receta sin nombre no se puede elegir después")
 
     validas = {t["id"] for t in tareas_de(pestana)}
     tareas = {}
     for tid, puesta in (peticion.get("tareas") or {}).items():
         if tid not in validas:
-            raise ErrorReceta(f"la tarea '{tid}' no es de la pestana {pestana}")
+            raise ErrorReceta(f"la tarea '{tid}' no es de la pestaña {pestana}")
         tareas[tid] = bool(puesta)
     # Lo no opcional va siempre, se diga lo que se diga: una receta que se salta
     # 'generar los planos' no es una receta de video. Y lo que no venga se
@@ -633,7 +633,7 @@ def resolver(pestana, rid=None, tareas=None):
     base = (obtener(rid) if rid else None) or receta_puesta(pestana) \
         or de_fabrica(pestana)
     if base.get("pestana") and base["pestana"] != pestana:
-        raise ErrorReceta(f"la receta '{base['id']}' es de la pestana "
+        raise ErrorReceta(f"la receta '{base['id']}' es de la pestaña "
                           f"'{base['pestana']}', no de '{pestana}'")
     puestas = dict(base.get("tareas") or {})
     for tid, valor in (tareas or {}).items():

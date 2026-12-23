@@ -247,6 +247,30 @@ def limite_de(texto):
     return None
 
 
+def sin_saldo_de(texto):
+    """El mensaje si la CLAVE DE API se quedo sin saldo; si no, None. Con
+    suscripcion no sale nunca; con `claude-modo` el CLI dice «Credit balance is
+    too low», y llegaba a la pantalla como un error cualquiera (22-12-2026)."""
+    plano = str(texto or "").strip()
+    return plano if "credit balance" in plano.lower() else None
+
+
+def _sin_cupo(texto, para):
+    """La `LimiteAgotado` que toca si el CLI dice que no le queda cupo o saldo. -> o None"""
+    saldo = sin_saldo_de(texto)
+    if saldo:
+        fallo = LimiteAgotado(
+            f"la clave de API de Claude se ha quedado sin saldo y no se puede hacer {para}: "
+            f"recárgala en la web de Anthropic o vuelve a tu suscripción ({saldo[:200]})")
+        fallo.sin_saldo = True
+        return fallo
+    limite = limite_de(texto)
+    if limite:
+        return LimiteAgotado(f"se ha agotado el cupo de la suscripción de Claude y no se "
+                             f"puede hacer {para}: {limite}")
+    return None
+
+
 def modelo_valido(valor):
     """True si el CLI va a entender ese modelo."""
     texto = str(valor or "").strip().lower()
@@ -726,8 +750,8 @@ def construir_orden(modelo=MODELO_POR_DEFECTO, esfuerzo=ESFUERZO_POR_DEFECTO,
     fuentes que quiso abrir, SIETE bloqueadas.
     """
     if sistema is not None and ("\n" in sistema or "\r" in sistema):
-        raise ValueError("el prompt de sistema tiene que caber en una sola linea: "
-                         "en Windows un salto de linea parte la orden de claude.cmd")
+        raise ValueError("el prompt de sistema tiene que caber en una sola línea: "
+                         "en Windows un salto de línea parte la orden de claude.cmd")
     orden = [localizar(), "-p",
              "--model", normalizar_modelo(modelo),
              "--effort", normalizar_esfuerzo(esfuerzo),
@@ -894,7 +918,7 @@ def _subir_cancelacion(avance, para):
     relanzar = getattr(avance, "relanzar_cancelacion", None)
     if callable(relanzar):
         relanzar(para)
-    raise RuntimeError(f"{para} se cancelo mientras esperaba al CLI de claude")
+    raise RuntimeError(f"{para} se canceló mientras esperaba al CLI de claude")
 
 
 # ---------------------------------------------------- arrancar de uno en uno
@@ -1049,32 +1073,28 @@ def _una_pasada_cruda(instruccion, modelo, esfuerzo, cwd, tiempo_max_s, base_tie
             motivo = str(json.loads(salida).get("result") or "").strip()
         except (ValueError, AttributeError):
             motivo = ""
-        limite = limite_de(motivo)
-        if limite:
-            raise LimiteAgotado(
-                f"se ha agotado el cupo de la suscripcion de Claude y no se "
-                f"puede hacer {para}: {limite}")
+        limite = _sin_cupo(motivo, para)
+        if limite is not None:
+            raise limite
         raise RuntimeError(
-            f"el CLI de claude fallo (codigo {proceso.returncode}) despues de "
+            f"el CLI de claude falló (código {proceso.returncode}) después de "
             f"{int(segundos)} s: {(motivo or error or salida)[:600] or 'sin mensaje'}")
     try:
         sobre = json.loads(salida)
     except ValueError as fallo:
         raise RuntimeError(
-            f"el CLI de claude no devolvio JSON: {salida[:600] or '(vacio)'}") from fallo
+            f"el CLI de claude no devolvió JSON: {salida[:600] or '(vacío)'}") from fallo
     if not isinstance(sobre, dict):
         raise RuntimeError(f"respuesta inesperada del CLI de claude: {salida[:600]}")
     if sobre.get("is_error"):
-        limite = limite_de(sobre.get("result"))
-        if limite:
-            raise LimiteAgotado(
-                f"se ha agotado el cupo de la suscripcion de Claude y no se "
-                f"puede hacer {para}: {limite}")
+        limite = _sin_cupo(sobre.get("result"), para)
+        if limite is not None:
+            raise limite
         raise RuntimeError(
-            f"el CLI de claude devolvio error: {str(sobre.get('result'))[:600]}")
+            f"el CLI de claude devolvió error: {str(sobre.get('result'))[:600]}")
     texto = sobre.get("result")
     if not isinstance(texto, str) or not texto.strip():
-        raise RuntimeError("el CLI de claude devolvio una respuesta vacia")
+        raise RuntimeError("el CLI de claude devolvió una respuesta vacía")
 
     # El sobre del CLI no dice con que esfuerzo se le hablo, y el esfuerzo es la
     # variable que mas mueve el tiempo: si no se estampa aqui, el medidor de
@@ -1083,7 +1103,23 @@ def _una_pasada_cruda(instruccion, modelo, esfuerzo, cwd, tiempo_max_s, base_tie
                         "segundos": round(segundos, 2), "tiempo_max_s": techo,
                         "cuenta": (cuenta or {}).get("etiqueta") or "principal"}
     sobre.setdefault("model", modelo)
+    # CON CLAVE DE API LO QUE DICE EL CLI SE PAGA (A2 del 22-12-2026): se marca
+    # aqui, que es quien sabe con que cuenta se hablo, y `coste` lo suma
+    if _por_uso(cuenta):
+        sobre["_pago_por_uso"] = True
     return texto, sobre
+
+
+def _por_uso(cuenta):
+    """¿Esta cuenta va con clave de API? (`consumo_claude.pago_por_uso`). Nunca lanza."""
+    try:
+        try:
+            from . import consumo_claude                  # noqa: PLC0415
+        except ImportError:                               # pasos/ suelto en sys.path
+            import consumo_claude                         # noqa: PLC0415
+        return bool(consumo_claude.pago_por_uso(cuenta))
+    except Exception:                                     # noqa: BLE001
+        return False
 
 
 # =========================================================================
@@ -1163,7 +1199,7 @@ def escribiendo(instruccion, modelo=MODELO_POR_DEFECTO,
     for imprescindible in ("Write", "Edit", "Read"):
         if imprescindible in vetadas:
             raise ValueError(
-                f"'{imprescindible}' no se puede vetar aqui: es como el agente "
+                f"'{imprescindible}' no se puede vetar aquí: es como el agente "
                 f"entrega la respuesta (ver cli_claude.escribiendo)")
     extra = ["--no-session-persistence"]
     for ruta in dict.fromkeys(str(c) for c in (carpetas or ()) if c):

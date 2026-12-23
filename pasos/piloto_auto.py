@@ -631,14 +631,14 @@ def razones_antes_de_gastar(hechos):
                              "cambia el estilo del guion o muévelo a este proyecto"))
     if not h.get("clave_upload", True):
         salida.append(_razon("clave", "falta la clave de Upload-Post",
-                             "ponla en Configuración → Claves"))
+                             "ponla en Configuración → Publicar en redes"))
     elif not h.get("perfil", True):
         salida.append(_razon("perfil", "este proyecto no tiene perfil de Upload-Post",
-                             "ponlo en Publicar → Cuentas y ajustes"))
+                             "ponlo en Publicar → Ajustes → Conexión"))
     sin = h.get("redes_sin_cuenta") or []
     if sin:
         salida.append(_razon("cuentas", f"{', '.join(sin)} no tiene cuenta conectada",
-                             "conéctala en Publicar → Cuentas y ajustes y pulsa «Ver cuentas»"))
+                             "conéctala en Publicar → Ajustes → Conexión y pulsa «Ver cuentas»"))
     freno = h.get("freno") or {}
     if freno and int(freno.get("pendientes") or 0) >= int(freno.get("max") or 1):
         salida.append(_razon("freno", f"ya hay {freno['pendientes']} vídeos sin publicar "
@@ -660,6 +660,11 @@ def revisar_bloquea(lineas):
             if isinstance(l, dict) and l.get("tipo") not in TIPOS_INFO]
 
 
+#: Los avisos llegan por Telegram con un enlace a la página del móvil, que NO
+#: tiene estos dos botones para un vídeo parado: se dice dónde están (A15).
+BOTON_DEL_PILOTO = "en el Studio, en Automatizar → Parrilla (panel «Piloto automático»),"
+
+
 def razones_durante(ficha):
     """Grupo B: lo que pasó mientras se hacía el vídeo (paradas, fallos y lo
     apuntado en «Para revisar»)."""
@@ -669,20 +674,20 @@ def razones_durante(ficha):
     if estado == "parado":
         if tipo == "tope":
             salida.append(_razon("tope", "costaría más que tu tope de $ por vídeo",
-                                 "mira el coste y pulsa «Seguir igualmente», o quítalo"))
+                                 f"mira el coste y, {BOTON_DEL_PILOTO} pulsa «Seguir igualmente» o quítalo"))
         elif tipo == "interruptor":
             salida.append(_razon("imagenes", "el revisor dejó demasiadas imágenes marcadas",
-                                 "míralas en el Studio y pulsa «Seguir igualmente»"))
+                                 f"míralas y, {BOTON_DEL_PILOTO} pulsa «Seguir igualmente»"))
         else:
             salida.append(_razon("parado", (ficha.get("porque") or ficha.get("mensaje")
-                                            or "se detuvo"), "míralo en el Studio"))
+                                            or "se detuvo"), "míralo en el Studio, en Automatizar → Parrilla"))
     elif estado == "error":
         salida.append(_razon("error", ficha.get("porque") or ficha.get("mensaje") or "falló",
-                             "pulsa «Reintentar» (sigue donde iba, sin volver a pagar lo hecho)"))
+                             f"{BOTON_DEL_PILOTO} pulsa «Reintentar» (sigue donde iba, sin volver a pagar lo hecho)"))
     elif estado == "interrumpido":
         salida.append(_razon("interrumpido",
                              "se reinició el Studio (por ejemplo, al actualizar) mientras se hacía",
-                             "pulsa «Reintentar»: sigue donde iba"))
+                             f"{BOTON_DEL_PILOTO} pulsa «Reintentar»: sigue donde iba"))
     elif estado in ("listo", "revisar"):
         for linea in revisar_bloquea(ficha.get("revisar"))[:5]:
             salida.append(_razon("revisar", linea.get("que") or "algo que revisar",
@@ -721,14 +726,14 @@ def razones_antes_de_publicar(hechos):
                                         "sus cuentas", "muévelo de vuelta o publícalo a mano"))
     if not h.get("clave_upload", True):
         salida.append(_razon("clave", "falta la clave de Upload-Post",
-                             "ponla en Configuración → Claves"))
+                             "ponla en Configuración → Publicar en redes"))
     elif not h.get("perfil", True):
         salida.append(_razon("perfil", "este proyecto no tiene perfil de Upload-Post",
-                             "ponlo en Publicar → Cuentas y ajustes"))
+                             "ponlo en Publicar → Ajustes → Conexión"))
     if h.get("redes_sin_cuenta"):
         salida.append(_razon("cuentas", ", ".join(h["redes_sin_cuenta"])
                              + " no tiene cuenta conectada",
-                             "conéctala en Publicar → Cuentas y ajustes"))
+                             "conéctala en Publicar → Ajustes → Conexión"))
     return salida
 
 

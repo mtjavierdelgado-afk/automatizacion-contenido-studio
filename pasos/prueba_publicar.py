@@ -2753,7 +2753,7 @@ def prueba_notas_19oct():
     ok({"hashtags", "hashtags_vacios", "hashtags_repetidos", "hashtag_local", "primera_linea"} <= set(ids),
        "y los demás puntos también llevan el suyo")
     ok(all("Lo fijo" not in x["texto"] for x in n["puntos"])
-       and "Cuentas y ajustes → SEO de este proyecto" in ids["ubicacion"]["texto"]
+       and "Publicar → Ajustes → SEO" in ids["ubicacion"]["texto"]
        and "Investigar búsquedas" in ids["palabra"]["texto"],
        "dónde se pone la ubicación y la palabra clave, con el nombre real de la pantalla")
     con = S.nota("youtube", dict(textos, titulo="Fiesta"), {}, P.AJUSTES_DEFECTO, {}, INFO, "consolas en Lima")

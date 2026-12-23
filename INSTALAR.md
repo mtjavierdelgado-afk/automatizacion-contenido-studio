@@ -160,7 +160,7 @@ claves**: viven aparte del programa, precisamente para esto.
 |---|---|
 | `asvs estado` | cómo está todo |
 | `asvs registro` | lo último que ha dicho el estudio (para buscar un fallo) |
-| `asvs reiniciar` | apagar y encender |
+| `asvs reiniciar` | apagar y encender (si hay una tanda en marcha avisa y no la corta; `--forzar` para hacerlo) |
 | `asvs actualizar` | traer la última versión |
 | `estudio-clave` | ver la contraseña de acceso |
 | `estudio-clave --nueva` | cambiarla |

@@ -77,7 +77,7 @@ INTENTOS_POR_PLANO = 2
 TIEMPO_BASE_S = 420
 
 TIPOS = ("regla", "guion", "equipo", "congruencia", "personas", "manos",
-         "orientacion", "estilo", "texto", "artefacto")
+         "orientacion", "estilo", "texto", "artefacto", "repetida")
 
 #: El hueco de las reglas del estilo en la instruccion, cuando el estilo las
 #: tiene (pasos/reglas_estilo.py). Sin reglas el hueco queda vacio.
@@ -142,6 +142,10 @@ QUE BUSCAR, y en este orden:
     foto, dibujo en vez de foto o al reves).
   - texto: letras, logos o marcas que nadie pidio, o texto ilegible.
   - artefacto: objetos fundidos, duplicados o que no se entienden.
+  - repetida: es casi la misma imagen que la de al lado (mismo encuadre, misma
+    accion, mismos objetos) y parece que el video se ha parado. Gravedad
+    "media" como mucho. NO lo es en los planos «EDITADO DESDE LA IMAGEN BASE»:
+    esos comparten sitio y camara a proposito.
 
 NO MARQUES lo que no se veria en un movil a tamano normal, ni gustos: solo lo
 que alguien que conoce el guion y la marca notaria al verlo. Una imagen que
@@ -222,17 +226,63 @@ def huella(ruta):
     return valor
 
 
-def sin_revisar(proyecto, imagenes, forzar=False):
+def _texto_revisado(escena):
+    """La huella de lo que la imagen tiene que contar: su frase y su linea."""
+    escena = escena or {}
+    visual = (escena.get("linea_gv") or {}).get("visual") or ""
+    return hashlib.sha1((_texto(escena.get("narracion"), 5000) + "\n"
+                         + _texto(visual, 5000)).encode("utf-8")).hexdigest()[:16]
+
+
+def sin_revisar(proyecto, imagenes, forzar=False, plan=None):
     """Los planos cuya imagen de ahora no se ha revisado. -> [plano]
 
-    `imagenes` es {plano: ruta absoluta del PNG activo}, en orden de video."""
+    `imagenes` es {plano: ruta absoluta del PNG activo}, en orden de video. Con
+    `plan`, tambien los que cambiaron de frase o de linea «Visual:» desde que se
+    miraron (23-12-2026): la imagen es la misma, pero ya no tiene que contar lo
+    mismo. Lo revisado antes de apuntar el texto se da por bueno."""
     revisadas = leer_estado(proyecto)["revisadas"]
+    textos = {str(e.get("id")): _texto_revisado(e) for e in (plan or {}).get("escenas") or []}
     salida = []
     for plano, ruta in imagenes.items():
         if not os.path.isfile(ruta):
             continue
         if forzar or (revisadas.get(plano) or {}).get("huella") != huella(ruta):
             salida.append(plano)
+        elif plano in textos and (revisadas.get(plano) or {}).get("texto", textos[plano]) != textos[plano]:
+            salida.append(plano)
+    return salida
+
+
+#: Cuantos de los 64 puntos pueden cambiar entre dos imagenes vecinas para que
+#: se le avise al agente de que se parecen mucho. Se comparan SIN IA.
+PARECIDO_MAXIMO = 6
+
+
+def _puntos(ruta):
+    """64 bits de como se reparte la luz en la imagen, o None si no se lee."""
+    try:
+        from PIL import Image                               # noqa: PLC0415
+        with Image.open(ruta) as imagen:
+            datos = list(imagen.convert("L").resize((9, 8)).getdata())
+        return [datos[f * 9 + c] > datos[f * 9 + c + 1] for f in range(8) for c in range(8)]
+    except Exception:                                        # noqa: BLE001
+        return None
+
+
+def parecidas(plan, imagenes):
+    """{plano: el de justo antes} de los que casi repiten la imagen anterior.
+
+    Fuera los que comparten imagen a proposito: los editados desde una misma
+    imagen base. Gratis: ni una llamada ni un token."""
+    salida, antes, luz = {}, None, None
+    for escena in (plan or {}).get("escenas") or []:
+        sid = str(escena.get("id"))
+        ahora = _puntos(imagenes[sid]) if sid in imagenes else None
+        if (ahora and luz and not (escena.get("editar_base") and antes.get("editar_base"))
+                and sum(a != b for a, b in zip(ahora, luz)) <= PARECIDO_MAXIMO):
+            salida[sid] = str(antes.get("id"))
+        antes, luz = escena, ahora
     return salida
 
 
@@ -266,7 +316,7 @@ def _bloques_por_id(plan):
             for b in (plan.get("bloques") or []) if isinstance(b, dict)}
 
 
-def _planos_legibles(proyecto, escenas, imagenes, bloques):
+def _planos_legibles(proyecto, escenas, imagenes, bloques, iguales=None):
     lineas = []
     for escena in escenas:
         sid = str(escena.get("id"))
@@ -298,7 +348,10 @@ def _planos_legibles(proyecto, escenas, imagenes, bloques):
             + (f"\n    GUION VISUAL: lo que tiene que verse es «{_texto((escena.get('linea_gv') or {}).get('visual'), 500)}». "
                f"Juzga la imagen contra ESTA linea, NO contra la voz: en este video la voz va "
                f"por su lado y no es un problema de \"guion\" que la imagen no la ilustre"
-               if escena.get("linea_gv") else ""))
+               if escena.get("linea_gv") else "")
+            # comparadas sin IA (`parecidas`): el agente decide si se repite
+            + (f"\n    OJO: se parece mucho a {iguales[sid]}, la de justo antes; mira si es \"repetida\""
+               if sid in (iguales or {}) else ""))
     return "\n".join(lineas)
 
 
@@ -412,8 +465,13 @@ def _limpiar(crudo, validos):
         return sid, {"veredicto": "bien", "problemas": problemas}
     gravedad = str(crudo.get("gravedad") or "").strip().lower()
     alcance = str(crudo.get("alcance") or "").strip().lower()
+    gravedad = gravedad if gravedad in GRAVEDADES else "media"
+    if gravedad == "alta" and problemas and all(p["tipo"] == "repetida" for p in problemas):
+        # una vecina parecida no contradice nada: en modo autonomo no se paga
+        # sola, se queda como nota para que la persona decida
+        gravedad = "media"
     return sid, {"veredicto": "corregir",
-                 "gravedad": gravedad if gravedad in GRAVEDADES else "media",
+                 "gravedad": gravedad,
                  "problemas": problemas, "nota": nota,
                  "alcance": alcance if alcance in repaso.ALCANCES else "retoque"}
 
@@ -490,6 +548,8 @@ def revisar(proyecto, plan, imagenes, planos, estilo=None, encargo="",
     estilo = estilo if isinstance(estilo, dict) else {}
     salida, fallos = {}, []
     frases = _frases(estilo, plan, guia, encargo)
+    iguales = parecidas(plan, imagenes)
+    textos = {str(e.get("id")): _texto_revisado(e) for e in escenas}
     tandas = [escenas[i:i + POR_LLAMADA] for i in range(0, len(escenas), POR_LLAMADA)]
     for n, tanda in enumerate(tandas):
         ids = [str(e.get("id")) for e in tanda]
@@ -506,7 +566,7 @@ def revisar(proyecto, plan, imagenes, planos, estilo=None, encargo="",
                            if reglas_estilo else ""),
             referencia=(_referencia_base(proyecto, tanda, bases)
                         + _referencia_de(proyecto, plan, ids[0], imagenes, bloques, frases)),
-            planos=_planos_legibles(proyecto, tanda, imagenes, bloques),
+            planos=_planos_legibles(proyecto, tanda, imagenes, bloques, iguales),
             tipos=" | ".join(TIPOS),
             f_equipo=frases["equipo"], f_congruencia=frases["congruencia"],
             f_manos=frases["manos"], f_orientacion=frases["orientacion"])
@@ -554,6 +614,7 @@ def revisar(proyecto, plan, imagenes, planos, estilo=None, encargo="",
             sid, ficha = _limpiar(cruda, set(ids))
             if sid and sid not in salida:
                 ficha["huella"] = huella(imagenes[sid])
+                ficha["texto"] = textos[sid]
                 salida[sid] = ficha
         # LAS QUE SE CALLO se dicen: si no, «Última revisión: 3 imágenes» en un
         # grupo de 7 no explicaba por que las otras cuatro seguian sin mirar
@@ -622,7 +683,8 @@ def apuntar(proyecto, plan, veredictos):
                 except KeyError:
                     pass
             estado["revisadas"][plano] = {
-                "huella": ficha.get("huella", ""), "veredicto": ficha["veredicto"],
+                "huella": ficha.get("huella", ""),
+                **({"texto": ficha["texto"]} if ficha.get("texto") else {}), "veredicto": ficha["veredicto"],
                 "gravedad": ficha.get("gravedad", ""),
                 "problemas": ficha.get("problemas") or [],
                 "fecha": time.strftime("%Y-%m-%dT%H:%M:%S")}

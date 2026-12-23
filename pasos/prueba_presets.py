@@ -103,7 +103,7 @@ def prueba_claves_cerradas():
     revienta(lambda: presets.guardar("guion", "", {"idioma_salida": "es"}),
              "nombre", "un preset sin nombre se rechaza")
     revienta(lambda: presets.guardar("guion", "x", {}),
-             "vacio", "un preset que no fija nada se rechaza")
+             "vacío", "un preset que no fija nada se rechaza")
     revienta(lambda: presets.guardar("canal", "x", {"guion": {"lo_que_sea": 1}}),
              "no sabe guardar",
              "un canal valida cada bloque con las reglas de SU tipo")
@@ -174,7 +174,7 @@ def prueba_estilo():
                                      {"referencias": ["C:\\no\\existe\\1.png",
                                                       "C:\\no\\existe\\2.png",
                                                       "C:\\no\\existe\\3.png"]}),
-             "no estan en el disco", "fotogramas que no existen se rechazan al guardar")
+             "no están en el disco", "fotogramas que no existen se rechazan al guardar")
     return ficha
 
 
@@ -329,7 +329,7 @@ def prueba_papelera(ficha):
        "y se puede devolver")
 
     revienta(lambda: presets.borrar(ficha["id"], confirmar=True),
-             "apartalo primero",
+             "apártalo primero",
              "un preset vivo no se puede borrar de golpe: hay que apartarlo antes")
 
     presets.apartar(ficha["id"])
@@ -337,7 +337,7 @@ def prueba_papelera(ficha):
     igual(salida["borrado"], ficha["id"], "y desde la papelera si se borra")
     ok(not os.path.exists(presets.carpeta_de(ficha["id"])),
        "el borrado definitivo se lleva tambien su carpeta del banco")
-    revienta(lambda: presets.leer(ficha["id"]), "no hay ningun preset",
+    revienta(lambda: presets.leer(ficha["id"]), "no hay ningún preset",
              "y ya no existe en ningun sitio")
 
 
@@ -385,7 +385,7 @@ def prueba_renombrar(ficha):
              "necesita un nombre",
              "un nombre en blanco se rechaza: es lo unico que se ve fuera")
     revienta(lambda: presets.renombrar("noexiste", nombre="x"),
-             "no hay ningun preset",
+             "no hay ningún preset",
              "y un id inventado tambien")
     igual(len(presets.listar()["presets"]["guion"]), 1,
           "renombrar no duplica")

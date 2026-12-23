@@ -326,9 +326,8 @@ def _fusionar(actual, peticion):
             raise ErrorClaves("'openai' tiene que ser una lista de cuentas")
         if len(crudas) > MAX_OPENAI:
             raise ErrorClaves(
-                "aqui va UNA clave de OpenAI. Si tienes varias cuentas, "
-                "elige con cual generar: repartir entre ellas convertia una "
-                "clave mal puesta en «va mas lento» en vez de en un error")
+                "aquí va una sola clave de OpenAI: si tienes varias cuentas, "
+                "elige una")
         cuentas = []
         for cruda in crudas:
             if not isinstance(cruda, dict):
@@ -344,7 +343,7 @@ def _fusionar(actual, peticion):
                 clave = anterior["clave"]
             if not clave:
                 raise ErrorClaves("una cuenta de OpenAI sin clave no sirve de "
-                                  "nada: escribela o quita la cuenta")
+                                  "nada: escríbela o quita la cuenta")
             _validar_clave_openai(clave)
             cuentas.append({
                 "id": cid or _nuevo_id(cuentas),
@@ -438,8 +437,8 @@ def _cuentas_cli_pedidas(crudo, actuales):
                           "cuentas, o un objeto {cuentas: [...]}")
     if len(crudas) > MAX_CLI:
         raise ErrorClaves(f"como mucho {MAX_CLI} cuentas del CLI: la cadena se "
-                          f"recorre en serie cuando falla, y cada cuenta de mas "
-                          f"es una espera mas antes de rendirse")
+                          f"recorre en serie cuando falla, y cada cuenta de más "
+                          f"es una espera más antes de rendirse")
     por_id = {c["id"]: c for c in actuales}
     cuentas = []
     for cruda in crudas:
@@ -463,7 +462,7 @@ def _revisar_cuentas_cli(cuentas):
     vistos, carpetas = set(), {}
     for cuenta in cuentas:
         if cuenta["id"] in vistos:
-            raise ErrorClaves(f"la cuenta '{cuenta['id']}' esta dos veces en la "
+            raise ErrorClaves(f"la cuenta '{cuenta['id']}' está dos veces en la "
                               f"lista")
         vistos.add(cuenta["id"])
         carpeta = cuenta["config_dir"]
@@ -472,15 +471,15 @@ def _revisar_cuentas_cli(cuentas):
         if not os.path.isdir(carpeta):
             raise ErrorClaves(
                 f"la carpeta de la cuenta '{cuenta['etiqueta'] or cuenta['id']}' "
-                f"no existe: {carpeta}. Es una carpeta de sesion del CLI: la "
+                f"no existe: {carpeta}. Es una carpeta de sesión del CLI: la "
                 f"crea el Estudio al entrar con esa cuenta.")
         llave = os.path.normcase(os.path.abspath(carpeta))
         if llave in carpetas:
             raise ErrorClaves(
                 f"'{cuenta['etiqueta'] or cuenta['id']}' y "
-                f"'{carpetas[llave]}' usan la MISMA carpeta de sesion: "
+                f"'{carpetas[llave]}' usan la MISMA carpeta de sesión: "
                 f"entonces no son dos cuentas, son la misma, y la segunda "
-                f"fallaria por lo mismo que la primera")
+                f"fallaría por lo mismo que la primera")
         carpetas[llave] = cuenta["etiqueta"] or cuenta["id"]
 
 
@@ -498,9 +497,9 @@ def _sin_repetidas(cuentas):
         if cuenta["clave"] in vistas:
             otra = vistas[cuenta["clave"]]
             raise ErrorClaves(
-                f"la misma clave esta puesta dos veces ({otra or 'sin etiqueta'}"
+                f"la misma clave está puesta dos veces ({otra or 'sin etiqueta'}"
                 f" y {cuenta['etiqueta'] or 'sin etiqueta'}). Repartir entre dos "
-                f"copias de la misma cuenta no dobla el ritmo: el limite es del "
+                f"copias de la misma cuenta no dobla el ritmo: el límite es del "
                 f"servidor de OpenAI, no de la clave.")
         vistas[cuenta["clave"]] = cuenta["etiqueta"]
 

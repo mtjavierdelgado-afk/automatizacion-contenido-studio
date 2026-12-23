@@ -208,17 +208,16 @@ def salir(carpeta):
     """
     if not str(carpeta or "").strip():
         raise ErrorLogin(
-            "esta cuenta usa la sesion por defecto del CLI, que es la misma con "
-            "la que tienes tu consola abierta. Salir de ahi desde aqui te "
-            "echaria tambien de tu terminal: entra con esta cuenta y el Estudio "
-            "le dara su propia carpeta, y entonces ya se podra cerrar.")
+            "esta cuenta usa la sesión principal del servidor y no se puede "
+            "cerrar desde aquí. Entra con ella en Configuración y tendrá la suya, "
+            "que sí se puede cerrar.")
     orden = [_ejecutable(), "auth", "logout"]
     entorno = cli_claude.entorno({"config_dir": carpeta})
     try:
         proceso = subprocess.run(orden, capture_output=True, timeout=60,
                                  env=entorno, **cli_claude.SIN_VENTANA)
     except (OSError, subprocess.TimeoutExpired) as fallo:
-        raise ErrorLogin(f"no se ha podido cerrar la sesion: {fallo}") from fallo
+        raise ErrorLogin(f"no se ha podido cerrar la sesión: {fallo}") from fallo
     salida = ((proceso.stdout or b"") + (proceso.stderr or b"")).decode(
         "utf-8", errors="replace").strip()
     return proceso.returncode == 0, salida
@@ -316,11 +315,11 @@ class Intento:
     def pegar(self, codigo):
         codigo = str(codigo or "").strip()
         if not codigo:
-            raise ErrorLogin("pega el codigo que te ha dado la pagina")
+            raise ErrorLogin("pega el código que te ha dado la página")
         with self._lock:
             if self.estado not in ("enlace", "probando"):
                 raise ErrorLogin(
-                    f"este intento ya no espera un codigo (esta en "
+                    f"este intento ya no espera un código (está en "
                     f"'{self.estado}'). Vuelve a darle a Entrar.")
             self.estado = "probando"
         if self.proceso is None or self.proceso.poll() is not None:
@@ -444,7 +443,7 @@ def pegar(cuenta_id, codigo):
         _barrer()
         intento = _INTENTOS.get(cuenta_id)
     if intento is None:
-        raise ErrorLogin("no hay ningun intento de acceso abierto para esta "
+        raise ErrorLogin("no hay ningún intento de acceso abierto para esta "
                          "cuenta. Dale a Entrar primero.")
     return intento.pegar(codigo)
 

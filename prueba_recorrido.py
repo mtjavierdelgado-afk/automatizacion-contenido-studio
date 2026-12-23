@@ -159,6 +159,16 @@ def parar(proceso):
             proceso.kill()
 
 
+def como_dinero(usd):
+    """Una cantidad como la escribe la pantalla (`usdCorto`): «0,28 $»."""
+    n = float(usd or 0)
+    if not n:
+        return "0 $"
+    if 0 < n < 0.001:
+        return "menos de 0,001 $"
+    return (f"{n:.3f}" if abs(n) < 0.1 else f"{n:.2f}").replace(".", ",") + " $"
+
+
 class Api:
     def __init__(self, base):
         self.base = base
@@ -1169,8 +1179,8 @@ def rehacer_y_verlo_en_el_video(navegador, datos):
     pg.p.wait_for_timeout(1500)
     ok(pg.visible(".caja-aviso", "ANTES de tus últimos cambios"),
        "el Vídeo dice que su MP4 es de antes de las imágenes rehechas (sin recargar)")
-    ok(pg.visible(".barra-accion .estado", "Vídeo obsoleto"), "con su «Vídeo obsoleto» en la barra")
-    ok(pg.visible(".paso-carril", "Vídeo obsoleto"), "y en el carril")
+    ok(pg.visible(".barra-accion .estado", "Vídeo por actualizar"), "con su «Vídeo por actualizar» en la barra")
+    ok(pg.visible(".paso-carril", "Vídeo por actualizar"), "y en el carril")
     src_video = pg.p.locator("video").first.get_attribute("src") or ""
     boton = pg.p.locator(".barra-accion button").filter(has_text="Montar el vídeo").first
     ok(boton.is_enabled(), "y «Montar el vídeo» se puede pulsar")
@@ -2878,7 +2888,7 @@ def ortografia_de_los_subtitulos(navegador, datos):
        f"aplicarlas no toca ni la voz ni las imágenes ({estados}; antes, voz {estado_voz})")
     ok(pg.esperar(".caja-aviso", "ANTES de tus últimos cambios", 15),
        "y el Vídeo dice que hay que volver a montarlo")
-    ok("No se dibuja ninguna imagen" in pg.p.locator(".caja-aviso").filter(
+    ok("con las imágenes que ya tienes: es gratis" in pg.p.locator(".caja-aviso").filter(
         has_text="ANTES de tus").first.inner_text(), "sin dibujar ninguna imagen")
     # se monta por la API (el botón depende de lo que hayan dejado otros escenarios)
     r, d = api.post(f"/api/proyectos/{pid}/generar", {"tanda": "render", "modo": "pendientes"})
@@ -3035,7 +3045,7 @@ def ortografia_por_palabra_entera(navegador, datos):
     pg.js(f"""ORTOGRAFIA_VIVA.set(claveOrtografia('{pid}', 'subtitulos'),
       {{ estado: 'listo', revisados: 10, sin_revisar: 3, propuestas: [] }}); pintarLight();""")
     texto = pg.p.locator(".panel-ortografia").last.inner_text()
-    ok("3 texto(s) se han quedado sin revisar" in texto and "Sin faltas en 7 textos" in texto,
+    ok("3 textos se han quedado sin revisar" in texto and "Sin faltas en 7 textos" in texto,
        f"los textos sin revisar se dicen y no cuentan como revisados ({texto[:220]!r})")
     # la respuesta rota en todas las tandas: el titular es para la persona
     pg.js(f"""ORTOGRAFIA_VIVA.set(claveOrtografia('{pid}', 'subtitulos'), {{ estado: 'error',
@@ -3143,7 +3153,7 @@ def coste_en_detalle(navegador, datos):
                   "Música", "Efectos", "Su estilo"):
         ok(parte in texto, f"con «{parte}»")
     _r, total = api.get(f"/api/proyectos/{pid}/coste")
-    ok(f"{float(total.get('total_usd') or 0):.2f}" in texto or f"{float(total.get('total_usd') or 0):.3f}" in texto,
+    ok(como_dinero(total.get("total_usd")) in texto,
        f"y el mismo total que la cabecera ({total.get('total_usd')})")
     pg.captura("21_coste_del_video", entera=False)
     pg.p.keyboard.press("Escape")
@@ -3384,7 +3394,7 @@ def musica_efectos_y_subtitulos_en_el_video(navegador, datos):
     ok(_version_de(datos, "render", "").get("activa") != render_antes,
        "y el MP4 se ha vuelto a montar")
     pg.p.wait_for_timeout(1500)
-    ok(pg.esperar(".ajustes-en-video .fila-ajuste-cab", "−4 dB", 15),
+    ok(pg.esperar(".ajustes-en-video .fila-ajuste-cab", "−4 · más bajo", 15),
        "y la fila de la música dice el ajuste (−4 dB)")
     # se deja como estaba para quien venga detrás
     api.put(f"/api/proyectos/{pid}/sonido", {"musica_db": 0, "remontar": True})
@@ -3399,7 +3409,8 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
     han quedado viejas y un ajuste del montaje cambiado, «Montar el vídeo con 1
     cambio · gratis» del Encargo lanzaba la tanda del vídeo, que las redibuja
     y se paga, sin preguntar. Ahora aplica (`POST /montaje/aplicar`, ni una
-    imagen) y montar con las imágenes viejas es otro botón con su precio, que
+    imagen). Y desde el 23-12-2026 montar es gratis SIEMPRE con las imágenes
+    que hay: redibujar las viejas es un botón de su aviso, con su precio, que
     pregunta antes. Aquí no se lanza nada de verdad: las dos peticiones se
     cortan y el plan de la tanda dice que hay 3 imágenes por dibujar."""
     pid, api = datos["video"], datos["api"]
@@ -3410,8 +3421,12 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
     pedidas = []
     falso = {"animo": ""}
     plan_viejo = {"tareas": 3, "segundos": 120, "coste": {
-        "imagenes": 3, "imagenes_por_generar": 3, "imagenes_hechas": 0,
-        "usd_por_generar": 0.25, "usd_total": 0.25}}
+        "imagenes": 0, "imagenes_por_generar": 0, "imagenes_hechas": 0, "faltan": 0,
+        "usd_por_generar": 0, "usd_total": 0,
+        "viejas": {"imagenes": 3, "usd": 0.25, "planos": [
+            {"id": "S001", "motivo": "la voz dice ahora otra frase", "nota": False},
+            {"id": "S002", "motivo": "la voz dice ahora otra frase", "nota": False},
+            {"id": "S003", "motivo": "tiene una nota sin aplicar", "nota": True}]}}}
 
     def al_pedir(ruta):
         req = ruta.request
@@ -3459,11 +3474,15 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
         pg.js("await refrescarPlanLight('render', true); repintarBarra();")
         pg.p.wait_for_timeout(600)
         ok(pg.visible(".barra-accion button", "Montar el vídeo con 1 cambio · gratis")
-           and pg.visible(".barra-accion button", "Montar el vídeo · ≈ 0.25 $"),
-           "en Vídeo: aplicar los cambios (gratis) y, aparte, montar con las imágenes viejas con su precio")
+           and not pg.visible(".barra-accion button", "≈"),
+           "en Vídeo, la barra solo ofrece montar los cambios, gratis")
+        ok(pg.visible(".imagenes-viejas", "No tienes que hacer nada")
+           and pg.visible(".imagenes-viejas", "S001, S002")
+           and pg.visible(".imagenes-viejas button", "Darlas por buenas"),
+           "las imágenes viejas van en su aviso: cuáles, por qué, que no hace falta nada y «Darlas por buenas»")
         pg.aceptar = False
         antes = len(pg.dialogos)
-        pg.pulsar(".barra-accion button", "Montar el vídeo · ≈")
+        pg.pulsar(".imagenes-viejas button", "Redibujarlas y montar · ≈ 0,25 $")
         pg.p.wait_for_timeout(1500)
         ok(len(pg.dialogos) > antes and "3 imágenes" in pg.dialogos[-1],
            f"el de pago pregunta antes, con cuántas imágenes y su precio ({pg.dialogos[antes:]})")
@@ -3471,8 +3490,8 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
            f"y diciendo que no, no lanza nada ({pedidas})")
         pg.aceptar = True
         # (6) SIN MP4 Y CON SOLO EL ÁNIMO PEDIDO: el botón monta el VÍDEO, con
-        # el ánimo dentro (antes montaba la música y ahí se quedaba), y como
-        # hay imágenes viejas, pregunta antes
+        # el ánimo dentro (antes montaba la música y ahí se quedaba), gratis
+        # con las imágenes que hay y sin preguntar
         _r, hechos = api.get(f"/api/trabajos?proyecto={pid}")
         falso["animo"] = next((t.get("id") for t in hechos.get("trabajos") or []
                                if t.get("estado") == "listo"), "")
@@ -3482,15 +3501,15 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
               " v.fichas.render = Object.assign({}, v.fichas.render, { salidas: {} });"
               " v.vista = 'video'; pintarLight(); await refrescarPlanLight('render', true); repintarBarra();")
         pg.p.wait_for_timeout(800)
-        ok(pg.visible(".barra-accion button", "Montar el vídeo · ≈ 0.25 $")
+        ok(pg.visible(".barra-accion button", "Montar el vídeo · gratis")
            and not pg.visible(".barra-accion button", "Montar el vídeo con"),
-           "sin MP4 y con el ánimo pedido, la barra ofrece montar el vídeo, con su precio")
+           "sin MP4 y con el ánimo pedido, la barra ofrece montar el vídeo, gratis")
         antes = len(pg.dialogos)
-        pg.pulsar(".barra-accion button", "Montar el vídeo · ≈")
+        pg.pulsar(".barra-accion button", "Montar el vídeo · gratis")
         pg.p.wait_for_timeout(4000)
-        ok(len(pg.dialogos) > antes, "pregunta antes (hay imágenes viejas que dibujar)")
+        ok(len(pg.dialogos) == antes, "no pregunta nada: no paga nada")
         ok(any("/musica/animo" in u for u, _d in pedidas)
-           and any("/generar" in u and '"render"' in d for u, d in pedidas),
+           and any("/generar" in u and '"render"' in d and "sin_dibujar" in d for u, d in pedidas),
            f"y monta la música con el ánimo y DESPUÉS el vídeo ({[u.rsplit('/', 2)[-2:] for u, _d in pedidas]})")
         # el 409 de mentira de arriba se apunta en la consola como cualquier
         # tanda que no se puede lanzar: ese no es un fallo de la pantalla
@@ -3638,14 +3657,14 @@ def regrabar_un_tramo_dice_la_verdad(navegador, datos):
         texto_otra = boton_otra.inner_text() if boton_otra.count() else ""
         ok("y 1 más con cambios" in texto_pedida and "$" not in texto_pedida,
            f"el botón de un tramo dice que se graba con el otro pendiente, sin precio inventado ({texto_pedida!r})")
-        ok(texto_otra.startswith("Regrabar este tramo") and "0.050 $" in texto_otra and "más" not in texto_otra,
+        ok(texto_otra.startswith("Regrabar este tramo") and "0,050 $" in texto_otra and "más" not in texto_otra,
            f"el del tramo pendiente lleva el precio del servidor ({texto_otra!r})")
         pg.aceptar = False
         antes = len(pg.dialogos)
         boton_pedida.click()
         pg.p.wait_for_timeout(1500)
         dicho = " ".join(pg.dialogos[antes:])
-        ok("1 tramo más" in dicho and "0.090 $" in dicho,
+        ok("1 tramo más" in dicho and "0,090 $" in dicho,
            f"la pregunta dice los dos tramos y la cifra real del servidor ({dicho[:160]!r})")
         ok(not pedidas, f"y diciendo que no, no graba nada ({pedidas})")
         pg.aceptar = True
@@ -4027,7 +4046,7 @@ def regenerar_audio_dice_su_precio(navegador, datos):
     ayuda = pg.p.evaluate("""() => { const b = [...document.querySelectorAll('.light-voz button')]
       .find(x => x.textContent.trim().startsWith('Regrabar la voz entera'));
       const a = b && b.closest('.ayuda-de'); return a ? a.getAttribute('data-ayuda') : ''; }""")
-    precio = f"≈ {entera:.2f} $"
+    precio = f"≈ {como_dinero(entera)}"
     ok(precio in (ayuda or ""), f"la ayuda del botón dice {precio!r}: {ayuda!r}")
     ok("cache" not in (ayuda or ""), "y ya no promete que lo que no cambió sale de la cache")
     pg.sin_errores("regenerar audio dice su precio")
@@ -5440,9 +5459,9 @@ def publicar_lo_que_se_mando(navegador, datos):
     pg.p.locator(f"{propio} > summary").first.click()
     pg.p.wait_for_timeout(500)
     texto = pg.p.locator(propio).first.inner_text()
-    ok("instagram_title" in texto and "Tercera parte." in texto and "#fiestaslima" in texto,
+    ok("Texto (" in texto and "instagram_title" not in texto and "Tercera parte." in texto and "#fiestaslima" in texto,
        "con el texto entero que se mandó a Instagram (y sus hashtags)")
-    ok("title (" in texto and texto.count("Tercera parte.") >= 2,
+    ok("Título general (" in texto and texto.count("Tercera parte.") >= 2,
        "y el «title» común también lleva el texto entero, no solo la primera línea")
     pg.p.wait_for_timeout(5000)
     ok(pg.visible(f"{propio} pre", "Tercera parte."), "y se queda abierto aunque la ficha se repinte")
@@ -6250,7 +6269,7 @@ def publicar_notas_del_19_10(navegador, datos):
         _red_ficha(pg, "instagram")
         ok(pg.visible(f"{nota} .pista-punto-seo", "NÚMERO del Lugar"), "sin ubicación: la pista de qué poner")
         texto = pg.p.evaluate("() => document.querySelector('#modulo').innerText")
-        ok("Lo fijo → SEO" not in texto and "Cuentas y ajustes → SEO de este proyecto" in texto,
+        ok("Lo fijo → SEO" not in texto and "Publicar → Ajustes → SEO" in texto,
            "dónde está cada cosa, con el nombre de verdad de la pantalla")
         # la palabra que propone Claude, con su «Usar»
         tocar_ficha(lambda g: g.update(palabra_propuesta="consolas en Lima"))
@@ -10464,9 +10483,9 @@ def relato_sin_cortes(navegador, datos):
     if pg.esperar(".boton-matrices", segundos=15):
         ok(pg.p.locator(".chips-matrices").count() == 0, "las matrices empiezan plegadas en su desplegable")
         pg.pulsar(".boton-matrices")
-        ok(pg.esperar(".desplegable-matrices.abierto .chip-matriz", "Todas las matrices", 5),
+        ok(pg.esperar(".desplegable-matrices.abierto .chip-matriz", "Todos los grupos", 5),
            "al pulsarlo salen todas para elegir")
-        pg.pulsar(".chip-matriz", "Todas las matrices")
+        pg.pulsar(".chip-matriz", "Todos los grupos")
         ok(pg.p.locator(".chips-matrices").count() == 0, "y al elegir se vuelve a plegar")
     pg.sin_errores("las matrices en un desplegable")
     pg.cerrar()

@@ -205,13 +205,35 @@ def _escribir(ruta, datos):
 
 
 def _leer_video(raiz, pid):
-    datos = leer_json(_ruta_video(raiz, pid), {}) or {}
-    datos = datos if isinstance(datos, dict) else {}
+    """ESTRICTO, como el piloto: un fichero que está y no se entiende es un 503,
+    nunca «sin envíos» (dejaría publicar otra vez lo que ya salió)."""
+    try:
+        datos = leer_json(_ruta_video(raiz, pid), {}, estricto=True)
+        if not isinstance(datos, dict):
+            raise ValueError("no trae una ficha")
+    except (ValueError, OSError) as fallo:
+        if isinstance(fallo, ErrorPublicar):
+            raise
+        raise ErrorPublicar(
+            "la ficha de Publicar de este vídeo está dañada y no se sabe si ya se publicó. No se ha "
+            f"tocado nada ni se manda nada: avisa para revisar _sistema/publicar/videos/{pid}.json",
+            503) from None
     datos.setdefault("redes", [])
     datos.setdefault("textos", {})
     datos.setdefault("capitulos", [])
     datos.setdefault("envios", [])
     return datos
+
+
+def _repasar_video(raiz, pid):
+    """Como `_leer_video`, para los repasos de TODOS los vídeos: uno dañado no
+    deja sin cola ni sin cifras a los demás. Trae `ilegible` y ningún envío."""
+    try:
+        return _leer_video(raiz, pid)
+    except ErrorPublicar as fallo:
+        if fallo.codigo != 503:
+            raise
+        return {"redes": [], "textos": {}, "capitulos": [], "envios": [], "ilegible": True}
 
 
 # ---------------------------------------------------------------------- clave
@@ -1067,6 +1089,27 @@ def contar_emojis(texto):
     return len(_trozos_emoji(texto))
 
 
+def medida(red, texto):
+    """Lo que ocupa un texto como lo cuenta ESA red: en X un emoji o una letra
+    china valen 2 (twitter-text); en Threads un emoji vale sus bytes. En las
+    demás, los caracteres."""
+    texto = str(texto or "")
+    if red not in ("x", "threads"):
+        return len(texto)
+    total, desde = 0, 0
+    for a, b in _trozos_emoji(texto) + [(len(texto), len(texto))]:
+        suelto = texto[desde:a]
+        total += (len(suelto) if red == "threads" else
+                  sum(1 if _en(ord(c), _X_VALE_UNO) else 2 for c in suelto))
+        total += 0 if a == b else len(texto[a:b].encode("utf-8")) if red == "threads" else 2
+        desde = b
+    return total
+
+
+#: Los rangos que X cuenta como 1 (config v3 de twitter-text); lo demás, 2.
+_X_VALE_UNO = ((0, 0x10FF), (0x2000, 0x200D), (0x2010, 0x201F), (0x2032, 0x2037))
+
+
 def quitar_emojis(texto):
     """El texto sin ningún emoji (ni ZWJ ni selectores sueltos)."""
     texto = str(texto or "")
@@ -1588,6 +1631,7 @@ def _escribir_textos(raiz, info, redes, ajustes, proyecto, cwd, aprendido=None, 
             _log("textos_incompletos", {"video": pid, "vacias": vacias, "claves": claves,
                                          "respuesta": str(respuesta)[:600]})
         textos = {r: t for r, t in textos.items() if t["descripcion"]}
+        a_mano = []
         if not textos:
             raise RuntimeError("Claude ha contestado sin ningún texto que se pueda usar "
                                f"(vino con: {', '.join(map(str, claves)) or 'nada'})")
@@ -1596,6 +1640,15 @@ def _escribir_textos(raiz, info, redes, ajustes, proyecto, cwd, aprendido=None, 
             propuesta = " ".join(str(datos.get("palabra_clave") or "").split())[:80]
         with _lock(pid):
             ficha = _leer_video(raiz, pid)
+            # LO QUE SE ESCRIBIÓ A MANO MIENTRAS CLAUDE REDACTABA SE QUEDA, campo a
+            # campo: manda lo distinto de lo que había al empezar
+            for red, nuevo in textos.items():
+                antes = datos_video["textos"].get(red) or {}
+                ahora = ficha["textos"].get(red) or {}
+                suyos = {k: v for k, v in ahora.items() if v and v != antes.get(k)}
+                if suyos:
+                    a_mano.append(red)
+                    nuevo.update(suyos)
             ficha["textos"].update(textos)
             if propuesta:
                 ficha["palabra_propuesta"] = propuesta
@@ -1604,7 +1657,7 @@ def _escribir_textos(raiz, info, redes, ajustes, proyecto, cwd, aprendido=None, 
                 ficha["capitulos"] = capitulos
             ficha["huella"] = huella_origen(info)
             ficha["escritos"] = _iso_lima()
-            ficha["editado"] = False
+            ficha["editado"] = bool(a_mano)
             _escribir(_ruta_video(raiz, pid), ficha)
         _ERRORES_TEXTOS.pop(pid, None)
         if vacias:
@@ -1616,11 +1669,12 @@ def _escribir_textos(raiz, info, redes, ajustes, proyecto, cwd, aprendido=None, 
         _log("textos_escritos", {"video": pid, "redes": list(textos), "modelo": MODELO,
                                  "segundos": round(time.time() - inicio, 1)})
         # «Optimizar SEO al escribir los textos»: la segunda pasada, ya aplicada
-        # (los textos son los que Claude acaba de escribir: no hay nada a mano)
-        if ajustes.get("optimizar_al_escribir"):
+        # (solo las redes que Claude acaba de escribir enteras: lo hecho a mano no)
+        de_claude = [r for r in textos if r not in a_mano]
+        if ajustes.get("optimizar_al_escribir") and de_claude:
             # su fallo es SUYO: los textos ya están escritos y no se piden otra vez
             try:
-                _optimizar(raiz, info, list(textos), ajustes, proyecto, cwd, aplicar=True)
+                _optimizar(raiz, info, de_claude, ajustes, proyecto, cwd, aplicar=True)
             except Exception as fallo:                      # noqa: BLE001
                 _log("seo_optimizar_fallo", {"clave": pid, "error": str(fallo)[:600]})
                 _SEO_ERRORES[("optimizar", pid)] = (
@@ -2329,6 +2383,31 @@ def marcar_short(titulo, descripcion):
     return titulo, (f"{descripcion}\n\n{MARCA_SHORT}" if descripcion else MARCA_SHORT)[:LIMITES["youtube"]]
 
 
+def _cortar(red, texto, tope):
+    """El principio del texto que cabe en `tope`, sin partir un emoji."""
+    if medida(red, texto) <= tope:
+        return texto
+    fin = min(len(texto), max(0, tope))
+    while fin and medida(red, texto[:fin]) > tope:
+        fin -= 1
+    for a, b in _trozos_emoji(texto):
+        if a < fin < b:
+            fin = a
+    return texto[:fin].rstrip()
+
+
+def _descripcion_que_cabe(red, texto, tope):
+    """La descripción hasta la última palabra entera que cabe, con «…». «» si no
+    queda sitio para algo que se entienda."""
+    if tope < 40:
+        return ""
+    corto = _cortar(red, texto, tope - medida(red, "…"))
+    espacio = max(corto.rfind(" "), corto.rfind("\n"))
+    if espacio > len(corto) * 0.6:
+        corto = corto[:espacio]
+    return corto.rstrip(" ,;:.") + "…"
+
+
 def componer(red, textos_red, ajustes, info, capitulos=None, datos_video=None):
     """Lo que sale en la red: el texto para copiar y los campos de Upload-Post."""
     textos_red = textos_red or {}
@@ -2346,9 +2425,15 @@ def componer(red, textos_red, ajustes, info, capitulos=None, datos_video=None):
                       f"{'n' if len(sobran) > 1 else ''} en {NOMBRE_RED[red]} (admite "
                       f"{SEO.tope_hashtags(red)}, contando los fijos del proyecto) y no se "
                       f"manda{'n' if len(sobran) > 1 else ''}: " + " ".join(f"#{t}" for t in sobran))
-    if len(texto) > limite:
-        avisos.append(f"el texto pasa de {limite} caracteres: se corta al enviarlo")
-        texto = texto[:limite]
+    usados = medida(red, texto)               # entero, antes de recortar: el contador de la ficha
+    if usados > limite:
+        # se recorta la DESCRIPCIÓN: cortando por el final se perdían la llamada a
+        # la acción, la firma y los hashtags
+        entera = str(textos_red.get("descripcion") or "").strip()
+        corta = _descripcion_que_cabe(red, entera, limite - medida(red, texto[len(entera):]))
+        avisos.append(f"el texto pasa de {limite} caracteres (con la llamada a la acción y los hashtags): "
+                      + ("la descripción se corta al enviarlo" if corta else "se corta al enviarlo"))
+        texto = corta + texto[len(entera):] if corta else _cortar(red, texto, limite)
     campos = {}
     ia = bool(ajustes.get("marcar_ia"))
     tipo = encaje_de(red, info, datos_video).get("tipo")
@@ -2403,7 +2488,7 @@ def componer(red, textos_red, ajustes, info, capitulos=None, datos_video=None):
     if not str(textos_red.get("descripcion") or "").strip():
         avisos.append("sin texto todavía")
     return {"texto": texto, "titulo": titulo if red in CON_TITULO else "",
-            "campos": campos, "avisos": avisos, "tags": tags}
+            "campos": campos, "avisos": avisos, "tags": tags, "usados": usados}
 
 
 # ----------------------------------------------------------- textos a mano
@@ -2455,6 +2540,10 @@ def marcar_copiado(raiz, pid, red=""):
     return copiado
 
 
+#: Tope de lo que se guarda de un texto (la red más larga admite 5.000)
+MAX_TEXTO_GUARDADO = 10000
+
+
 def guardar_ficha(raiz, pid, cambios):
     cambios = cambios if isinstance(cambios, dict) else {}
     with _lock(pid):
@@ -2477,7 +2566,13 @@ def guardar_ficha(raiz, pid, cambios):
                     if campo in valor:
                         if not isinstance(valor[campo], str):
                             raise ErrorPublicar(f"«{campo}» es un texto")
-                        actual[campo] = valor[campo][:LIMITES[red]]
+                        # EL TEXTO SE GUARDA ENTERO aunque pase del límite: cortarlo aquí
+                        # se comía el final sin decirlo. Lo corta `componer`, con su aviso
+                        if campo == "descripcion" and len(valor[campo]) > MAX_TEXTO_GUARDADO:
+                            raise ErrorPublicar(f"el texto de {NOMBRE_RED[red]} pasa de "
+                                                f"{MAX_TEXTO_GUARDADO} caracteres: acórtalo")
+                        actual[campo] = valor[campo] if campo == "descripcion" \
+                            else valor[campo][:LIMITES[red]]
                 if "hashtags" in valor:
                     actual["hashtags"] = _limpiar_hashtags(valor["hashtags"])
                 if "alt" in valor:
@@ -3080,6 +3175,7 @@ def ficha(raiz, info, ajustes):
         "envios": sorted(envios, key=lambda e: str(e.get("cuando") or ""), reverse=True),
         "programados_cambiados": cambiados,
         "programados_freno": _por_que_espera(espera) if espera else "",
+        "freno_cliente": _freno_por_red(raiz, pid, info, ajustes, redes, datos),
         "ajustes": {k: v for k, v in ajustes.items() if k != "cuentas"},
         "cuentas": ajustes.get("cuentas") or {},
         "clave": estado_clave(), "hora_sugerida": proxima_hora(ajustes.get("hora")),
@@ -3142,6 +3238,15 @@ def _espera_al_cliente(raiz, pid, info, ajustes, redes, datos=None):
         return "ilegible"
 
 
+def _freno_por_red(raiz, pid, info, ajustes, redes, datos):
+    """{red: por qué} de las elegidas que el cliente no ha aprobado: la ficha lo
+    dice ANTES de pulsar, con lo mismo que mira `enviar`."""
+    if not _espera_al_cliente(raiz, pid, info, ajustes, redes, datos=datos):
+        return {}
+    frenos = {r: _espera_al_cliente(raiz, pid, info, ajustes, [r], datos=datos) for r in redes}
+    return {r: _por_que_espera(e) for r, e in frenos.items() if e}
+
+
 def _por_que_espera(espera):
     return {"cambios": "el cliente ha pedido cambios en este vídeo",
             "cambiado": "el cliente no ha aprobado lo que saldría ahora (cambió el vídeo o el "
@@ -3194,7 +3299,7 @@ def enviar(raiz, info, ajustes, cuerpo, en_hilo=True):
     perfil = str(ajustes.get("perfil") or "").strip()
     if modo != "pendiente" and not perfil:
         raise ErrorPublicar("este proyecto no tiene perfil de Upload-Post: ponlo en "
-                            "Publicar → Cuentas y ajustes (o publica a mano)", 409)
+                            "Publicar → Ajustes → Conexión (o publica a mano)", 409)
     if modo != "pendiente":
         cliente(raiz)                      # sin clave, se dice ANTES de apuntar nada
     errores = [f"{NOMBRE_RED[r]}: {encaje(r, info.get('formato'), info.get('duracion_s'))['texto']}"
@@ -3212,7 +3317,7 @@ def enviar(raiz, info, ajustes, cuerpo, en_hilo=True):
         if sin_cuenta:
             raise ErrorPublicar(
                 ", ".join(sin_cuenta) + " no tiene cuenta conectada en Upload-Post. Conéctala "
-                "(Cuentas y ajustes → Conectar y después «Ver cuentas») o quítala de este envío.", 409)
+                "(Publicar → Ajustes → Conexión → «Conectar» y después «Ver cuentas») o quítala de este envío.", 409)
     with _lock(pid):
         datos = _leer_video(raiz, pid)
         if not cuerpo.get("repetir"):
@@ -3227,6 +3332,13 @@ def enviar(raiz, info, ajustes, cuerpo, en_hilo=True):
                     f"este vídeo ya está publicado o programado en {nombres}"
                     + (" (con un montaje anterior)" if otro else "")
                     + ". Si de verdad quieres publicarlo otra vez, confírmalo.", 409)
+        esperan = [r for r in redes if any(e.get("red") == r and e.get("estado") == "espera_ok"
+                                           for e in datos["envios"])]
+        if modo == "pendiente" and esperan:
+            # ni con `repetir`: dos iguales esperando el mismo OK no sirven de nada
+            raise ErrorPublicar(
+                "ya hay un envío esperando tu OK en " + ", ".join(NOMBRE_RED[r] for r in esperan)
+                + ": dale el OK o cancélalo (en «Envíos» o en el calendario) antes de dejar otro", 409)
         sin_texto = [NOMBRE_RED[r] for r in redes
                      if not str((datos["textos"].get(r) or {}).get("descripcion") or "").strip()]
         if sin_texto and modo != "pendiente":
@@ -3650,6 +3762,16 @@ def _aun_no_es_su_hora(e, ahora=None):
         e["estado"] = "programado"
 
 
+def _redes_resueltas(envios, lote):
+    """Las redes de un envío sin confirmar que ya no hay que mandar: quitadas de
+    la lista, con otro resultado, o con otro envío vivo después (subida a mano)."""
+    suyos = [(i, e) for i, e in enumerate(envios) if e.get("lote") == lote]
+    return sorted({e["red"] for i, e in suyos
+                   if e.get("estado") != "comprobar"
+                   or any(d.get("red") == e["red"] and d.get("lote") != lote
+                          and d.get("estado") in VIVOS for d in envios[i + 1:])}, key=REDES.index)
+
+
 def reintentar(raiz, info, ajustes, eid, en_hilo=True):
     """Vuelve a mandar un envío en «comprobar» CON SU MISMA clave de idempotencia:
     si Upload-Post ya lo tenía, devuelve el mismo trabajo y no se publica dos veces."""
@@ -3664,6 +3786,15 @@ def reintentar(raiz, info, ajustes, eid, en_hilo=True):
                                 "(«comprobar»); lo demás se publica otra vez como envío nuevo", 409)
         if envio["lote"] in _SUBIENDO:
             raise ErrorPublicar("ese envío se está subiendo ahora mismo", 409)
+        ya = _redes_resueltas(datos["envios"], envio["lote"])
+        if ya:
+            # reintentar manda el envío ENTERO: volvería a publicar lo que alguien
+            # quitó o subió por su cuenta. Con otra clave podría salir dos veces esta
+            nombres = ", ".join(NOMBRE_RED[r] for r in ya)
+            raise ErrorPublicar(
+                f"no se puede reintentar: se mandaría también a {nombres}, que ya quitaste, subiste o "
+                f"mandaste aparte. Mira en {NOMBRE_RED[envio['red']]} si salió; si no, pulsa «Quitar de "
+                "la lista» y publícalo como envío nuevo", 409)
         # LA APROBACIÓN DEL CLIENTE (publicar-redes-3): reintentar también espera
         espera = _espera_al_cliente(raiz, pid, info, ajustes, [envio.get("red")])
         if espera:
@@ -3824,7 +3955,7 @@ def refrescar(raiz, limite=8, lote=None):
         _LOCK_REFRESCO.release()
     if lote:
         r["estados"] = sorted({e.get("estado") for pid in _videos_con_ficha(raiz)
-                               for e in _leer_video(raiz, pid)["envios"] if e.get("lote") == lote})
+                               for e in _repasar_video(raiz, pid)["envios"] if e.get("lote") == lote})
     return r
 
 
@@ -3832,7 +3963,7 @@ def _refrescar(raiz, limite, solo=None):
     pendientes = {}
     ahora = ahora_lima()
     for pid in _videos_con_ficha(raiz):
-        for e in _leer_video(raiz, pid)["envios"]:
+        for e in _repasar_video(raiz, pid)["envios"]:
             estado = e.get("estado")
             if estado not in PENDIENTES or not e.get("lote"):
                 continue
@@ -3926,6 +4057,8 @@ def _refrescar(raiz, limite, solo=None):
             if nuevo_job and not x.get("job_id"):
                 x["job_id"] = nuevo_job
             propio = redes.get(x["red"])
+            if x["estado"] == "cancelado" and (propio or {}).get("estado") != "publicado":
+                return              # quitado de la lista: solo vuelve si resulta que salió
             if general in ("cancelled", "canceled"):
                 x["estado"] = "cancelado"
                 return
@@ -3951,6 +4084,11 @@ def _refrescar(raiz, limite, solo=None):
                 elif nuevo == "publicado":
                     x["error"] = ""
                 comparar_publicado(x, propio.get("texto"))
+            elif general == "completed" and redes and x["estado"] in ("publicando", "comprobar", "programado"):
+                # dice cómo quedaron las otras y de esta nada: no se da por salida
+                x["estado"] = "comprobar"
+                x["error"] = ("Upload-Post terminó el envío y no dice cómo quedó esta red: mira en ella "
+                              "si salió")
             elif general == "completed" and x["estado"] in ("publicando", "comprobar", "programado"):
                 x["estado"] = "publicado"
                 x["error"] = ""
@@ -4019,7 +4157,7 @@ def cola(raiz, videos, desde=None, dias=7):
     listos, envios = [], []
     ajustes_por = {}
     for v in videos:
-        datos = _leer_video(raiz, v["pid"]) if v["pid"] in con_ficha else None
+        datos = _repasar_video(raiz, v["pid"]) if v["pid"] in con_ficha else None
         if v.get("cliente", "") not in ajustes_por:
             ajustes_por[v.get("cliente", "")] = ajustes_de(raiz, v.get("cliente", ""))
         propios = (datos or {}).get("envios") or []
@@ -4034,6 +4172,8 @@ def cola(raiz, videos, desde=None, dias=7):
                         if resumen.get(r) not in ("programado", "enviando", "publicando")})
         if v.get("montado"):
             listos.append(dict(v, envios=resumen,
+                               # su ficha no se puede leer: no es «por publicar»
+                               ilegible=bool((datos or {}).get("ilegible")),
                                redes_visibles=redes_visibles(ajustes_por[v.get("cliente", "")], datos),
                                redes_elegidas=(datos or {}).get("redes")
                                if (datos or {}).get("redes_puestas") else None,
@@ -4172,7 +4312,7 @@ def _lotes_publicados(raiz, pids):
     mano» no tienen numero de envio y no se pueden preguntar)."""
     lotes = {}
     for pid in pids:
-        for e in _leer_video(raiz, pid)["envios"]:
+        for e in _repasar_video(raiz, pid)["envios"]:
             # Discord, Telegram, Mastodon y Google Business no dan cifras por
             # post: preguntar por ellas gastaria del cupo para nada
             if e.get("estado") == "publicado" and e.get("lote") \
@@ -4359,7 +4499,7 @@ def leer_guardadas(raiz, pids, dias=90, paginas=None, plazo=None, hasta_momento=
     try:
         por_perfil = {}
         for pid in pids:
-            for e in _leer_video(raiz, pid)["envios"]:
+            for e in _repasar_video(raiz, pid)["envios"]:
                 if e.get("estado") == "publicado" and e.get("lote") and e.get("perfil") \
                         and (e.get("post_id") or e.get("url")):
                     por_perfil.setdefault(e["perfil"], []).append((pid, e))
@@ -4580,7 +4720,7 @@ RESPIRO_META_S = float(os.environ.get("ESTUDIO_META_RESPIRO") or RESPIRO_METRICA
 #: Como dice cada motivo a quien mira la pantalla
 AVISOS_META = {
     "sin_token": "Instagram y Facebook: para ver cuánto se vio cada vídeo, pon el token de "
-                 "Meta en Configuración → Cuentas que te gustan",
+                 "Meta en Configuración → Analizar cuentas",
     "sin_permiso": "Instagram y Facebook: al token de Meta le falta un permiso (read_insights "
                    "para Facebook, instagram_manage_insights para Instagram); genera uno nuevo",
     "caducado": "Instagram y Facebook: el token de Meta ha caducado; genera uno nuevo y "
@@ -4638,7 +4778,7 @@ def _envios_meta(raiz, pids, forzar, solo_nunca=False, solo=None):
     ahora = ahora_lima()
     salida = []
     for pid in pids:
-        for e in _leer_video(raiz, pid)["envios"]:
+        for e in _repasar_video(raiz, pid)["envios"]:
             if e.get("red") not in META_POR_RED or e.get("estado") not in ("publicado", "a_mano"):
                 continue
             if not (e.get("meta_id") or e.get("post_id")):
@@ -5161,7 +5301,7 @@ def actualizar_seguidores(raiz, cid):
         raise ErrorPublicar("este proyecto todavía no tiene perfil de Upload-Post", 409)
     cuentas = ajustes.get("cuentas") or {}
     if not ajustes.get("cuentas_vistas"):
-        raise ErrorPublicar("pulsa antes «Ver cuentas» en Cuentas y ajustes: así se sabe "
+        raise ErrorPublicar("pulsa antes «Ver cuentas» en Publicar → Ajustes → Conexión: así se sabe "
                             "qué cuentas tiene conectadas", 409)
     conectadas = [r for r in REDES if cuentas.get(r) and r in UP.CON_SEGUIDORES]
     pagina = ajustes.get("facebook_pagina") or None
@@ -5252,7 +5392,7 @@ def _publicados(raiz, videos, desde, hasta=None):
     for v in videos:
         if v["pid"] not in con_ficha:
             continue
-        for e in _leer_video(raiz, v["pid"])["envios"]:
+        for e in _repasar_video(raiz, v["pid"])["envios"]:
             if e.get("estado") not in ("publicado", "a_mano"):
                 continue
             momento = _leer_momento(e.get("cuando"))

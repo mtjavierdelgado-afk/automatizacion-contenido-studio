@@ -159,7 +159,7 @@ def main():
         except RuntimeError as fallo:
             comprobar("ejecutar sin material levanta RuntimeError", True)
             comprobar("y el mensaje dice que hay que escribir algo",
-                      "material esta vacio" in str(fallo), str(fallo))
+                      "material está vacío" in str(fallo), str(fallo))
 
         print("\n== cambiar el material deja obsoleto lo de abajo ==")
         # es la razon de que el material sea un PASO y no un cajon suelto

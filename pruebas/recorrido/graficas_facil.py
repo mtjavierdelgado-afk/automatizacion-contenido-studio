@@ -289,7 +289,7 @@ def graficas_facil(navegador, datos):
         pg.js(f"localStorage.setItem({json.dumps(CLAVE_MODO)}, 'sencillo');")
         pg.pulsar(".seccion-graficas .crear-en-graficas", "+ Crear")
         pg.pulsar("#crear-grafica .gc-avanzado .nueva-en-capas", "Empezar en blanco")
-        ok(_esperar_js(pg, "() => { const E = EditorCapas._estado(); return E && E.sencillo && E.lienzo.querySelector('[data-c]'); }", 40),
+        ok(_esperar_js(pg, "() => { const E = EditorCapas._estado(); return !!(E && E.doc && E.sencillo && E.lienzo && E.lienzo.querySelector('[data-c]')); }", 40),
            "«Empezar en blanco», en el modo recordado (sencillo)")
         ok(_ed(pg, "E.doc.laminas.every(l => !l.familia)"), "una pieza sin estilo")
         ok(pg.esperar("#editor-capas .ce-s-sin-estilo", "Volver a montar", 5) and pg.p.locator("#editor-capas .ce-s-otro-estilo").count() == 0,

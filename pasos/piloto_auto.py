@@ -662,7 +662,7 @@ def revisar_bloquea(lineas):
 
 #: Los avisos llegan por Telegram con un enlace a la página del móvil, que NO
 #: tiene estos dos botones para un vídeo parado: se dice dónde están (A15).
-BOTON_DEL_PILOTO = "en el Studio, en Automatizar → Piloto,"
+BOTON_DEL_PILOTO = "en el Studio, en Automatizar → Parrilla (panel «Piloto automático»),"
 
 
 def razones_durante(ficha):
@@ -680,7 +680,7 @@ def razones_durante(ficha):
                                  f"míralas y, {BOTON_DEL_PILOTO} pulsa «Seguir igualmente»"))
         else:
             salida.append(_razon("parado", (ficha.get("porque") or ficha.get("mensaje")
-                                            or "se detuvo"), "míralo en el Studio, en Automatizar → Piloto"))
+                                            or "se detuvo"), "míralo en el Studio, en Automatizar → Parrilla"))
     elif estado == "error":
         salida.append(_razon("error", ficha.get("porque") or ficha.get("mensaje") or "falló",
                              f"{BOTON_DEL_PILOTO} pulsa «Reintentar» (sigue donde iba, sin volver a pagar lo hecho)"))

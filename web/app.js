@@ -4151,9 +4151,10 @@ function pintarCoste() {
     h('span', { clase: 'meta' }, `${corto(abierto.tokens.total)} tok`)));
   nodo.appendChild(h('span', { clase: 'prov' }, h('b', {}, 'TTS'), importeCoste(voz),
     h('span', { clase: 'meta' }, `${corto(voz.cantidad.caracteres)} car`)));
-  // Claude va sin importe y no entra en el TOTAL
+  // Claude va sin importe y no entra en el TOTAL, salvo lo pagado con clave de API
   nodo.appendChild(h('span', { clase: 'prov' }, h('b', {}, 'Claude'),
-    h('span', { clase: 'meta', title: 'va contra la suscripción: no suma al total' },
+    cli.usd ? importeCoste(cli) : null,
+    h('span', { clase: 'meta', title: cli.usd ? 'pagado por uso con la clave de API' : 'va contra la suscripción: no suma al total' },
       `${corto(cli.tokens.total)} tok`)));
   nodo.appendChild(h('span', { clase: 'prov total' }, h('b', {}, 'TOTAL'),
     h('span', { clase: 'usd' }, `$${Number(datos.total_usd || 0).toFixed(2)}`)));
@@ -4258,7 +4259,7 @@ async function pintarDesgloseCoste() {
       h('td', { clase: 'numerico meta' },
         voz.eventos ? `${corto(voz.cantidad.caracteres)} car` : ''),
       h('td', { clase: 'numerico meta' },
-        cli.eventos ? `${corto(cli.tokens.total)} tok` : ''),
+        cli.eventos ? `${corto(cli.tokens.total)} tok${cli.usd ? ` · $${Number(cli.usd).toFixed(3)}` : ''}` : ''),
       h('td', { clase: 'numerico' }, `$${Number(ficha.total_usd || 0).toFixed(3)}`),
     ];
   };
@@ -4319,7 +4320,7 @@ async function pintarDesgloseCoste() {
     h('div', { clase: 'pista', estilo: 'margin-top:10px' },
       h('span', { clase: 'usd derivado' }, '$0.00'), ' importe derivado de la tabla de tarifas · ',
       h('span', { clase: 'usd medido' }, '$0.00'), ' importe medido · ',
-      'Claude se mide solo en tokens y no suma al TOTAL: va contra la suscripción.')));
+      'Con suscripción, Claude se mide solo en tokens y no suma al TOTAL; con clave de API, sí suma.')));
 }
 
 function conmutarCoste() {
@@ -8954,7 +8955,7 @@ function barraDelEncargoNuevo(ficha) {
   pintarCosteDelEncargoLight(e, plan);
   return barraDeAccion({ estado: { e: 'pend', texto: 'Borrador: aún no se ha guardado nada' }, plan,
     botones: [botonDeBarra(h('button', { onclick: () => crearYGenerarLight(ficha) }, 'Generar el guion'),
-      { ayuda: 'Crea el vídeo y redacta el guion con tu cuenta de Claude (gratis). No dibuja nada todavía: '
+      { ayuda: 'Crea el vídeo y redacta el guion con tu cuenta de Claude ' + segunClaude('(gratis)', '(te cobra por uso)') + '. No dibuja nada todavía: '
         + 'las imágenes se generan después, con su precio delante.' })] });
 }
 
@@ -9867,7 +9868,7 @@ function textoRelatoEnEspanol(est, es, en, estado) {
     }
     caja.appendChild(h('div', { clase: 'fila' }, h('button', { clase: 'mini',
       disabled: est.ocupado || traduciendoRelato(est), onclick: () => traducirRelato(false, est) },
-    'Traducir al español'), h('span', { clase: 'meta' }, 'gratis: lo hace Claude con tu membresía')));
+    'Traducir al español'), h('span', { clase: 'meta' }, segunClaude('gratis: lo hace Claude con tu membresía', 'lo hace Claude, que ahora te cobra por uso'))));
   }
   return caja;
 }
@@ -9930,7 +9931,7 @@ async function guardarEstadoRelato(est, e, usd) {
   const esInicial = e.estado === ESTADO_INICIAL_RELATO;
   const lineas = [esInicial ? 'Guardar lo que trae la imagen base'
     : `Guardar el cambio del estado «${e.estado.replace(/_/g, ' ')}»`, '',
-  'Claude lo pasa al inglés (gratis, con tu membresía). Después:'];
+  `Claude lo pasa al inglés (${segunClaude('gratis, con tu membresía', 'te cobra por uso')}). Después:`];
   if (esInicial) {
     lineas.push(`· la imagen base de ahora se queda; para verlo dibujado pide «Otra imagen base» (≈ ${usdCorto(usd)})`);
   }
@@ -11713,9 +11714,10 @@ function costeLightAhora() {
       : null));
   caja.appendChild(h('span', { clase: 'prov' }, h('b', {}, 'Voz'),
     importeCoste(voz, true)));
-  // Claude va sin importe y no entra en el TOTAL
+  // Claude va sin importe y no entra en el TOTAL, salvo lo pagado con clave de API
   caja.appendChild(h('span', { clase: 'prov' }, h('b', {}, 'Claude'),
-    h('span', { clase: 'meta', title: 'va contra la suscripción: no suma al total' },
+    cli.usd ? importeCoste(cli) : null,
+    h('span', { clase: 'meta', title: cli.usd ? 'pagado por uso con la clave de API' : 'va contra la suscripción: no suma al total' },
       `${corto(cli.tokens.total)} tok`)));
   caja.appendChild(h('span', { clase: 'prov total' }, h('b', {}, 'Total'),
     h('span', { clase: 'usd' }, `$${Number(datos.total_usd || 0).toFixed(2)}`)));
@@ -11781,12 +11783,15 @@ function tablaDeGasto(d, incluirEstilo) {
        hoy. Si cuenta menos llamadas que el coste del vídeo, manda el coste. */
     const enCoste = (d.claude || []).reduce((n, x) => n + (Number(x.llamadas) || 0), 0);
     const c = d.claude_consumo && d.claude_consumo.llamadas >= enCoste ? d.claude_consumo : null;
+    /* lo pagado con clave de API SÍ se cobró: su importe, y suma al total */
+    const pagado = Number(d.claude_usd) || 0;
+    const nota = 'pagado por uso con la clave de API';
     filas.push(c
-      ? filaCoste('Claude', `${c.llamadas} llamadas · ${tokensCorto(c.tokens)} tokens nuevos + ${tokensCorto(c.cache)} de caché`, 0,
-        `va por tu suscripción: no se cobra aparte (≈ ${dolares(c.usd)} si fuera por API)`)
+      ? filaCoste('Claude', `${c.llamadas} llamadas · ${tokensCorto(c.tokens)} tokens nuevos + ${tokensCorto(c.cache)} de caché`, pagado,
+        pagado ? nota : `va por tu suscripción: no se cobra aparte (≈ ${dolares(c.usd)} si fuera por API)`)
       : filaCoste('Claude', `${tokensCorto(d.claude_tokens || 0)} tokens nuevos`
-        + (d.claude_cache ? ` + ${tokensCorto(d.claude_cache)} de caché` : ''), 0,
-      'va por tu suscripción: no se cobra aparte'));
+        + (d.claude_cache ? ` + ${tokensCorto(d.claude_cache)} de caché` : ''), pagado,
+      pagado ? nota : 'va por tu suscripción: no se cobra aparte'));
   }
   return h('table', { clase: 'tabla tabla-coste' }, h('tbody', {}, ...filas));
 }
@@ -12172,7 +12177,7 @@ function abrirOtroIdioma(pid) {
       ['La voz', e.voz.usd == null
         ? `unos ${e.voz.caracteres} caracteres (el precio por carácter no está puesto en Configuración)`
         : `unos ${e.voz.caracteres} caracteres · ≈ ${dolaresOtroIdioma(e.voz.usd)}`],
-      ['Claude', `0 $ · va con tu suscripción (${e.claude.llamadas} llamada${e.claude.llamadas === 1 ? '' : 's'})`],
+      ['Claude', `${segunClaude('0 $ · va con tu suscripción', 'te cobra por uso, el precio se sabe al acabar')} (${e.claude.llamadas} llamada${e.claude.llamadas === 1 ? '' : 's'})`],
       ['Las imágenes', e.imagenes.a_dibujar
         ? `${e.imagenes.reutilizadas} reutilizadas (0 $) · ${e.imagenes.a_dibujar} sin dibujar todavía: ≈ ${dolaresOtroIdioma(e.imagenes.usd)}`
         : `${e.imagenes.reutilizadas} reutilizadas · 0 $`],
@@ -12285,7 +12290,7 @@ function revisarElGuion() {
   caja.appendChild(h('div', { clase: 'fila revisar-cab' },
     h('b', {}, 'Revisar el guion'),
     h('span', { clase: 'crece' }),
-    h('span', { clase: 'meta' }, 'gratis: lo hace tu cuenta de Claude')));
+    h('span', { clase: 'meta' }, segunClaude('gratis: lo hace tu cuenta de Claude', 'lo hace Claude, que ahora te cobra por uso'))));
   const pestana = (id, texto) => h('button', {
     clase: 'pestana-crear' + (tab === id ? ' activa' : ''), role: 'tab',
     'aria-selected': tab === id ? 'true' : 'false',
@@ -13162,7 +13167,7 @@ function barraDelGuion() {
     return barraDeAccion({ estado: { e: 'aviso', texto: 'Hay un cambio pedido para el guion entero' },
       plan: v.audio ? 'vuelve a redactar; la voz queda por regrabar' : 'vuelve a redactar con esa instrucción delante',
       botones: [botonDeBarra(h('button', { onclick: () => reescribirGuionLight() }, 'Regenerar el guion'),
-        { ayuda: 'Vuelve a redactar el guion con lo que has escrito delante (con tu cuenta de Claude, gratis). '
+        { ayuda: 'Vuelve a redactar el guion con lo que has escrito delante (con tu cuenta de Claude, ' + segunClaude('gratis', 'que ahora te cobra por uso') + '). '
           + 'La voz y las imágenes de lo que cambie quedan por rehacer.' })] });
   }
   if (!v.guion) {
@@ -19041,7 +19046,7 @@ function bloqueDiagramasDelVideo() {
     caja.appendChild(h('div', { clase: 'pista' }, f.deducido_con === f.modo
       ? `Deducido del guion: ${f.explicativos || 0} tramo(s) que explican y ${f.graficos || 0} gráfico(s) con cifras.`
       : 'Los tramos que explican se marcan en la siguiente tanda de imágenes, sin volver a '
-        + 'repartir los sitios. Leerlo va por la membresía de Claude; los planos que cambien quedan '
+        + 'repartir los sitios. Leerlo va por ' + segunClaude('la membresía de Claude', 'Claude, que ahora te cobra por uso') + '; los planos que cambien quedan '
         + 'para rehacer, con su precio delante.'));
   }
   if (est.error) caja.appendChild(h('div', { clase: 'caja-aviso' }, est.error));
@@ -20922,7 +20927,8 @@ function tarjetaClaudeInicio() {
   const partes = [
     h('div', { clase: 'pista' },
       'Con Claude no va una clave: va tu SESIÓN. El Estudio gasta tu '
-      + 'suscripción de Claude, nunca pago por uso, y el asistente contesta con '
+      + (claudeDePago() ? 'suscripción de Claude, pero AHORA el servidor usa una clave de API que cobra por uso; el asistente contesta con '
+        : 'suscripción de Claude, nunca pago por uso, y el asistente contesta con ')
       + 'ella. Hace falta una suscripción (Pro o Max): si no la tienes, se '
       + 'contrata en '),
   ];
@@ -26100,6 +26106,12 @@ function pintarColaStudio() {
  *
  * Nada de aquí escribe params ni paga: medir es UNA llamada mínima a haiku.
  */
+/* CON CLAVE DE API CLAUDE SE PAGA POR USO (F2 del 22-12-2026): el servidor dice
+   si está en ese modo (`por_uso`, sin enseñar la clave) y con él no se puede
+   seguir diciendo «gratis». Sin saberlo todavía, lo de siempre. */
+function claudeDePago() { return !!(MEDIDOR_CLAUDE.datos && MEDIDOR_CLAUDE.datos.por_uso); }
+function segunClaude(conSuscripcion, conClave) { return claudeDePago() ? conClave : conSuscripcion; }
+
 const MEDIDOR_CLAUDE = { datos: null, reloj: null, pidiendo: false, midiendo: false, error: '', detalleAbierto: false };
 
 function arrancarMedidorClaude() {
@@ -26203,12 +26215,18 @@ function haceCuantoClaude(epoch) {
   return `medido hace ${Math.round(s / 3600)} h`;
 }
 
+const AVISO_CLAUDE_DE_PAGO = 'El servidor está usando una clave de API de Claude: cada guion, revisión de imágenes, '
+  + 'charla con el asistente o publicación con IA se paga por uso. Lo que gasta un vídeo sale en su coste y cuenta para el tope del '
+  + 'piloto, pero el precio previsto antes de empezar no lo incluye. Para volver a tu suscripción, entra con tu cuenta en '
+  + 'Configuración → Claude; si sigue cobrando, escribe en la consola del servidor «claude-modo suscripcion».';
+
 function medidorClaudeDelMenu() {
   arrancarMedidorClaude();
   const d = MEDIDOR_CLAUDE.datos;
   const caja = h('div', { clase: 'gasto-menu medidor-claude',
-    title: 'Lo usado de tu membresía de Claude (guion, Parrilla, asistente…)' });
-  caja.appendChild(h('span', { clase: 'gasto-etiqueta' }, 'Claude · membresía'));
+    title: segunClaude('Lo usado de tu membresía de Claude (guion, Parrilla, asistente…)', AVISO_CLAUDE_DE_PAGO) });
+  caja.appendChild(h('span', { clase: 'gasto-etiqueta' }, segunClaude('Claude · membresía', 'Claude · clave de API')));
+  if (claudeDePago()) caja.appendChild(h('b', { clase: 'claude-de-pago' }, '⚠ Claude está cobrando por uso'));
   const avisoMovil = h('button', { type: 'button', clase: 'boton-modulo aviso-claude sin-aviso',
     onclick: () => abrirConsumoClaude() });
   if (!d) {
@@ -26224,6 +26242,11 @@ function medidorClaudeDelMenu() {
     caja.appendChild(h('button', { type: 'button', clase: 'mini fantasma ver-consumo', onclick: () => abrirConsumoClaude() },
       `${haceCuantoClaude(cuenta.medido_en)} · ver detalle`));
     const peor = (d.avisos || [])[0];
+    if (claudeDePago() && !peor) {
+      avisoMovil.classList.remove('sin-aviso');
+      avisoMovil.textContent = '⚠ Claude cobra por uso';
+      avisoMovil.title = AVISO_CLAUDE_DE_PAGO;
+    }
     if (peor) {
       avisoMovil.classList.remove('sin-aviso');
       avisoMovil.classList.add(peor.nivel);
@@ -26298,7 +26321,7 @@ function tablaConsumoClaude(titulo, filas, columna, nombreDe) {
       h('thead', {}, h('tr', {}, h('th', {}, columna), h('th', {}, 'Llamadas'),
         h('th', { title: 'Entrada, salida y caché creada: lo que de verdad pesa' }, 'Tokens nuevos'),
         h('th', { title: 'Leídos de la caché: cuestan ~10 % de un token nuevo' }, 'De caché'),
-        h('th', { title: 'Lo que costaría por API. Con la membresía no se cobra: sirve para comparar.' }, '≈ $ API'))),
+        h('th', { title: 'Lo que costaría por API. Con la membresía no se cobra: sirve para comparar.' }, segunClaude('≈ $ API', '$ API')))),
       cuerpo));
 }
 
@@ -26307,7 +26330,7 @@ function seccionConsumoClaude() {
   const d = MEDIDOR_CLAUDE.datos;
   const caja = h('section', { id: 'seccion-consumo-claude', clase: 'bloque-config consumo-claude' },
     h('div', { clase: 'fila' },
-      h('h3', {}, 'Consumo de Claude (tu membresía)'),
+      h('h3', {}, segunClaude('Consumo de Claude (tu membresía)', 'Consumo de Claude (clave de API)')),
       h('span', { clase: 'crece' }),
       h('button', { clase: 'mini', disabled: MEDIDOR_CLAUDE.midiendo, onclick: () => medirClaudeAhora(),
         title: 'Una llamada mínima (haiku, una palabra) para leer tu cupo de verdad' },
@@ -26316,6 +26339,7 @@ function seccionConsumoClaude() {
       'Lo que dice Anthropic de tu cupo: la ventana de 5 horas y la semanal, con la hora a la que se reinicia '
       + 'cada una. Avisa al 70 % y al 90 %. Se mide solo cada 15 minutos mientras se usa Claude, o cuando pulsas '
       + '«Medir ahora». Abajo, en qué se ha gastado los últimos días.'));
+  if (claudeDePago()) caja.appendChild(h('div', { clase: 'caja-aviso' }, h('b', {}, 'Claude está cobrando por uso. '), AVISO_CLAUDE_DE_PAGO));
   if (!d) {
     caja.appendChild(h('div', { clase: 'cargando' }, MEDIDOR_CLAUDE.error ? `no se ha podido leer: ${MEDIDOR_CLAUDE.error}` : 'mirando…'));
     return caja;
@@ -28369,7 +28393,7 @@ async function pedirTextosAClaudePublicar(redes, reintento) {
   const hay = redes.some(r => ((f.textos || {})[r] || {}).descripcion);
   if (hay && !reintento && !(await preguntarPublicar('Claude volverá a escribir los textos de: '
     + redes.map(r => NOMBRES_RED[r]).join(', ') + '.\n\nLo que hayas cambiado a mano en esas redes se sustituye. '
-    + 'Va con tu suscripción de Claude (no se paga aparte).', { titulo: 'Escribir los textos', aceptar: 'Escribirlos' }))) return;
+    + segunClaude('Va con tu suscripción de Claude (no se paga aparte).', 'Ahora Claude te cobra por uso.'), { titulo: 'Escribir los textos', aceptar: 'Escribirlos' }))) return;
   try {
     await guardarTextosPublicar();
     await pedir(rutaPublicar(`/videos/${encodeURIComponent(PUB.pid)}/textos`), { method: 'POST', cuerpo: { redes } });
@@ -28848,7 +28872,7 @@ function pasoTextosPublicar(f) {
     cabPasoPublicar('Textos', 'Un texto por red. Se guarda solo al escribir.', redes.length ? pastillaGuardadoPublicar() : null));
   caja.appendChild(h('div', { clase: 'caja-info fila escribir-textos-publicar' },
     h('span', { clase: 'crece' }, h('b', {}, 'Que Claude escriba los textos'),
-      ' — desde el encargo, el guion final y la duración real, con las reglas de cada red. Va con tu suscripción de Claude.'),
+      ' — desde el encargo, el guion final y la duración real, con las reglas de cada red. ' + segunClaude('Va con tu suscripción de Claude.', 'Ahora Claude te cobra por uso.')),
     h('button', { type: 'button', clase: 'primario mini', disabled: f.escribiendo || !redes.length,
       onclick: () => escribirTextosPublicar(redes) },
     f.escribiendo ? 'Claude está escribiendo…' : 'Que Claude escriba los textos')));
@@ -30834,7 +30858,7 @@ function botonRevisarPublicar(gid, donde, campo) {
   const viva = PUB.revisiones[clave];
   return h('button', {
     clase: 'mini fantasma', type: 'button', disabled: !!(viva && viva.estado === 'pensando'),
-    title: 'Comprobar si lo escrito sirve como dice la guía (va con tu suscripción de Claude)',
+    title: `Comprobar si lo escrito sirve como dice la guía (${segunClaude('va con tu suscripción de Claude', 'Claude te cobra por uso')})`,
     onclick: async () => {
       const area = campo();
       const texto = area ? area.value.trim() : '';
@@ -32555,16 +32579,17 @@ async function borrarMatrizParrilla(m) {
    automatizar). Las dos últimas llevan a su pestaña: la cuenta que te gusta
    (que puede pasar por Apify, de pago, y PREGUNTA antes con el precio) y el
    chat. El coste de cada botón es el mismo de antes y se repite en la barra. */
+const CON_CLAUDE_PARRILLA = 'Claude · sin coste en dólares';
 const ORIGENES_PARRILLA = [
-  ['subir', '📄', 'Subir un documento', 'Una matriz en Word, PDF o Excel', 'Claude · sin coste en dólares'],
-  ['pedir', '✍️', 'Pedir a Claude', 'Claude escribe guiones nuevos de una vez', 'Claude · sin coste en dólares'],
+  ['subir', '📄', 'Subir un documento', 'Una matriz en Word, PDF o Excel', CON_CLAUDE_PARRILLA],
+  ['pedir', '✍️', 'Pedir a Claude', 'Claude escribe guiones nuevos de una vez', CON_CLAUDE_PARRILLA],
   ['resultados', '📊', 'Desde mis resultados', 'Guiones nuevos a partir de tus vídeos que mejor funcionaron',
-    'Claude · sin coste en dólares'],
+    CON_CLAUDE_PARRILLA],
   ['pegar', '📋', 'Escribir o pegar', 'Un guion (o varios) escrito o pegado', 'sin Claude si ya está en el formato'],
   ['cuenta', '📈', 'Desde una cuenta que te guste', 'Lo que le funciona a otra cuenta, para tu marca',
     'gratis o Apify: céntimos, y pregunta antes'],
   ['chat', '💬', 'Conversar con Claude', 'Un chat para preparar guiones hablando, con capturas y, si quieres, internet',
-    'Claude · sin coste en dólares'],
+    CON_CLAUDE_PARRILLA],
 ];
 
 function tarjetasOrigenParrilla() {
@@ -32580,7 +32605,7 @@ function tarjetasOrigenParrilla() {
         pintarModulo();
       },
     }, h('span', { clase: 'icono-origen', 'aria-hidden': 'true' }, icono), h('b', {}, nombre),
-    h('span', { clase: 'meta' }, explica), h('span', { clase: 'pastilla coste-origen' }, coste))));
+    h('span', { clase: 'meta' }, explica), h('span', { clase: 'pastilla coste-origen' }, coste === CON_CLAUDE_PARRILLA ? segunClaude(coste, 'Claude · se paga por uso') : coste))));
 }
 
 function seccionAnadirParrilla() {
@@ -32698,7 +32723,7 @@ function seccionAnadirParrilla() {
     : f.origen === 'pedir' ? 'Pedir a Claude'
       : f.origen === 'resultados' ? 'Escribir desde mis resultados' : sinClaude ? 'Guardar en la Parrilla' : 'Convertir con Claude';
   const coste = enMarcha ? 'Espera a que acabe la conversión en marcha.'
-    : sinClaude ? 'No usa Claude.' : 'Usa Claude (tokens de la suscripción, sin coste en dólares).';
+    : sinClaude ? 'No usa Claude.' : segunClaude('Usa Claude (tokens de la suscripción, sin coste en dólares).', 'Usa Claude, que ahora te cobra por uso.');
   const elegido = ORIGENES_PARRILLA.find(([id]) => id === f.origen) || [];
   const lanzar = h('button', { disabled: enMarcha ? true : null, onclick: () => lanzarParrilla() }, `${etiqueta} ›`);
   lanzar.className = 'primario principal lanzar-parrilla';
@@ -34234,7 +34259,7 @@ function textoCupo(cupo) {
    cancela, o {aunque_cupo} para mandar al servidor. */
 function confirmarEnvioClaude(plan, que) {
   const resumen = `${que}\n\nSe mandarán a Claude ${plan.n_cuentas} cuentas y ${plan.videos} vídeos `
-    + `(≈${Number(plan.tokens || 0).toLocaleString('es')} tokens, con tu membresía; no se paga aparte).\n`;
+    + `(≈${Number(plan.tokens || 0).toLocaleString('es')} tokens, ${segunClaude('con tu membresía; no se paga aparte', 'y Claude ahora te cobra por uso')}).\n`;
   if (plan.aviso_cupo) {
     return confirm(`⚠ ${plan.motivo}\n\n${resumen}\nPulsa «Aceptar» para seguir igualmente o «Cancelar» para esperar.`)
       ? { aunque_cupo: true } : null;
@@ -34736,7 +34761,7 @@ async function escribirTemasAprobados(n) {
   const cupoMalo = PAR.temasCupo && PAR.temasCupo.malo;
   const aviso = cupoMalo ? `⚠ ${textoCupo(PAR.temasCupo)} Si sigues, puede cortarse a medias; si pasa, no se pierde nada.\n\n` : '';
   if (!confirm(`${aviso}Se escribirán ${n} guion${n === 1 ? '' : 'es'} y se añadirán a la Parrilla de «${nombre}».\n`
-    + `Claude los escribe con tu membresía (no se paga aparte).${cupoMalo ? '' : ` ${textoCupo(PAR.temasCupo)}`}\n\n`
+    + `${segunClaude('Claude los escribe con tu membresía (no se paga aparte).', 'Los escribe Claude, que ahora te cobra por uso.')}${cupoMalo ? '' : ` ${textoCupo(PAR.temasCupo)}`}\n\n`
     + (cupoMalo ? 'Pulsa «Aceptar» para seguir igualmente.' : '¿Seguir?'))) return;
   try {
     const t = await conAvisoDeCupo(mas => pedir(rutaTemas('/escribir'), { method: 'POST',
@@ -36015,8 +36040,8 @@ function pintarRevisarChoques(ficha) {
   }
   if (c.estado === 'preguntar') {
     bloque.appendChild(h('div', { clase: 'aviso-coste-choques' },
-      h('div', {}, 'Esto hace ', h('strong', {}, 'una consulta a tu membresía de Claude'),
-        ' (no cuesta imágenes ni API). Solo lee las reglas: ', h('strong', {}, 'no cambia nada'), '.'),
+      h('div', {}, 'Esto hace ', h('strong', {}, segunClaude('una consulta a tu membresía de Claude', 'una consulta a Claude, que ahora te cobra por uso')),
+        segunClaude(' (no cuesta imágenes ni API)', ' (no cuesta imágenes)') + '. Solo lee las reglas: ', h('strong', {}, 'no cambia nada'), '.'),
       h('div', { clase: 'fila' },
         h('button', { clase: 'mini primario', onclick: () => revisarChoquesDeReglas(ficha) }, 'Sí, revisar'),
         h('button', { clase: 'mini', onclick: () => { c.estado = c.previo || 'nada'; repintarChoquesDeReglas(); } }, 'Cancelar'))));
@@ -36274,7 +36299,7 @@ function seccionClaveVidiq(ficha) {
     h('div', { clase: 'pista' },
       'Opcional. La clave MCP de la cuenta de vidIQ del Studio (app.vidiq.com → Account settings → MCP → crear '
       + 'clave). Con ella, la Parrilla puede pedir «Ideas con vidIQ» y Publicar ofrece «Mejorar con vidIQ» en el SEO '
-      + 'de cada vídeo. Va por el Claude de tu membresía (sin API de pago) y cada consulta gasta créditos de tu plan '
+      + 'de cada vídeo. ' + segunClaude('Va por el Claude de tu membresía (sin API de pago)', 'Va por Claude, que ahora te cobra por uso,') + ' y cada consulta gasta créditos de tu plan '
       + 'de vidIQ: todo es a pedido, nunca solo. No hace falta conectar ningún canal.'),
     h('div', { clase: 'fila' },
       h('b', {}, 'vidIQ'), h('span', { clase: 'crece' }),
@@ -36365,7 +36390,7 @@ async function mejorarConVidiq(f) {
     return;
   }
   if (!(await preguntarPublicar(`vidIQ va a investigar «${f.seo.palabra}», puntuar el título y proponer 3 títulos. `
-    + `Gasta ${aprox} créditos de vidIQ y algo de uso de tu membresía de Claude. No cambia ningún texto: `
+    + `Gasta ${aprox} créditos de vidIQ y algo de uso de ${segunClaude('tu membresía de Claude', 'Claude (que ahora se paga)')}. No cambia ningún texto: `
     + 'tú eliges qué usar.', { titulo: 'Mejorar con vidIQ', aceptar: 'Consultar vidIQ' }))) return;
   if (!(await guardarTextosPublicar())) return;
   try {
@@ -36401,7 +36426,7 @@ async function puntuarPortadaVidiq(f) {
     ? ` Ya la puntuaste el ${fechaCorta(p.al).slice(0, 16)} con este título (nota ${cifraVidiq(nota)}): `
       + 'solo merece la pena si has cambiado la portada en YouTube.' : '';
   if (!(await preguntarPublicar('vidIQ va a puntuar la portada que tiene este vídeo en YouTube (de 0 a 100) y decir qué '
-    + `cambiar para que la pulsen más. Gasta ${aprox} créditos de vidIQ y algo de uso de tu membresía de Claude. `
+    + `cambiar para que la pulsen más. Gasta ${aprox} créditos de vidIQ y algo de uso de ${segunClaude('tu membresía de Claude', 'Claude (que ahora se paga)')}. `
     + 'No cambia nada del vídeo.' + repetida, { titulo: 'Puntuar la portada con vidIQ', aceptar: 'Puntuar la portada' }))) return;
   if (!(await guardarTextosPublicar())) return;
   try {
@@ -36478,7 +36503,7 @@ function bloqueVidiqSeo(f) {
         onclick: () => mejorarConVidiq(f) },
       trabajando ? 'vidIQ está consultando…' : (r ? 'Volver a consultar' : 'Mejorar con vidIQ'))),
     h('div', { clase: 'meta' }, `Investiga la palabra clave de este vídeo, puntúa su título y propone 3 títulos con `
-      + `emojis. Gasta ${aprox} créditos de vidIQ y algo de uso de tu membresía de Claude. No cambia nada hasta que pulses «Usar».`),
+      + `emojis. Gasta ${aprox} créditos de vidIQ y algo de uso de ${segunClaude('tu membresía de Claude', 'Claude (que ahora se paga)')}. No cambia nada hasta que pulses «Usar».`),
     saldoVidiq());
   caja.appendChild(lineaDondeVidiq(f, v));
   if (v.error) caja.appendChild(cajaError(v.error));
@@ -36731,7 +36756,7 @@ function nombreEtapaPiloto(id) {
 /* Una parada que no espera al dueño (piloto-lista): se paró solo porque el
    vídeo tenía otra cosa en marcha, y se retoma sola cuando acaba. */
 function esperaSolaPiloto(v) {
-  return v.estado === 'parado' && v.tipo_parada === 'ocupado' && !!v.espera_sola;
+  return v.estado === 'parado' && ['ocupado', 'cupo'].includes(v.tipo_parada) && !!v.espera_sola;
 }
 
 function tarjetaVideoPiloto(v) {
@@ -36815,7 +36840,7 @@ function tarjetaVideoPiloto(v) {
   const autoPaso = v.auto ? v.auto.paso : '';
   const autoSinRehacer = ['no_publicar', 'retirando'].includes(autoPaso);
   const autoVivo = !!v.auto && !['no_publicar', 'publicado'].includes(autoPaso);
-  if (!autoSinRehacer && v.estado === 'parado' && v.tipo_parada && v.tipo_parada !== 'ocupado') {
+  if (!autoSinRehacer && v.estado === 'parado' && v.tipo_parada && !['ocupado', 'cupo'].includes(v.tipo_parada)) {
     botones.appendChild(h('button', { clase: 'mini primario', title: 'Ya lo has mirado: sigue desde donde se paró',
       onclick: () => seguirPiloto(v, true) }, 'Seguir igualmente'));
   }
@@ -36889,9 +36914,14 @@ async function seguirPiloto(v, forzar) {
 }
 
 async function pararPiloto(v) {
-  if (!await preguntarParrilla('Parar', v.estado === 'en_cola' ? 'Sale de la cola sin hacer nada. ¿Lo paro?'
+  /* parar un vídeo del automático suelta su hueco y al rato entra el guion
+     siguiente, que también se paga: se dice, porque quien para suele querer parar el gasto */
+  const otro = v.auto && v.auto.empieza_otro
+    ? ' OJO: el piloto automático de este proyecto sigue encendido y empezará el guion siguiente, que también '
+      + 'se paga. Si lo que quieres es parar el gasto, apágalo en Automatizar → Parrilla, «Piloto automático».' : '';
+  if (!await preguntarParrilla('Parar', (v.estado === 'en_cola' ? 'Sale de la cola sin hacer nada. ¿Lo paro?'
     : 'Lo que ya se esté pagando se acaba y se guarda; lo demás no se hace. Luego puedes «Reintentar» y '
-      + 'sigue donde iba. ¿Lo paro?', 'Parar', true)) return;
+      + 'sigue donde iba. ¿Lo paro?') + otro, 'Parar', true)) return;
   try {
     await pedir(rutaPiloto(`/videos/${encodeURIComponent(v.id)}/parar`), { method: 'POST' });
     toast('parando…');

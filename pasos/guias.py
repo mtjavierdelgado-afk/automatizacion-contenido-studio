@@ -1461,7 +1461,7 @@ GUIAS = {
             "📊 Con mis resultados: le pasa tus vídeos de este proyecto que mejor funcionaron, "
             "con las cifras guardadas en Publicar.",
             "Opus escribe como en claude.ai; Sonnet contesta antes. Usa tokens de la "
-            "suscripción, sin coste en dólares.",
+            "suscripción, sin coste en dólares (si el servidor usa una clave de API de Claude, se paga por uso).",
         ],
         "si": [
             "Empieza contándole el cliente, el objetivo y la red.",

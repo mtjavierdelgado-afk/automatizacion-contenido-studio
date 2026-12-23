@@ -3976,11 +3976,11 @@
 
   function botonEscribir(S, pista) {
     const b = el('button', { type: 'button', clase: 'ce-btn gc-escribir', disabled: S.escribiendo || (S.pid && !S.videoVale),
-      title: 'Claude escribe los textos con la ficha de tu negocio (usa el cupo de tu membresía, no cuesta dinero)',
+      title: 'Claude escribe los textos con la ficha de tu negocio (con tu suscripción no cuesta dinero)',
       onclick: () => escribirPorMi(S) }, S.escribiendo ? 'Escribiendo…' : (S.pid ? '✍️ Escríbelo por mí desde el vídeo' : '✍️ Escríbelo por mí'));
     const avisos = S.avisosIA.length ? el('ul', { clase: 'gc-avisos' }, ...S.avisosIA.map(a => el('li', {}, a))) : null;
     return el('div', { clase: 'gc-escribir-fila' }, b,
-      el('small', { clase: 'ce-pista' }, S.escribiendo ? 'Tarda entre 20 segundos y un minuto. Puedes ir eligiendo la foto.' : (pista || 'Sin dinero: usa el cupo de Claude de tu membresía.')),
+      el('small', { clase: 'ce-pista' }, S.escribiendo ? 'Tarda entre 20 segundos y un minuto. Puedes ir eligiendo la foto.' : (pista || 'Lo escribe Claude: con tu suscripción no cuesta dinero.')),
       avisos);
   }
 

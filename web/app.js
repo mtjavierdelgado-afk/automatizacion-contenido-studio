@@ -874,12 +874,15 @@ function toast(texto, malo) {
   lineas.push({ texto: String(texto), malo: !!malo });
   AVISO_FLOTANTE.lineas = lineas;
   AVISO_FLOTANTE.desde = ahora;
+  const algunMalo = lineas.some(l => l.malo);
+  // un «guardado» no sale dentro del amarillo del error de antes: cada uno en lo suyo
+  const mezcla = algunMalo && lineas.some(l => !l.malo);
   if (lineas.length === 1) n.textContent = lineas[0].texto;
   else {
     vaciar(n);
-    lineas.forEach(l => n.appendChild(h('div', { clase: 'linea-aviso' }, l.texto)));
+    lineas.forEach(l => n.appendChild(h('div', { clase: `linea-aviso${mezcla ? (l.malo ? ' linea-mala' : ' linea-buena') : ''}` }, l.texto)));
   }
-  const algunMalo = lineas.some(l => l.malo);
+  n.classList.toggle('mezcla', mezcla);
   n.classList.toggle('malo', algunMalo);
   n.classList.add('ver');
   clearTimeout(relojToast);
@@ -907,7 +910,12 @@ function errorDelVideo() {
   return h('div', { clase: 'error-cerrable' },
     cajaError(ERRORES[CLAVE_VIDEO_LIGHT]),
     h('button', { clase: 'mini fantasma', title: 'Ya lo he leído',
-      onclick: () => { limpiarError(CLAVE_VIDEO_LIGHT); repintarVideo(); } }, 'Cerrar'));
+      onclick: () => {
+        // leído: el mismo fallo no vuelve a salir en la siguiente recarga del vídeo
+        if (TANDA_MUERTA.id) TANDAS_LEIDAS.add(TANDA_MUERTA.id);
+        limpiarError(CLAVE_VIDEO_LIGHT);
+        repintarVideo();
+      } }, 'Cerrar'));
 }
 
 function mostrarError(paso, error) {
@@ -1375,7 +1383,7 @@ async function guardarParams(paso, silencioso) {
         || (cambio ? descendientesDe(paso) : [])).filter(otro => otro !== paso);
       toast(cambio === false
         ? 'sin cambios que guardar'
-        : `guardado${obsoletos.length ? ` · quedan obsoletos: ${obsoletos.map(nombreDe).join(', ')}` : ''}`);
+        : `guardado${obsoletos.length ? ` · quedan por actualizar: ${obsoletos.map(nombreDe).join(', ')}` : ''}`);
       await refrescarTodo();
     } else {
       // Guardado SILENCIOSO (autoguardado): sin repintar el panel, que aqui se
@@ -1985,7 +1993,7 @@ async function revertir(paso, version) {
   const texto = `Revertir ${nombreDe(paso)} a la v${version}.\n\n`
     + 'No se borra nada: solo se mueve el puntero de la versión activa.\n'
     + (abajo.length
-      ? `Quedarán obsoletos (habrá que rehacerlos): ${abajo.map(nombreDe).join(', ')}.`
+      ? `Quedarán por actualizar (habrá que rehacerlos): ${abajo.map(nombreDe).join(', ')}.`
       : 'No hay pasos aguas abajo.');
   if (!window.confirm(texto)) return;
   limpiarError(paso);
@@ -2587,9 +2595,7 @@ function pintarConfigDentro() {
       onclick: () => { conmutarConfig(false); abrirInicio(0); },
     }, 'Volver a ver la guía de inicio')));
   caja.appendChild(h('div', { clase: 'meta', estilo: 'margin-top:14px' },
-    `Se guardan en ${ficha.fichero}, fuera del repositorio. No hace falta `
-    + 'reiniciar: el motor de imagen recoge las cuentas nuevas solo, y el CLI '
-    + 'lee la suya en cada llamada.'));
+    'Tus claves se guardan solo en tu servidor. No hace falta reiniciar nada: lo que cambies aquí vale desde ya.'));
 }
 
 async function cargarAjustes() {
@@ -2630,6 +2636,8 @@ async function guardarCalidadImagen(calidad) {
  * Cambiarlo no toca ni un video hecho: la calidad entra en la firma de cada
  * imagen, asi que un cambio retroactivo las dejaria todas obsoletas y
  * regenerarlas se paga. */
+const NOMBRE_CALIDAD_AJUSTE = { low: 'Baja', medium: 'Media', high: 'Alta' };
+
 function seccionCalidadImagen() {
   const vista = estadoConfig();
   const datos = vista.ajustes;
@@ -2637,7 +2645,7 @@ function seccionCalidadImagen() {
     h('div', { clase: 'fila' },
       h('h3', {}, 'Calidad de las imágenes'),
       h('span', { clase: 'crece' }),
-      datos ? pastillaEstado('ok', datos.ajustes.calidad_imagen) : null));
+      datos ? pastillaEstado('ok', NOMBRE_CALIDAD_AJUSTE[datos.ajustes.calidad_imagen] || datos.ajustes.calidad_imagen) : null));
   if (!datos) {
     caja.appendChild(h('div', { clase: 'cargando' }, 'leyendo los costes...'));
     return caja;
@@ -2660,14 +2668,14 @@ function seccionCalidadImagen() {
       clase: 'fila-calidad' + (puesta ? ' elegida' : ''),
       disabled: puesta,
       title: puesta ? 'es la que está puesta'
-        : `los vídeos nuevos empezarán en ${fila.calidad}`,
+        : `los vídeos nuevos empezarán en calidad ${NOMBRE_CALIDAD_AJUSTE[fila.calidad] || fila.calidad}`,
       onclick: () => guardarCalidadImagen(fila.calidad),
     },
-      h('span', { clase: 'nombre' }, fila.calidad),
+      h('span', { clase: 'nombre' }, NOMBRE_CALIDAD_AJUSTE[fila.calidad] || fila.calidad),
       h('span', { clase: 'precio' },
-        `${fila.usd_total.toFixed(3)} $ por imagen`),
+        `${usdCorto(fila.usd_total)} por imagen`),
       h('span', { clase: 'meta desglose' },
-        `${fila.usd_imagen.toFixed(3)} la imagen + ${fila.usd_referencias.toFixed(3)} `
+        `${usdCorto(fila.usd_imagen)} la imagen + ${usdCorto(fila.usd_referencias)} `
         + 'las referencias'),
       h('span', { clase: 'meta veces' }, fila.veces_total > 1
         ? `×${fila.veces_total} de coste real, no ×${fila.veces_imagen}`
@@ -2677,7 +2685,7 @@ function seccionCalidadImagen() {
   caja.appendChild(h('div', { clase: 'meta' },
     'Es el punto de partida de los vídeos NUEVOS. Los que ya existen se quedan '
     + 'con la suya: se cambia por vídeo desde su propia ficha. Los vídeos con un '
-    + 'estilo de Foto realista empiezan como mínimo en MEDIUM: en LOW la piel '
+    + 'estilo de Foto realista empiezan como mínimo en Media: en Baja la piel '
     + 'sale lisa y la foto parece de plástico.'));
   return caja;
 }
@@ -2796,7 +2804,7 @@ function seccionDictado() {
   const opciones = [
     ['auto', 'Con OpenAI si hay clave',
       'Graba tu voz y la pasa a texto OpenAI: funciona en cualquier navegador y '
-      + 'entiende muy bien el castellano. Un minuto ≈ 0,003 $. Sin clave, usa el '
+      + `entiende muy bien el castellano. Un minuto ≈ ${usdCorto(datos.usd_minuto_dictado || 0.003)}. Sin clave, usa el `
       + 'del navegador.'],
     ['navegador', 'Siempre el del navegador (gratis)',
       'No se manda el audio a nadie de pago. Funciona en Chrome, Edge y Safari; '
@@ -3008,7 +3016,7 @@ function seccionCLI() {
       + 'entran una a una cuando la de arriba falla o se queda sin cupo. Un '
       + 'plazo agotado NO baja a la siguiente, a propósito: volvería a vencer.'),
     h('div', { clase: 'pista' },
-      'El nombre de cada una es sólo para ti —«la mía», «la del curro»— y se '
+      'El nombre de cada una es sólo para ti —«la mía», «la del trabajo»— y se '
       + 'puede dejar en blanco: es lo que sale en el aviso cuando una se queda '
       + 'sin cupo y entra la siguiente.'));
 
@@ -3066,7 +3074,7 @@ function tarjetaCuentaCLI(cuenta, indice, cuentas) {
     type: 'text', value: cuenta.etiqueta,
     title: 'Un nombre para ti: es el que sale en el aviso cuando esta cuenta '
       + 'falla y entra la siguiente',
-    placeholder: sesion.correo || 'ponle un nombre: «la mía», «la del curro»…',
+    placeholder: sesion.correo || 'ponle un nombre: «la mía», «la del trabajo»…',
     /* Autoguardado al salir del campo: escribir el nombre de una cuenta no
        necesita un botón. */
     onchange: () => guardarCuentasCLI(cuentas.map(
@@ -3369,7 +3377,7 @@ function seccionOtrasClaves(ficha) {
       'Dos catálogos con licencia libre. Sin ellas el vídeo se monta igual, '
       + 'pero sin banda sonora ni efectos.'));
   [['jamendo', 'Jamendo — música', 'el Client ID de tu aplicación en '
-    + 'developer.jamendo.com'],
+    + 'devportal.jamendo.com'],
    ['freesound', 'FreeSound — efectos', 'la API key de tu cuenta en '
     + 'freesound.org/apiv2/apply']].forEach(([id, titulo, pista]) => {
     const puesta = ((ficha[id] || {}).puesta) || false;
@@ -4060,7 +4068,7 @@ async function aplicarCapturas(paso, modo, ajuste) {
     const datos = await pedir(API.aplicarCapturas(APP.pid), { method: 'POST', cuerpo });
     const aplazados = Object.entries(datos.aplazados || {})
       .map(([otro, unidades]) => `${nombreDe(otro)} (${unidades.length})`);
-    toast(`aplicando ${(datos.grupos || []).length} grupo(s) en ${nombreDe(datos.paso)}`
+    toast(`aplicando ${plural((datos.grupos || []).length, 'grupo', 'grupos')} en ${nombreDe(datos.paso)}`
       + (aplazados.length ? ` · quedan para después: ${aplazados.join(', ')}` : ''));
     seguirTrabajo(datos.paso, datos.trabajo_id, async () => {
       delete APP.vista.montaje;
@@ -4135,7 +4143,7 @@ function importeCoste(ficha, hueco) {
     title: ficha.usd_estimado
       ? 'importe derivado de la tabla de tarifas (tarifas.json), no de una factura'
       : 'importe medido',
-  }, `$${Number(ficha.usd).toFixed(2)}`);
+  }, usdCorto(ficha.usd));
 }
 
 function pintarCoste() {
@@ -4148,15 +4156,15 @@ function pintarCoste() {
   const cli = proveedorDe(datos, 'claude_cli');
 
   nodo.appendChild(h('span', { clase: 'prov' }, h('b', {}, 'OpenAI'), importeCoste(abierto),
-    h('span', { clase: 'meta' }, `${corto(abierto.tokens.total)} tok`)));
-  nodo.appendChild(h('span', { clase: 'prov' }, h('b', {}, 'TTS'), importeCoste(voz),
+    h('span', { clase: 'meta' }, `${corto(abierto.tokens.total)} de consumo`)));
+  nodo.appendChild(h('span', { clase: 'prov' }, h('b', {}, 'Voz'), importeCoste(voz),
     h('span', { clase: 'meta' }, `${corto(voz.cantidad.caracteres)} car`)));
   // Claude va sin importe y no entra en el TOTAL
   nodo.appendChild(h('span', { clase: 'prov' }, h('b', {}, 'Claude'),
     h('span', { clase: 'meta', title: 'va contra la suscripción: no suma al total' },
-      `${corto(cli.tokens.total)} tok`)));
+      `${corto(cli.tokens.total)} de consumo`)));
   nodo.appendChild(h('span', { clase: 'prov total' }, h('b', {}, 'TOTAL'),
-    h('span', { clase: 'usd' }, `$${Number(datos.total_usd || 0).toFixed(2)}`)));
+    h('span', { clase: 'usd' }, usdCorto(datos.total_usd))));
 
   if (datos.presupuesto_usd) {
     const fraccion = Math.min(1, Number(datos.fraccion_presupuesto) || 0);
@@ -4190,7 +4198,7 @@ function seccionTarifaTTS(datos) {
       const salida = await pedir(API.tarifas(), {
         method: 'PUT', cuerpo: { usd_por_caracter: valor },
       });
-      toast(valor === null ? 'tarifa del TTS quitada'
+      toast(valor === null ? 'tarifa de la voz quitada'
         : `tarifa fijada en ${salida.usd_por_caracter} $ por carácter`);
       // refrescarCoste repinta el desglose el solo cuando esta abierto: llamarlo
       // aqui ademas ensenaria un instante la cifra vieja
@@ -4199,8 +4207,8 @@ function seccionTarifaTTS(datos) {
   };
 
   return h('div', { clase: puesta ? 'caja-info' : 'caja-aviso', estilo: 'margin-top:10px' },
-    h('b', {}, puesta ? `Tarifa del TTS: ${actual} $ por carácter. `
-      : 'El TTS sale «sin tarifa». '),
+    h('b', {}, puesta ? `Tarifa de la voz: ${actual} $ por carácter. `
+      : 'La voz sale «sin tarifa». '),
     puesta
       ? 'Cartesia factura por carácter, y en Sonic un crédito es un carácter. Lo que se '
         + 'anota es el coste marginal (el precio del crédito de más), no el prorrateo de '
@@ -4258,14 +4266,14 @@ async function pintarDesgloseCoste() {
       h('td', { clase: 'numerico meta' },
         voz.eventos ? `${corto(voz.cantidad.caracteres)} car` : ''),
       h('td', { clase: 'numerico meta' },
-        cli.eventos ? `${corto(cli.tokens.total)} tok` : ''),
-      h('td', { clase: 'numerico' }, `$${Number(ficha.total_usd || 0).toFixed(3)}`),
+        cli.eventos ? `${corto(cli.tokens.total)} de consumo` : ''),
+      h('td', { clase: 'numerico' }, usdCorto(ficha.total_usd)),
     ];
   };
 
   const tabla = h('table', { clase: 'tabla coste-pasos' },
     h('tr', {}, h('th', {}, 'Paso'), h('th', {}, 'OpenAI'), h('th', {}, ''),
-      h('th', {}, 'TTS'), h('th', {}, ''), h('th', {}, 'Claude'), h('th', {}, 'Total')));
+      h('th', {}, 'Voz'), h('th', {}, ''), h('th', {}, 'Claude'), h('th', {}, 'Total')));
   for (const ficha of (porPaso && listaDe(porPaso.pasos)) || []) {
     if (!ficha.eventos) continue;
     tabla.appendChild(h('tr', {}, h('th', {}, ficha.nombre || ficha.paso || 'sin paso'), fila(ficha)));
@@ -4288,7 +4296,7 @@ async function pintarDesgloseCoste() {
     h('div', { clase: 'fila' },
       h('h2', {}, `Coste de ${oHueco(datos.nombre, datos.proyecto)}`),
       h('span', { clase: 'crece' }),
-      h('span', { clase: 'meta' }, `${cifra(datos.eventos, '0')} evento(s)`
+      h('span', { clase: 'meta' }, `${plural(Number(datos.eventos) || 0, 'apunte', 'apuntes')}`
         + (datos.ultimo ? ` · último ${fechaCorta(datos.ultimo)}` : ''))),
     tabla,
     h('div', { clase: 'fila', estilo: 'margin-top:12px' },
@@ -4317,8 +4325,8 @@ async function pintarDesgloseCoste() {
     ausente.length ? h('div', { clase: 'caja-aviso', estilo: 'margin-top:10px' },
       `El medidor no está enganchado a: ${ausente.join(', ')}. Lo que gaste eso no se cuenta.`) : null,
     h('div', { clase: 'pista', estilo: 'margin-top:10px' },
-      h('span', { clase: 'usd derivado' }, '$0.00'), ' importe derivado de la tabla de tarifas · ',
-      h('span', { clase: 'usd medido' }, '$0.00'), ' importe medido · ',
+      h('span', { clase: 'usd derivado' }, '0,00 $'), ' importe derivado de la tabla de tarifas · ',
+      h('span', { clase: 'usd medido' }, '0,00 $'), ' importe medido · ',
       'Claude se mide solo en tokens y no suma al TOTAL: va contra la suscripción.')));
 }
 
@@ -4466,7 +4474,7 @@ function abrirPapelera() {
       const botonBorrar = h('button', { clase: 'peligro' }, 'Borrar definitivamente');
       const refrescarMandos = () => {
         contador.textContent = marcadas.size
-          ? `${marcadas.size} marcado(s) de ${lista.length}`
+          ? `${plural(marcadas.size, 'marcado', 'marcados')} de ${lista.length}`
           : `ninguno marcado (${lista.length} en la papelera)`;
         botonBorrar.disabled = !marcadas.size;
         cuerpo.querySelectorAll('tr[data-carpeta]').forEach(fila => {
@@ -4656,7 +4664,7 @@ async function borrarMarcadas(carpetas, lista, alTerminar) {
   }
   const megas = (bytes / (1024 * 1024)).toFixed(1);
   if (!window.confirm(
-    `Borrar DEFINITIVAMENTE ${carpetas.length} proyecto(s):\n\n`
+    `Borrar DEFINITIVAMENTE ${plural(carpetas.length, 'proyecto', 'proyectos')}:\n\n`
     + carpetas.map(c => `  · ${nombreDeCarpeta(c)}`).join('\n')
     + `\n\nSon ${ficheros} ficheros, ${megas} MB: el guion, las tomas de voz, las imágenes `
     + 'generadas y el render.\n\nESTO NO SE PUEDE DESHACER. No hay copia en ningún sitio.')) return;
@@ -4670,7 +4678,7 @@ async function borrarMarcadas(carpetas, lista, alTerminar) {
     }
   }
   if (fallos.length) toast(`no se han podido borrar ${fallos.length}: ${fallos[0]}`, true);
-  else toast(`${carpetas.length} proyecto(s) borrados (${megas} MB liberados)`);
+  else toast(`${plural(carpetas.length, 'proyecto borrado', 'proyectos borrados')} (${megas} MB liberados)`);
   await alTerminar();
 }
 
@@ -5255,7 +5263,7 @@ function resumenRitmo(ficha, clave) {
   // saltan de ancho al mover el deslizador, y lo que se lee es una cifra que
   // cambia de forma además de de valor.
   return `${ficha.nombre} · plano medio ~${ficha.media_s.toFixed(1).replace('.', ',')} s`
-    + ` · ~${Number(usd || 0).toFixed(2).replace('.', ',')} $/min`;
+    + ` · ~${usdCorto(usd)}/min`;
 }
 
 /* El deslizador. Cinco posiciones y una sola línea debajo: sin números de
@@ -5611,7 +5619,7 @@ function estadosDelCarril() {
   else {
     const datos = `${v.guion.bloques.length} bloques · ${miles(palabrasDelGuionLight(v))} palabras`;
     pasos.guion = guionViejo || quedaTandaLight('guion') === true
-      ? { e: 'aviso', txt: 'Guion obsoleto', detalle: datos, puede: true }
+      ? { e: 'aviso', txt: 'Guion por actualizar', detalle: datos, puede: true }
       : { e: 'hecho', txt: 'al día', detalle: datos, puede: true };
   }
 
@@ -5647,7 +5655,7 @@ function estadosDelCarril() {
     const n = obsoletasConocidas();
     const planos = ((PREVIA.ficha || {}).escenas || []).length;
     const detalle = PREVIA.ficha && PREVIA.pid === v.pid ? `${planos} planos` : 'la imagen de cada plano';
-    if (n) pasos.imagenes = { e: 'aviso', txt: `${n} ${n === 1 ? 'imagen obsoleta' : 'imágenes obsoletas'}`, detalle, puede: true };
+    if (n) pasos.imagenes = { e: 'aviso', txt: `${n} ${n === 1 ? 'imagen por actualizar' : 'imágenes por actualizar'}`, detalle, puede: true };
     else if (est('assets') === 'obsoleto') pasos.imagenes = { e: 'aviso', txt: 'por poner al día', detalle, puede: true };
     else if (notasImg) pasos.imagenes = { e: 'aviso', txt: `${notasImg} ${notasImg === 1 ? 'nota' : 'notas'} sin aplicar`, detalle, puede: true };
     else pasos.imagenes = { e: 'hecho', txt: 'al día', detalle, puede: true };
@@ -5671,7 +5679,7 @@ function estadosDelCarril() {
     else if (montaje.hay) {
       pasos.video = { e: 'aviso', txt: montaje.n ? `${montaje.n} ${montaje.n === 1 ? 'cambio' : 'cambios'} sin aplicar`
         : 'cambios sin aplicar', detalle, puede: true };
-    } else if (videoObsoletoLight()) pasos.video = { e: 'aviso', txt: 'Vídeo obsoleto', detalle: `${detalle} · de antes de tus cambios`, puede: true };
+    } else if (videoObsoletoLight()) pasos.video = { e: 'aviso', txt: 'Vídeo por actualizar', detalle: `${detalle} · de antes de tus cambios`, puede: true };
     else pasos.video = { e: 'hecho', txt: 'al día', detalle, puede: true };
   }
   return PASOS_CARRIL.map(p => Object.assign({ id: p.id, nombre: p.nombre, detalle: '', porque: '' }, pasos[p.id]));
@@ -5779,14 +5787,18 @@ function pasosDelCarril(pasos, actual) {
   });
   caja.appendChild(fila);
   if (v.pid) {
-    const datos = v.coste;
     const alDia = pasos.filter(p => p.e === 'hecho').length;
     caja.appendChild(h('button', {
       clase: 'gasto-video', title: 'Lo gastado en este vídeo: pulsa para verlo desglosado',
       onclick: () => abrirCosteDelVideo(v.pid),
     },
       h('span', { clase: 'meta' }, 'Gasto de este vídeo'),
-      h('b', {}, datos ? `$ ${Number(datos.total_usd || 0).toFixed(2)}` : '$ —'),
+      // viva, como la de la cabecera: llega después de pintar y se quedaba en «—» (D21)
+      enVivo(() => {
+        refrescarCosteLight();
+        const d = APP.light.video.coste;
+        return h('b', {}, d ? usdCorto(d.total_usd) : '…');
+      }),
       h('span', { clase: 'meta' }, `${alDia} de ${pasos.length} pasos al día`)));
   }
   return caja;
@@ -5926,6 +5938,7 @@ function campoRenombrar(pid, antes) {
     APP.light.renombrando = '';
     APP.light.renombrandoTexto = null;
     const nombre = String(entrada.value || '').trim();
+    if (guardar && !nombre) toast(`El nombre no puede quedar vacío: sigue siendo «${antes}»`, true);
     if (guardar && nombre && nombre !== antes) guardarNombreDeVideo(pid, nombre);
     else pintarLight();
   };
@@ -6931,7 +6944,8 @@ async function crearCliente() {
     texto: 'Un proyecto por cliente. Los estilos que crees dentro quedan en él, y sus vídeos con ellos.',
     campos: [{ clave: 'nombre', etiqueta: 'Nombre del cliente o proyecto', pista: 'Suyu Interiores' }],
     aceptar: 'Crear' });
-  if (!r || !r.nombre.trim()) return;
+  if (!r) return;
+  if (!r.nombre.trim()) { toast('No se ha creado: escribe el nombre del proyecto', true); return; }
   try {
     const datos = await pedir(`${BASE}/api/clientes`, { method: 'POST', cuerpo: { nombre: r.nombre } });
     await cargarClientes();
@@ -7025,7 +7039,8 @@ async function moverVideoACliente(video) {
       opciones: [{ valor: '', nombre: '— el de su estilo —' }]
         .concat(listaClientes().map(c => ({ valor: c.id, nombre: c.nombre }))) }],
     aceptar: 'Mover' });
-  if (!r) return;
+  // sin cambiar nada no se mueve: guardarlo lo fijaba al proyecto en el que ya estaba
+  if (!r || r.cliente === actual) return;
   try {
     await pedir(`${BASE}/api/clientes/videos/${encodeURIComponent(video.id)}`,
       { method: 'PUT', cuerpo: { cliente: r.cliente } });
@@ -7307,12 +7322,12 @@ function estadoCrearDeVideo(video) {
   const NOMBRE = { guion: 'el guion', voz: 'la voz', assets: 'las imágenes', render: 'el montaje' };
   const fallo = PASOS_DE_LA_TARJETA.find(paso => p[paso] === 'error');
   if (fallo) return { e: 'aviso', m: '⚠', t: `Falló ${NOMBRE[fallo]}` };
-  if (p.guion === 'obsoleto') return { e: 'aviso', m: '⚠', t: 'Guion obsoleto' };
+  if (p.guion === 'obsoleto') return { e: 'aviso', m: '⚠', t: 'Guion por actualizar' };
   if (p.voz === 'obsoleto') return { e: 'aviso', m: '⚠', t: 'Voz por regrabar' };
   if (r.imagenes_obsoletas) {
-    return { e: 'aviso', m: '⚠', t: `${plural(r.imagenes_obsoletas, 'imagen obsoleta', 'imágenes obsoletas')}` };
+    return { e: 'aviso', m: '⚠', t: `${plural(r.imagenes_obsoletas, 'imagen por actualizar', 'imágenes por actualizar')}` };
   }
-  if (p.render === 'obsoleto') return { e: 'aviso', m: '⚠', t: 'Vídeo obsoleto' };
+  if (p.render === 'obsoleto') return { e: 'aviso', m: '⚠', t: 'Vídeo por actualizar' };
   if (PASOS_DE_LA_TARJETA.some(paso => p[paso] === 'ejecutando')) return { e: 'curso', m: '⟳', t: 'Trabajando' };
   const DONDE = { guion: 'En el Guion', voz: 'En la Voz', assets: 'En las Imágenes', render: 'Por montar' };
   const paso = PASOS_DE_LA_TARJETA.find(x => p[x] !== 'listo');
@@ -7359,6 +7374,8 @@ function estadoPublicarDeVideo(video) {
   if (programadas) return { e: 'curso', m: '◷', t: `Programado · ${plural(programadas, 'red', 'redes')}` };
   const salieron = estados.filter(e => e === 'publicado' || e === 'a_mano').length;
   if (salieron) return { e: 'hecho', m: '✓', t: `Publicado en ${plural(salieron, 'red', 'redes')}` };
+  const crear = estadoCrearDeVideo(video);
+  if (crear && crear.e !== 'hecho') return { e: 'pend', m: '○', t: 'Con cambios sin montar' };
   return { e: 'pend', m: '○', t: 'Listo para publicar' };
 }
 
@@ -7368,7 +7385,11 @@ function pasaElFiltro(video, filtro) {
     const e = estadoCrearDeVideo(video);
     return !!e && e.e !== 'hecho';
   }
-  if (filtro === 'listos') return montadoDe(video);
+  if (filtro === 'listos') {
+    // con algo por rehacer está «En curso», no en los dos sitios (D21)
+    const e = estadoCrearDeVideo(video);
+    return montadoDe(video) && (!e || e.e === 'hecho');
+  }
   if (filtro === 'programados') return envios.some(e => ['programado', 'espera_ok', 'enviando', 'publicando'].includes(e));
   if (filtro === 'publicados') return envios.some(e => e === 'publicado' || e === 'a_mano');
   return true;
@@ -7639,7 +7660,8 @@ function seccionNombreDelProyecto(c) {
   entrada.addEventListener('input', () => { APP.light.nombreProyecto = { cid: c.cid, texto: entrada.value }; });
   const guardar = () => {
     const nombre = entrada.value.trim();
-    if (!nombre || nombre === c.cliente.nombre) return;
+    if (!nombre) { toast(`El nombre no puede quedar vacío: sigue siendo «${c.cliente.nombre}»`, true); return; }
+    if (nombre === c.cliente.nombre) return;
     APP.light.nombreProyecto = null;
     cambiarCliente(c.cliente, { nombre }, 'Proyecto renombrado');
   };
@@ -8305,11 +8327,18 @@ async function cargarVideoLight(pid) {
     pintarLight();
   }
   try {
+    /* LO ESCRITO Y SIN GUARDAR, ANTES DE LEER NADA: de este vídeo o del que se
+       deja. Cada cosa va a SU vídeo (lo lleva apuntado). */
+    await guardarBloquesPendientesLight();
+    if (v.pedido && v.pedido.reloj) await volcarEncargoLight(v.pedido);
     const proyecto = await pedir(API.proyecto(pid));
     /* lo que se estaba viendo de OTRO vídeo no se queda en este. Contra
        `cargadoDe` y no contra `pid`: abrir un vídeo ya apunta su pid ANTES de
        cargarlo (`recordarVideoLight`). */
     if (v.cargadoDe !== pid) {
+      /* NI SU ERROR: la caja del fallo es UNA para la pantalla, y sin esto el
+         de un vídeo salía en todos los que se abrían después (23-12-2026). */
+      limpiarError(CLAVE_VIDEO_LIGHT);
       v.planos = [];
       v.firmaPlanos = '';
       v.subtitulosRotos = undefined;
@@ -8379,19 +8408,30 @@ async function cargarVideoLight(pid) {
  * —Edge se cayó en un plano y se llevó la tanda por delante— y desde fuera se
  * lee como que el botón no hizo nada, que es lo peor que puede leerse.
  *
- * Se mira el último trabajo de generación del proyecto y, si acabó en error, se
- * enseña. No se relanza nada: qué hacer con un fallo lo decide quien mira. */
+ * Se mira el último trabajo del vídeo y, si es una generación que acabó en
+ * error, se enseña. El servidor los da del más NUEVO al más viejo: el último es
+ * el primero (se miraba el del final, y un fallo antiguo salía para siempre
+ * mientras el de ahora no se decía; 23-12-2026). Si después del fallo salió
+ * bien otra cosa, ya no se cuenta. No se relanza nada: qué hacer con un fallo
+ * lo decide quien mira. */
+const TANDAS_LEIDAS = new Set();
+const TANDA_MUERTA = { id: '' };
+
 async function contarLaTandaQueMurio(pid) {
   if (ERRORES[CLAVE_VIDEO_LIGHT]) return;      // ya hay un error a la vista
   try {
     const datos = await pedir(
       `${API.trabajosVivos()}?proyecto=${encodeURIComponent(pid)}`);
-    const generaciones = (datos.trabajos || [])
-      .filter(t => String(t.nombre || '').startsWith('generar:'));
-    const ultimo = generaciones[generaciones.length - 1];
-    if (!ultimo || ultimo.estado !== 'error') return;
+    if (APP.light.video.pid !== pid) return;   // se abrió otro vídeo mientras contestaba
+    const ultimo = (datos.trabajos || []).find(t => !NO_SON_DEL_VIDEO.test(String(t.nombre || '')));
+    if (!ultimo || ultimo.estado !== 'error' || TANDAS_LEIDAS.has(ultimo.id)
+      || !String(ultimo.nombre || '').startsWith('generar:')) return;
+    TANDA_MUERTA.id = ultimo.id;
+    // sin el nombre de la clase del error («RuntimeError»): no le dice nada a quien lee
+    const motivo = partirError(ultimo.error || 'no se sabe por qué');
     mostrarError(CLAVE_VIDEO_LIGHT, new Error(
-      `la última generación se cortó: ${ultimo.error || 'sin motivo'}`));
+      `La última vez que se generó algo de este vídeo no acabó: ${motivo.titular}`
+      + (motivo.detalle ? `\n\n${motivo.detalle}` : '')));
   } catch (e) { /* no poder mirarlo no puede tumbar la pantalla */ }
 }
 
@@ -8736,7 +8776,7 @@ function ayudaEstructura(c) {
     + (c.nuevo
       ? 'El vídeo nace además con un montaje más vivo (la imagen se mueve y se '
         + 'reencuadra, las cifras saltan y hay barra de progreso) sin pagar ninguna imagen más.'
-      : 'Cambiarlo deja el guion obsoleto. El montaje de este vídeo no cambia: '
+      : 'Cambiarlo deja el guion por actualizar. El montaje de este vídeo no cambia: '
         + 'se toca en «Ajustes del montaje».')
     + ' No es el «Clase» de «El tipo de relato» (ese decide cómo se dibuja).';
 }
@@ -8803,9 +8843,9 @@ function avisoCambioDeEstructura(c) {
   }).then(f => {
     const k = f.coste || {};
     vaciar(linea).append('Cambiar la estructura reescribe el guion ENTERO. Después hay que '
-      + `volver a grabar toda la voz (≈ ${Number(k.usd_tts || 0).toFixed(2)} $) y redibujar `
+      + `volver a grabar toda la voz (≈ ${usdCorto(k.usd_tts)}) y redibujar `
       + `casi todas las imágenes (${k.imagenes || '?'} imágenes, ≈ `
-      + `${Number(k.usd_imagenes || 0).toFixed(2)} $): unos ${Number(k.usd_total || 0).toFixed(2)} $ `
+      + `${usdCorto(k.usd_imagenes)}): unos ${usdCorto(k.usd_total)} `
       + 'en total, según el cotizador. Nada se paga hasta que lo pidas.');
   }).catch(() => {
     vaciar(linea).append('Cambiar la estructura reescribe el guion ENTERO. Después hay que '
@@ -8900,6 +8940,14 @@ function campoDelNombreEncargo(c) {
   return [nombre];
 }
 
+/* UN ESTILO SIN LÁMINAS NO PUEDE DIBUJAR (el servidor pide tres): se dice al
+   empezar y no con el guion y la voz ya hechos (D15). No impide seguir. */
+function avisoSinLaminas(cuantas) {
+  if (typeof cuantas !== 'number' || cuantas >= 3) return null;
+  return h('div', { clase: 'caja-aviso sin-laminas' }, `Este estilo ${cuantas ? `tiene ${plural(cuantas, 'lámina', 'láminas')}` : 'no tiene ninguna lámina'} `
+    + 'y hacen falta 3 para dibujar: el guion y la voz saldrían, pero las imágenes no. Complétalo antes en su ficha (paso Estilo → «Cómo se ve»).');
+}
+
 function vistaElegidoLight() {
   const ficha = fichaLight(APP.light.abierto) || estiloElegido();
   const e = encargoVideoLight();
@@ -8919,6 +8967,9 @@ function vistaElegidoLight() {
   caja.appendChild(h('div', { clase: 'caja-info' },
     'Lo que se le va a pedir al redactor. No se guarda nada hasta «Generar el guion», abajo: '
     + 'entonces se crea el vídeo y se redacta su guion (no se dibuja nada todavía).'));
+
+  const sinLaminas = avisoSinLaminas((((ficha.datos || {}).estilo || {}).referencias || []).length);
+  if (sinLaminas) caja.appendChild(sinLaminas);
 
   // Un vídeo a medias tiene prioridad sobre empezar otro: se generó durante
   // minutos y se está mirando desde el móvil.
@@ -8954,7 +9005,8 @@ function barraDelEncargoNuevo(ficha) {
   pintarCosteDelEncargoLight(e, plan);
   return barraDeAccion({ estado: { e: 'pend', texto: 'Borrador: aún no se ha guardado nada' }, plan,
     botones: [botonDeBarra(h('button', { onclick: () => crearYGenerarLight(ficha) }, 'Generar el guion'),
-      { ayuda: 'Crea el vídeo y redacta el guion con tu cuenta de Claude (gratis). No dibuja nada todavía: '
+      { disabled: CREANDO_VIDEO.si,
+        ayuda: 'Crea el vídeo y redacta el guion con tu cuenta de Claude (gratis). No dibuja nada todavía: '
         + 'las imágenes se generan después, con su precio delante.' })] });
 }
 
@@ -9193,10 +9245,10 @@ function textoDeCoste(ficha) {
   const pl = ficha.planos || {};
   if (c.imagenes_hechas) {
     return `${pl.total} planos · ${c.imagenes_por_generar} imágenes `
-      + `(${c.imagenes_hechas} ya hechas) · ≈ ${Number(c.usd_por_generar || 0).toFixed(2)} $ `
-      + `· hasta ${Number(c.usd_total || 0).toFixed(2)} $ si hay que rehacerlas`;
+      + `(${c.imagenes_hechas} ya hechas) · ≈ ${usdCorto(c.usd_por_generar)} `
+      + `· hasta ${usdCorto(c.usd_total)} si hay que rehacerlas`;
   }
-  return `${pl.total} planos · ${c.imagenes} imágenes · ≈ ${Number(c.usd_total || 0).toFixed(2)} $`;
+  return `${pl.total} planos · ${c.imagenes} imágenes · ≈ ${usdCorto(c.usd_total)}`;
 }
 
 /* EL MATERIAL. Una lista de cajas: cada una es un enlace o un texto, y el
@@ -9316,8 +9368,8 @@ function campoImagenDelEspacio(ef, urlGuardada, alCambiar) {
         onclick: () => { ef.imagen_nueva = null; ef.quitar_imagen = true; alCambiar(); },
       }, 'Quitarla') : null),
     h('div', { clase: 'pista' }, 'Se adjunta a cada imagen de plano de este sitio (no a los '
-      + 'secundarios) para que se reconozca el lugar. Se paga como una referencia más: alrededor '
-      + 'de medio céntimo por imagen. Con el tipo de relato «Un espacio que cambia» o «Producto» '
+      + 'secundarios) para que se reconozca el lugar. Se paga como una referencia más '
+      + 'en cada imagen. Con el tipo de relato «Un espacio que cambia» o «Producto» '
       + 'no hace falta: el Studio dibuja la imagen base del sitio a partir de esta descripción '
       + '(en «El tipo de relato», donde la apruebas); si subes una, puedes usarla como base, gratis.'));
 }
@@ -10206,7 +10258,7 @@ function avisoSitiosDeLineas(est, corriendo) {
     ? `El reparto y los sitios se escribieron leyendo la voz, no tus ${s.lineas} líneas visuales: `
       + 'las imágenes pueden salir en un sitio que ninguna línea pide, o sin la hoja de quien sale. '
       + 'Repártelos desde las líneas antes de generar.'
-    : `${nuevas} línea(s) visual(es) son nuevas desde que se repartió (${s.nuevas.slice(0, 6).join(', ')}): `
+    : `${plural(nuevas, 'línea visual es nueva', 'líneas visuales son nuevas')} desde que se repartió (${s.nuevas.slice(0, 6).join(', ')}): `
       + 'no tienen sitio ni reparto asignado. Vuelve a repartir desde las líneas.';
   return h('div', { clase: 'caja-aviso aviso-sitios-lineas' },
     h('div', {}, texto),
@@ -10301,7 +10353,21 @@ function opcionesParaCrear(e) {
   return salida;
 }
 
+/* UN DOBLE CLIC NO CREA DOS VÍDEOS: mientras se crea uno, el botón se apaga y
+   esta no vuelve a salir (la misma guarda que `lanzarTandaLight`). */
+const CREANDO_VIDEO = { si: false };
+
 async function crearYGenerarLight(estilo) {
+  if (CREANDO_VIDEO.si) return;
+  CREANDO_VIDEO.si = true;
+  repintarBarra();
+  try { await crearYGenerarLightYa(estilo); } finally {
+    CREANDO_VIDEO.si = false;
+    repintarBarra();
+  }
+}
+
+async function crearYGenerarLightYa(estilo) {
   const e = encargoVideoLight();
   if (!String(e.material || '').trim()) {
     toast('No hay material: escribe o pega de qué va este vídeo', true);
@@ -10456,9 +10522,9 @@ function vistaEncargoVideoLight() {
 
   /* en el móvil, plegado en una línea (ver `avisoPlegable`) */
   caja.appendChild(v.guion
-    ? avisoPlegable('encargo-con-guion', 'Lo que cambies aquí deja el guion obsoleto',
+    ? avisoPlegable('encargo-con-guion', 'Lo que cambies aquí deja el guion por actualizar',
       'Esto es lo que se le pidió al redactor, y de aquí salió el guion que hay. '
-      + 'Lo que cambies se guarda solo y deja el guion obsoleto: la barra de abajo ofrece '
+      + 'Lo que cambies se guarda solo y deja el guion por actualizar: la barra de abajo ofrece '
       + 'regenerarlo, y con él se rehacen después la voz y las imágenes que ya '
       + 'no cuadren; lo que siga valiendo no se vuelve a pagar. El nombre se '
       + 'cambia sin regenerar nada. El formato rehace TODAS las imágenes.')
@@ -10521,7 +10587,9 @@ function pieDeEncargo() {
       disabled: queda === false,
       secundario: !!montar && queda === false,
       ayuda: unirAyuda(ayudaEncargo(hayGuion, queda), textoDelPlan('guion')) });
-  const estado = (hayGuion && queda) ? { e: 'aviso', texto: 'Guion obsoleto' }
+  const sinGuardar = (v.pedido || {}).sinGuardar;
+  const estado = sinGuardar ? { e: 'aviso', texto: sinGuardar }
+    : (hayGuion && queda) ? { e: 'aviso', texto: 'Guion por actualizar' }
     : cambios.hay ? { e: 'aviso', texto: `Encargo guardado · ${cambios.n ? `${cambios.n} ${cambios.n === 1 ? 'cambio' : 'cambios'}` : 'cambios'} del montaje sin aplicar` }
       : { e: hayGuion ? 'hecho' : 'pend', texto: hayGuion ? 'Encargo guardado · el guion lo recoge todo' : 'Encargo guardado' };
   return barraDeAccion({ clase: 'pie-encargo', estado,
@@ -10537,7 +10605,7 @@ function ayudaEncargo(hayGuion, queda) {
   }
   return hayGuion
     ? 'Vuelve a redactar el guion con el encargo de ahora. La voz y las '
-      + 'imágenes que dependan de lo que cambie quedan obsoletas y se rehacen '
+      + 'imágenes que dependan de lo que cambie quedan por actualizar y se rehacen '
       + 'después, desde su propia pantalla.'
     : 'Lee el material y redacta el guion con el estilo del vídeo. No dibuja '
       + 'nada todavía.';
@@ -10585,7 +10653,10 @@ async function volcarEncargoLight(pedido) {
   }
   const nombre = String(copia.nombre || '').trim();
   const renombrar = !!nombre && nombre !== guardado.nombre;
-  if (!Object.keys(porPaso).length && !renombrar) return;
+  if (!Object.keys(porPaso).length && !renombrar) {
+    if (pedido.sinGuardar) { pedido.sinGuardar = ''; repintarPieDeEncargo(); }
+    return;
+  }
   try {
     for (const paso of ['ingesta', 'brief', 'guion']) {
       if (!porPaso[paso]) continue;
@@ -10607,6 +10678,7 @@ async function volcarEncargoLight(pedido) {
         if (video.id === pid) video.nombre = ahora;
       });
     }
+    pedido.sinGuardar = '';
     if (APP.light.video.pid !== pid) return;
     /* Los estados de los pasos han cambiado en cascada y la pantalla los lee
        de las fichas: se vuelven a pedir, sin repintar el formulario (se está
@@ -10615,7 +10687,18 @@ async function volcarEncargoLight(pedido) {
     refrescarPlanLight('guion', true);
     repintarPieDeEncargo();
   } catch (e) {
-    toast(`no se ha podido guardar el encargo: ${e.message}`, true);
+    /* LA BARRA LO DICE Y SE REINTENTA SOLO (23-12-2026): con el servidor caído
+       seguía el «✓ Encargo guardado» y no se volvía a probar hasta tocar algo.
+       Un «no» del servidor (4xx) no se repite: volvería a decir que no. */
+    const reintenta = !e.status || e.status >= 500;
+    const primera = !pedido.sinGuardar;
+    pedido.sinGuardar = reintenta ? 'Sin guardar · reintentando…' : 'Sin guardar: el último cambio no vale';
+    if (reintenta) pedido.reloj = setTimeout(() => volcarEncargoLight(pedido), 5000);
+    if (primera || !reintenta) {
+      toast(reintenta ? 'El encargo está sin guardar: el servidor no contesta. Se reintenta solo.'
+        : `no se ha podido guardar el encargo: ${e.message}`, true);
+    }
+    if (APP.light.video.pid === pid) repintarPieDeEncargo();
   }
 }
 
@@ -10704,7 +10787,7 @@ function panelOrtografia(fuente, opciones) {
     const revisados = Math.max(0, (est.revisados || 0) - sinRevisar);
     if (sinRevisar) {
       caja.appendChild(h('div', { clase: 'caja-aviso' },
-        `${sinRevisar} texto(s) se han quedado sin revisar: el corrector devolvió una respuesta rota `
+        `${plural(sinRevisar, 'texto se ha quedado', 'textos se han quedado')} sin revisar: el corrector devolvió una respuesta rota `
         + 'en esa parte. Lo demás está revisado; pulsa «Revisar otra vez» para repasarlos.'));
     }
     if (!props.length) {
@@ -10884,7 +10967,7 @@ async function aplicarOrtografia(fuente) {
   const elegidas = (est.propuestas || []).filter(p => (est.marcadas || new Set()).has(p.id));
   if (!elegidas.length) { toast('No hay ninguna marcada', true); return; }
   if (fuente === 'guion' && v.audio && !window.confirm(
-    `La voz ya está grabada: corregir ${elegidas.length} bloque(s) del guion deja su voz por regrabar, `
+    `La voz ya está grabada: corregir ${plural(elegidas.length, 'bloque', 'bloques')} del guion deja su voz por regrabar, `
     + 'y regrabar se paga. Para que solo se lea bien, cancela y corrige los subtítulos en la pantalla '
     + 'Vídeo (gratis). ¿Corregimos el guion?')) return;
   // LO QUE SE DEJA SIN MARCAR no se vuelve a proponer (lo recuerda el servidor)
@@ -10925,13 +11008,13 @@ async function aplicarOrtografia(fuente) {
        «N corrección(es) puestas» lo tapaba al instante. Lo que queda a mano,
        además, se queda en el panel con su texto. */
     if (aMano.length) {
-      const aviso = `${puestas} corrección(es) puestas; ${aMano.length} hay que corregirla(s) a mano `
+      const aviso = `${plural(puestas, 'corrección puesta', 'correcciones puestas')}; ${aMano.length} hay que corregir a mano `
         + `(${aMano.map(p => p.id).join(', ')}): llevan pausas o marcas de la voz, o el bloque ha `
         + 'cambiado desde la revisión, y no se han podido poner sin tocarlo.';
       toast(aviso, true);
       ORTOGRAFIA_VIVA.set(clave, { estado: 'aplicada', aviso, aMano });
     } else {
-      toast(`${puestas} corrección(es) puestas`);
+      toast(plural(puestas, 'corrección puesta', 'correcciones puestas'));
       ORTOGRAFIA_VIVA.delete(clave);
     }
     if (videoAbierto().pid === pid) pintarLight();
@@ -10981,7 +11064,7 @@ function panelEditorial() {
   const sinRevisar = Number(est.sin_revisar) || 0;
   if (sinRevisar) {
     caja.appendChild(h('div', { clase: 'caja-aviso' },
-      `${sinRevisar} bloque(s) se han quedado sin revisar: ${est.detalle || 'el corrector devolvió una respuesta rota'}. `
+      `${plural(sinRevisar, 'bloque se ha quedado', 'bloques se han quedado')} sin revisar: ${est.detalle || 'el corrector devolvió una respuesta rota'}. `
       + 'Pulsa «Revisión editorial» otra vez para repasarlos.'));
   }
   const props = est.propuestas || [];
@@ -10994,8 +11077,8 @@ function panelEditorial() {
   const aceptadas = props.filter(p => est.hechas[p.id] === 'aceptada').length;
   caja.appendChild(h('div', { clase: 'meta' }, pendientes.length
     ? `${pendientes.length} de ${props.length} propuestas por decidir`
-      + (aceptadas ? ` · ${aceptadas} aceptada(s)` : '')
-    : `Decididas las ${props.length} propuestas (${aceptadas} aceptada(s)).`));
+      + (aceptadas ? ` · ${plural(aceptadas, 'aceptada', 'aceptadas')}` : '')
+    : `Decididas las ${props.length} propuestas (${plural(aceptadas, 'aceptada', 'aceptadas')}).`));
   const lista = h('div', { clase: 'lista-ortografia' });
   props.forEach(p => {
     const hecha = est.hechas[p.id];
@@ -11092,9 +11175,9 @@ async function aceptarEditorial(ids) {
     elegidas.forEach(p => { est.hechas[p.id] = aMano.includes(p) ? 'a_mano' : 'aceptada'; });
     const puestas = elegidas.length - aMano.length;
     const tocados = Object.keys(nuevos);
-    let aviso = `${puestas} propuesta(s) puestas en el guion`;
+    let aviso = `${plural(puestas, 'propuesta puesta', 'propuestas puestas')} en el guion`;
     if (aMano.length) {
-      aviso += `; ${aMano.length} hay que ponerla(s) a mano (${aMano.map(p => p.bloque).join(', ')}): `
+      aviso += `; ${aMano.length} hay que poner a mano (${aMano.map(p => p.bloque).join(', ')}): `
         + 'ese trozo ya no está igual en el bloque';
     }
     if (v.audio && tocados.length) aviso += `. Hay que regrabar la voz de ${tocados.join(', ')}`;
@@ -11202,7 +11285,7 @@ function ortografiaDeCampo(clave, campo) {
         Object.keys(lineasDe).forEach(k => { nuevos[k] = lineasDe[k].join('\n'); });
         if (campo.partes) campo.ponerPartes(nuevos);
         else campo.poner(nuevos['']);
-        toast(`${props.length} corrección(es) puestas`);
+        toast(plural(props.length, 'corrección puesta', 'correcciones puestas'));
         pintar();
       } }, 'Poner las correcciones'),
       h('button', { clase: 'mini fantasma', type: 'button', onclick: () => {
@@ -11282,7 +11365,12 @@ async function lanzarTandaLight(tanda, modo, avisado) {
   if (LANZANDO_TANDA[pid]) return;
   LANZANDO_TANDA[pid] = true;
   repintarBarra();
-  try { await lanzarTandaLightYa(tanda, modo, v, pid); } finally {
+  try {
+    // lo tecleado en el último segundo entra en lo que se genera (y se paga)
+    await guardarBloquesPendientesLight();
+    if (v.pedido && v.pedido.pid === pid && v.pedido.reloj) await volcarEncargoLight(v.pedido);
+    await lanzarTandaLightYa(tanda, modo, v, pid);
+  } finally {
     delete LANZANDO_TANDA[pid];
     repintarBarra();
   }
@@ -11514,8 +11602,8 @@ function textoDelPlan(tanda) {
   }
   if (coste.usd_total) {
     partes.push(coste.imagenes_hechas
-      ? `≈ ${Number(coste.usd_por_generar).toFixed(2)} $ · hasta ${Number(coste.usd_total).toFixed(2)} $ si hay que rehacerlas`
-      : `≈ ${Number(coste.usd_total).toFixed(2)} $`);
+      ? `≈ ${usdCorto(coste.usd_por_generar)} · hasta ${usdCorto(coste.usd_total)} si hay que rehacerlas`
+      : `≈ ${usdCorto(coste.usd_total)}`);
   }
   return partes.join(' · ');
 }
@@ -11716,9 +11804,9 @@ function costeLightAhora() {
   // Claude va sin importe y no entra en el TOTAL
   caja.appendChild(h('span', { clase: 'prov' }, h('b', {}, 'Claude'),
     h('span', { clase: 'meta', title: 'va contra la suscripción: no suma al total' },
-      `${corto(cli.tokens.total)} tok`)));
+      `${corto(cli.tokens.total)} de consumo`)));
   caja.appendChild(h('span', { clase: 'prov total' }, h('b', {}, 'Total'),
-    h('span', { clase: 'usd' }, `$${Number(datos.total_usd || 0).toFixed(2)}`)));
+    h('span', { clase: 'usd' }, usdCorto(datos.total_usd))));
   if (datos.presupuesto_usd) {
     const fraccion = Math.min(1, Number(datos.fraccion_presupuesto) || 0);
     caja.appendChild(h('span', {
@@ -11822,7 +11910,7 @@ async function abrirCosteDelVideo(pid) {
   const confirmadas = Number(d.imagenes_confirmadas || 0);
   const estimadas = Number(d.imagenes_estimadas || 0);
   cuerpo.appendChild(h('div', { clase: 'meta' },
-    `${confirmadas} imagen(es) con el importe que devolvió OpenAI (sus tokens reales)`
+    `${plural(confirmadas, 'imagen', 'imágenes')} con el importe que devolvió OpenAI (sus tokens reales)`
     + (estimadas ? `; ${estimadas} sin ese dato, calculadas con la tarifa y sus referencias` : '')
     + '. La voz, por los caracteres que se enviaron a Cartesia.'));
   cuerpo.appendChild(h('h2', {}, 'Este vídeo'));
@@ -11866,7 +11954,7 @@ async function abrirCosteDelVideo(pid) {
   if ((d.claude || []).length) {
     const det = h('details', {}, h('summary', {}, 'Claude, por para qué se usó (del coste del vídeo)'));
     det.appendChild(h('table', { clase: 'tabla tabla-coste' }, h('tbody', {},
-      ...d.claude.slice(0, 15).map(c => filaCoste(c.para, `${c.llamadas} llamada(s)`, 0,
+      ...d.claude.slice(0, 15).map(c => filaCoste(c.para, plural(c.llamadas, 'llamada', 'llamadas'), 0,
         `${tokensCorto(c.tokens)} tokens nuevos${c.cache ? ` + ${tokensCorto(c.cache)} de caché` : ''}`)))));
     cuerpo.appendChild(det);
   }
@@ -12015,8 +12103,7 @@ function bloqueOtroIdioma(v) {
 
 function dolaresOtroIdioma(valor) {
   if (valor == null) return '—';
-  const n = Number(valor) || 0;
-  return n < 0.01 && n > 0 ? 'menos de 0,01 $' : `${n.toFixed(2).replace('.', ',')} $`;
+  return usdCorto(valor);
 }
 
 function abrirOtroIdioma(pid) {
@@ -12158,7 +12245,7 @@ function abrirOtroIdioma(pid) {
       h('li', {}, 'Se crea un vídeo nuevo: ',
         h('input', { type: 'text', clase: 'otro-idioma-nombre', value: est.nombre, maxlength: 80,
           disabled: est.lanzando, oninput: ev => { est.nombre = ev.target.value; } })),
-      h('li', {}, `Claude traduce el guion al ${nombreIdioma}, plano a plano y sin reescribirlo (${e.claude.palabras} palabras${info.cartelas ? `, y ${info.cartelas} texto(s) de cartela` : ''}).`),
+      h('li', {}, `Claude traduce el guion al ${nombreIdioma}, plano a plano y sin reescribirlo (${e.claude.palabras} palabras${info.cartelas ? `, y ${plural(info.cartelas, 'texto', 'textos')} de cartela` : ''}).`),
       h('li', {}, `Se graba la voz en ${nombreIdioma}, con subtítulos en ${nombreIdioma}.`),
       h('li', {}, `Se monta con las mismas ${e.imagenes.reutilizadas} imágenes, sin volver a dibujarlas. Si con la voz nueva no salieran los mismos planos, se para antes de montar y no dibuja nada.`)));
     const voces = est.voces || [];
@@ -12556,7 +12643,21 @@ function parrafoKaraokeLight(bloque, conAudio, texto) {
    editor y el que `p4_voz` aplica al grabar — así una corrección a mano llega
    al audio sin volver a pedirle el guion entero al modelo. */
 let _guardadoBloqueLight = null;
+/* {vídeo: {bloque: su entrada, o null si se quitó la corrección}}, o null si no
+   hay nada. CON SU VÍDEO: el reloj salta 0,7 s después, y con el vídeo abierto
+   ENTONCES el texto de A acababa escrito en B (23-12-2026). Y solo los bloques
+   TOCADOS: mandando el cajón entero, una segunda pestaña borraba lo que había
+   guardado la primera. */
 let _bloquesPorGuardarLight = null;
+let _guardandoBloquesLight = Promise.resolve();
+//: El último guardado del guion no llegó y se está reintentando.
+const GUION_SIN_GUARDAR = { si: false };
+
+function apuntarBloqueLight(pid, bid, entrada) {
+  _bloquesPorGuardarLight = _bloquesPorGuardarLight || {};
+  const deEste = _bloquesPorGuardarLight[pid] = _bloquesPorGuardarLight[pid] || {};
+  deEste[bid] = entrada === undefined ? null : entrada;
+}
 
 /* LA PAUSA DEL FINAL DE UN BLOQUE, tal cual está escrita: los <break> que van
    detrás de la última palabra (con las anotaciones de cola entre medias). Es
@@ -12621,27 +12722,52 @@ function guardarBloqueLight(bid, texto, original, insertado) {
        texto con sus marcas, no el visible. Pegarle otra la duplicaba. */
     ficha.params.bloques[bid] = { texto: pausa && !pausaFinalTts(texto) ? `${texto}${pausa}` : texto };
   }
-  _bloquesPorGuardarLight = ficha.params.bloques;
+  apuntarBloqueLight(v.pid, bid, ficha.params.bloques[bid]);
+  programarGuardadoBloquesLight(700);
+}
+
+function programarGuardadoBloquesLight(espera) {
   clearTimeout(_guardadoBloqueLight);
   _guardadoBloqueLight = setTimeout(() => {
     guardarBloquesPendientesLight().then(refrescarEstructuraLight);
-  }, 700);
+  }, espera);
 }
 
 /* LO QUE QUEDA POR GUARDAR, YA. El autoguardado espera 700 ms a que se deje de
    escribir, y «Hecho» + «Regrabar» se pulsan en menos: la regrabación salía
    con el texto de antes de la última tecla. Todo lo que lee el guion del
    servidor pasa antes por aquí. */
-async function guardarBloquesPendientesLight() {
+function guardarBloquesPendientesLight() {
   clearTimeout(_guardadoBloqueLight);
-  const bloques = _bloquesPorGuardarLight;
+  // detrás del que esté en vuelo: quien regraba necesita que ESE haya llegado
+  _guardandoBloquesLight = _guardandoBloquesLight.then(mandarBloquesPendientesLight);
+  return _guardandoBloquesLight;
+}
+
+async function mandarBloquesPendientesLight() {
+  const porVideo = _bloquesPorGuardarLight;
   _bloquesPorGuardarLight = null;
-  if (!bloques) return;
-  try {
-    await pedir(API.params(APP.light.video.pid, 'guion'), {
-      method: 'PUT', cuerpo: { params: { bloques } },
-    });
-  } catch (err) { toast(`no se ha podido guardar: ${err.message}`, true); }
+  for (const [pid, bloques] of Object.entries(porVideo || {})) {
+    try {
+      await pedir(API.params(pid, 'guion'), {
+        method: 'PUT', cuerpo: { params: {}, bloques_cambiados: bloques },
+      });
+      GUION_SIN_GUARDAR.si = false;
+    } catch (err) {
+      /* SIN SERVIDOR (o reiniciándose) NO SE TIRA LO ESCRITO: vuelve a la cola,
+         sin pisar lo que se haya tecleado después, y se reintenta solo. */
+      const reintenta = !err.status || err.status >= 500;
+      GUION_SIN_GUARDAR.si = reintenta;
+      if (reintenta) {
+        const luego = (_bloquesPorGuardarLight || {})[pid] || {};
+        Object.entries(Object.assign({}, bloques, luego))
+          .forEach(([bid, entrada]) => apuntarBloqueLight(pid, bid, entrada));
+        programarGuardadoBloquesLight(5000);
+      }
+      toast(reintenta ? 'El guion está sin guardar: el servidor no contesta. Se reintenta solo.'
+        : `no se ha podido guardar el guion: ${err.message}`, true);
+    }
+  }
 }
 
 /* LO QUE COSTARÍA DEJAR EL AUDIO DICIENDO EL GUION DE AHORA, antes de pulsar.
@@ -12659,7 +12785,7 @@ function textoCosteRegrabarLight(previsto) {
   const tramos = (previsto.orden || previsto.pendientes || []).length;
   const usd = Number(previsto.usd || 0);
   return `${tramos} ${tramos === 1 ? 'tramo' : 'tramos'} del audio · ≈ `
-    + `${usd.toFixed(usd < 0.1 ? 3 : 2)} $`;
+    + `${usdCorto(usd)}`;
 }
 
 function barraRegrabarLight() {
@@ -13176,11 +13302,11 @@ function barraDelGuion() {
        mismo que ofrece la franja de arriba). Con la voz ya grabada con este
        texto, solo regenerarlo. */
     const grabada = v.audio && ((v.fichas.voz || {}).estado) === 'listo';
-    return barraDeAccion({ estado: { e: 'aviso', texto: 'Guion obsoleto' },
+    return barraDeAccion({ estado: { e: 'aviso', texto: 'Guion por actualizar' },
       plan: textoDelPlan('guion'),
       botones: [
         grabada ? null : botonDeBarra(h('button', { onclick:
-          () => lanzarTandaLight('voz', 'pendientes') }, v.audio ? 'Regrabar la voz tal cual' : 'Grabar la voz tal cual'), { secundario: true,
+          () => lanzarTandaLight('voz', 'pendientes') }, (v.audio ? 'Regrabar la voz tal cual' : 'Grabar la voz tal cual') + precioDeLaVoz()), { secundario: true,
             ayuda: 'Graba la voz con el texto que ves, sin reescribir el guion.' }),
         botonDeBarra(h('button', { onclick: () => lanzarTandaLight('guion', 'pendientes') }, 'Regenerar el guion'),
           { ayuda: ayudaEncargo(true, true) })] });
@@ -13396,6 +13522,14 @@ function vozPorGrabar() {
   return pendientes.length ? pendientes.includes('voz') : true;
 }
 
+/* « · ≈ 0,08 $» para el botón que graba la voz (D6): lo que dice el plan, y nada
+   mientras no se sepa. Lo pide si falta. */
+function precioDeLaVoz() {
+  refrescarPlanLight('voz');
+  const usd = Number((((APP.light.video.planes || {}).voz || {}).coste || {}).usd_total) || 0;
+  return usd ? ` · ≈ ${usdCorto(usd)}` : '';
+}
+
 /* LO QUE QUEDA DE LA VOZ, o null si está al día. Lo comparten la barra del
    guion y la de la voz: es el mismo botón con el mismo nombre en las dos. */
 function accionDeLaVoz() {
@@ -13426,7 +13560,7 @@ function accionDeLaVoz() {
   if (quedaVoz === true) {
     const plan = textoDelPlan('voz');
     return { estado: { e: 'aviso', texto: 'La voz no dice el guion de ahora' }, plan,
-      botones: [botonDeBarra(h('button', { onclick: () => lanzarTandaLight('voz', 'pendientes') }, 'Regrabar la voz'),
+      botones: [botonDeBarra(h('button', { onclick: () => lanzarTandaLight('voz', 'pendientes') }, `Regrabar la voz${precioDeLaVoz()}`),
         { ayuda: unirAyuda('Vuelve a grabar lo que ha quedado viejo de la voz.', plan) })] };
   }
   return null;
@@ -13439,13 +13573,20 @@ function accionDeLasImagenes() {
   refrescarPlanLight('video');
   const hayPlanos = !!versionDe(v.fichas.assets || {});
   const quedaVideo = quedaTandaLight('video');
-  const plan = textoDelPlan('video');
+  let plan = textoDelPlan('video');
   const coste = ((((v.planes || {}).video) || {}).coste) || {};
   const usd = Number(coste.imagenes_hechas ? coste.usd_por_generar : coste.usd_total) || 0;
   const n = Number(coste.imagenes_hechas ? coste.imagenes_por_generar : coste.imagenes) || 0;
+  /* EN EL MÓVIL EL PLAN NO SE VE: si lo probable es 0 pero algo puede pagarse, el
+     botón dice el techo (D17). */
+  const precio = usd ? ` · ≈ ${usdCorto(usd)}` : (Number(coste.usd_total) > 0 ? ` · hasta ${usdCorto(coste.usd_total)}` : '');
   if (!hayPlanos) {
+    /* LAS HOJAS DE PERSONAJE NO SE CUENTAN HASTA CORTAR LOS PLANOS (no se sabe
+       quién sale): se avisa, y así el total no sube por sorpresa (D19). */
+    const sinPersonas = (((v.fichas.assets || {}).params) || {}).sin_personas === true;
+    if (n && !coste.hojas_reparto && !sinPersonas) plan += ' · +1 imagen por personaje, si sale alguno';
     return { plan, botones: [botonDeBarra(h('button', { onclick:
-      () => lanzarTandaLight('video') }, `Generar las imágenes${n ? ` · ${n}` : ''}${usd ? ` · ≈ ${usdCorto(usd)}` : ''}`),
+      () => lanzarTandaLight('video') }, `Generar las imágenes${n ? ` · ${n}` : ''}${precio}`),
       { ayuda: unirAyuda(ayudaDiapositivas(false, false, quedaVideo), plan), disabled: quedaVideo === false })] };
   }
   if (quedaVideo === true) {
@@ -13455,7 +13596,7 @@ function accionDeLasImagenes() {
        apagado y con el motivo. */
     const dibujando = COLA_IMG.pid === v.pid && (!!COLA_IMG.actual || COLA_IMG.cola.length > 0);
     return { plan, botones: [botonDeBarra(h('button', { onclick:
-      () => lanzarTandaLight('video') }, etiqueta + (usd ? ` · ≈ ${usdCorto(usd)}` : '')),
+      () => lanzarTandaLight('video') }, etiqueta + precio),
       { disabled: dibujando,
         ayuda: dibujando ? 'Se están dibujando las imágenes de tus notas, una detrás de otra. '
           + 'Cuando acaben, se pueden poner al día las demás.'
@@ -14102,7 +14243,7 @@ function obsoletasEnLaCabecera(escenas) {
     clase: 'pastilla obsoleto',
     title: 'planos cuyo dibujo se hizo para otra frase — pulsa para ir al primero',
     onclick: irAPrimeraObsoleta,
-  }, cuantas === 1 ? '1 obsoleta' : `${cuantas} obsoletas`);
+  }, cuantas === 1 ? '1 por actualizar' : `${cuantas} por actualizar`);
 }
 
 function avisoImagenObsoleta(escena) {
@@ -14600,7 +14741,7 @@ function tiraDeLasEscenas(escenas) {
   const revisadas = new Set(Object.keys(((REVISOR.ficha || {}).planos) || {}));
   escenas.forEach((e, i) => {
     const marcas = [];
-    if (e.obsoleta) marcas.push(h('span', { clase: 'marca-mini obsoleta', title: 'obsoleta' }, '⚠'));
+    if (e.obsoleta) marcas.push(h('span', { clase: 'marca-mini obsoleta', title: 'por actualizar' }, '⚠'));
     if (conNota.has(e.id)) marcas.push(h('span', { clase: 'marca-mini nota', title: 'con nota sin aplicar' }, '📝'));
     else if (revisadas.has(e.id)) marcas.push(h('span', { clase: 'marca-mini revisada', title: 'revisada' }, '✓'));
     tira.appendChild(h('button', {
@@ -14653,7 +14794,7 @@ function barraDeLasImagenes(mandos) {
     const accion = accionDeLasImagenes();
     accion.botones = [...montarAlLado(), ...(accion.botones || [])];
     return barraDeAccion(Object.assign({}, accion, { encima: mandos,
-        estado: { e: 'aviso', texto: n ? `${n} ${n === 1 ? 'imagen obsoleta' : 'imágenes obsoletas'}` : 'Imágenes por poner al día' } }));
+        estado: { e: 'aviso', texto: n ? `${n} ${n === 1 ? 'imagen por actualizar' : 'imágenes por actualizar'}` : 'Imágenes por poner al día' } }));
   }
   const montar = botonRenderizarLight();
   if (montar) {
@@ -15476,7 +15617,7 @@ function cuadroFeedbackEscena(escena) {
       onclick: () => guardarNotaEscena(escena),
     }, PREVIA.guardando ? 'guardando…' : `Guardar nota de ${escena.id}`),
     h('span', { clase: 'meta' },
-      mias.length ? `${mias.length} nota(s) pendiente(s) en esta imagen: abajo, con su botón para rehacerla`
+      mias.length ? `${plural(mias.length, 'nota pendiente', 'notas pendientes')} en esta imagen: abajo, con su botón para rehacerla`
         : 'la nota se guarda abajo, con la miniatura de esta imagen y su texto del guion; '
           + 'desde ahí la rehaces cuando quieras (sola o todas juntas)')));
   if (esTactil()) {
@@ -15558,6 +15699,7 @@ async function borrarNotaEscena(nota) {
 }
 
 async function guardarNotaEscena(escena) {
+  if (PREVIA.guardando) return;       // el doble clic ya la está guardando
   const texto = String(PREVIA.borrador[escena.id] || '').trim();
   if (!texto) { toast('escribe qué cambiarías de esta escena', true); return; }
   PREVIA.guardando = true;
@@ -15705,11 +15847,11 @@ function vistaVideoLight() {
        una pantalla abajo. El precio, si lo hay, va en la línea. */
     caja.appendChild(avisoPlegable('video-obsoleto',
       'Este vídeo es de ANTES de tus últimos cambios'
-        + (porDibujar ? ` · se dibujarán ${porDibujar} imagen(es), ≈ ${usdCorto(Number(coste.usd_por_generar) || 0)}` : ''),
+        + (porDibujar ? ` · se dibujarán ${plural(porDibujar, 'imagen', 'imágenes')}, ≈ ${usdCorto(Number(coste.usd_por_generar) || 0)}` : ''),
       'Este vídeo es de ANTES de tus últimos cambios (por ejemplo, imágenes rehechas '
       + 'en «Imágenes»): lo que ves aquí todavía no los lleva. «Montar el vídeo», en la '
       + 'barra de abajo, lo vuelve a montar con ellos.'
-      + (porDibujar ? ` Ojo: además se dibujarán ${porDibujar} imagen(es) que han quedado `
+      + (porDibujar ? ` Ojo: además se dibujarán ${plural(porDibujar, 'imagen', 'imágenes')} que han quedado `
         + `viejas (≈ ${usdCorto(Number(coste.usd_por_generar) || 0)}).` : ' No se dibuja ninguna imagen.')));
   }
 
@@ -15729,7 +15871,7 @@ function vistaVideoLight() {
   if (v.subtitulosRotos > 0 && hayMp4Light() && !trabajoVideoLight()) {
     caja.appendChild(h('div', { clase: 'caja-aviso fila' },
       h('span', { clase: 'crece' },
-        `Los subtítulos de ${v.subtitulosRotos} plano(s) salen con las tildes rotas («TÃº» en vez `
+        `Los subtítulos de ${plural(v.subtitulosRotos, 'plano', 'planos')} salen con las tildes rotas («TÃº» en vez `
         + 'de «Tú»): la voz de este vídeo se leyó con la codificación equivocada. Se pueden '
         + 'volver a dibujar todos y montar el vídeo otra vez. No se paga nada: ni imágenes ni voz.'),
       h('button', { clase: 'primario', onclick: () => rehacerSubtitulosLight() },
@@ -15884,7 +16026,7 @@ function barraDelVideo() {
     const viejo = hayMp4Light();
     const conCambios = !viejo && cambios.hay;
     return barraDeAccion({ estado: { e: viejo ? 'aviso' : 'pend',
-        texto: viejo ? 'Vídeo obsoleto' : (conCambios ? 'Sin montar todavía · con cambios del montaje' : 'Sin montar todavía') },
+        texto: viejo ? 'Vídeo por actualizar' : (conCambios ? 'Sin montar todavía · con cambios del montaje' : 'Sin montar todavía') },
       plan,
       botones: [botonDeBarra(h('button', { onclick: () => montarElVideoLight(conCambios) }, `Montar el vídeo${precio}`), {
         disabled: ocupado || (quedaRender === false && !conCambios) || !v.audio,
@@ -16451,6 +16593,17 @@ function encolarImagen(sid, texto, nid) {
   pedirCola({ notas: [nid] });
 }
 
+/* UNA IMAGEN SE PAGA AL PULSAR: su precio va en el botón y se pregunta antes,
+   como en los demás botones de pago (D6). Sin el precio leído no se inventa. */
+function precioDeImagen() {
+  return COLA_IMG.usdPorImagen > 0 ? ` · ≈ ${usdCorto(COLA_IMG.usdPorImagen)}` : '';
+}
+
+function rehacerPagando(pregunta, cuerpo) {
+  if (!window.confirm(`${pregunta} Se paga 1 imagen${COLA_IMG.usdPorImagen > 0 ? ` (≈ ${usdCorto(COLA_IMG.usdPorImagen)})` : ''}.`)) return;
+  pedirCola(cuerpo);
+}
+
 async function pedirCola(cuerpo) {
   const v = videoAbierto();
   if (!v.pid) return;
@@ -16820,14 +16973,14 @@ function tarjetaNotaImagen(plano, notas, vieja) {
       fila.appendChild(h('button', { clase: 'mini avisa',
         title: `Retoca SOLO esta imagen con ${pedir.length > 1 ? 'sus notas juntas' : 'lo que has escrito'},`
           + ` partiendo de la de ahora (${precio})`,
-        onclick: () => pedirCola({ notas: pedir.map(n => n.id) }) },
+        onclick: () => rehacerPagando('¿Rehacer esta imagen con lo que has escrito?', { notas: pedir.map(n => n.id) }) },
       (ahora.includes('fallo') ? 'Reintentar' : 'Rehacer esta imagen')
-        + (pedir.length > 1 ? ` (${pedir.length} notas juntas)` : '')));
+        + (pedir.length > 1 ? ` (${pedir.length} notas juntas)` : '') + precioDeImagen()));
       fila.appendChild(h('button', { clase: 'mini fantasma',
         title: 'La dibuja de nuevo SIN partir de la de ahora: para cambios grandes'
           + ` (otra escena, otro objeto). ${precio}`,
-        onclick: () => pedirCola({ notas: pedir.map(n => n.id), desde_cero: true }) },
-      'Desde cero'));
+        onclick: () => rehacerPagando('¿Dibujar esta imagen desde cero?', { notas: pedir.map(n => n.id), desde_cero: true }) },
+      `Desde cero${precioDeImagen()}`));
     }
     if (vieja) {
       // de otra frase: ni «Ver cómo quedó» (la imagen de ahora es de otra
@@ -18485,9 +18638,9 @@ function bloqueImagenesLight(e, ficha) {
   return h('div', { clase: 'guion-visual' }, sinGente,
     campoSelect('Qué dibujan las imágenes', e.imagenes || '', opciones,
       v => { e.imagenes = v; pintarLight(); },
-      AYUDA_IMAGENES + (trae ? ` El guion de la Parrilla trae ${trae} escena(s) con líneas «Visual:»: `
+      AYUDA_IMAGENES + (trae ? ` El guion de la Parrilla trae ${plural(trae, 'escena', 'escenas')} con líneas «Visual:»: `
         + 'se guardan con el vídeo y son el guion visual cuando las imágenes siguen el guion.'
-        + (Object.keys(e.estados_espacio || {}).length ? ` Trae también ${Object.keys(e.estados_espacio).length} estado(s) del espacio `
+        + (Object.keys(e.estados_espacio || {}).length ? ` Trae también ${plural(Object.keys(e.estados_espacio).length, 'estado', 'estados')} del espacio `
           + `(${Object.keys(e.estados_espacio).join(', ')}): cada línea edita la imagen de su estado.` : '') : '')));
 }
 
@@ -18609,6 +18762,7 @@ function bloqueImagenesDelVideo() {
   const est = gvDelVideoLight();
   if (!est.cargado) return h('div', { clase: 'cargando' }, 'cargando…');
   const f = est.ficha || {};
+  const sinPersonas = (((APP.light.video.fichas.assets || {}).params) || {}).sin_personas === true;
   const delEstilo = f.del_estilo === 'guion' ? 'lo que dice el guion' : 'lo que dice la voz';
   const opciones = [
     { valor: '', nombre: `Lo que diga el estilo (${delEstilo})` },
@@ -18617,6 +18771,10 @@ function bloqueImagenesDelVideo() {
   ];
   const caja = h('div', { clase: 'guion-visual' },
     h('div', { clase: 'meta' }, `Ahora: ${f.modo === 'guion' ? 'lo que dice el guion' : 'lo que dice la voz'}`),
+    /* SOLO SE ENSEÑA (F6): cambiarlo en un vídeo hecho volvería a pagar sus imágenes */
+    h('div', { clase: 'meta sin-personas-puesta' }, sinPersonas
+      ? '✓ Sin personas: en las imágenes de este vídeo no sale nadie. Se eligió al crearlo y no se cambia después.'
+      : '«Sin personas» no está puesta: pueden salir personas. Se elige al crear el vídeo y no se cambia después.'),
     campoSelect('Qué dibujan las imágenes', f.del_video || '', opciones,
       v => pedirGv('/modo', 'PUT', { imagenes: v || null },
         'guardado: no se dibuja nada; los planos que cambien se ofrecen para rehacer'),
@@ -18656,9 +18814,9 @@ function editorGuionVisual() {
   if (!est.copia.length && (f.propuesta || []).length) {
     caja.appendChild(h('div', { clase: f.aprobado_solo ? 'pista' : 'caja-aviso' },
       f.aprobado_solo
-        ? `Se dibujan las ${f.propuesta.length} línea(s) «Visual:» que trajo la Parrilla, ya atadas a sus bloques `
+        ? `Se dibujan las ${plural(f.propuesta.length, 'línea', 'líneas')} «Visual:» que trajo la Parrilla, con su bloque `
           + '(casan con el guion: valen sin aprobarlas a mano). Para cambiarlas, «Usar estas líneas», edita y aprueba.'
-        : `El guion de la Parrilla trae ${f.propuesta.length} línea(s) «Visual:», ya atadas a sus bloques.`,
+        : `El guion de la Parrilla trae ${plural(f.propuesta.length, 'línea', 'líneas')} «Visual:», cada una con su bloque.`,
       h('div', { clase: 'fila' }, h('button', { clase: 'mini primario', disabled: est.ocupado || corriendo,
         onclick: () => { est.copia = f.propuesta.map(p => Object.assign({}, p)); tocarGv(est); } },
       'Usar estas líneas'))));
@@ -19039,7 +19197,7 @@ function bloqueDiagramasDelVideo() {
       v => guardarDiagramasDelVideo(v), ayudaDiagramas(f.modo || '')));
   if (f.modo && f.modo !== 'ninguna') {
     caja.appendChild(h('div', { clase: 'pista' }, f.deducido_con === f.modo
-      ? `Deducido del guion: ${f.explicativos || 0} tramo(s) que explican y ${f.graficos || 0} gráfico(s) con cifras.`
+      ? `Deducido del guion: ${plural(f.explicativos || 0, 'tramo que explica', 'tramos que explican')} y ${plural(f.graficos || 0, 'gráfico', 'gráficos')} con cifras.`
       : 'Los tramos que explican se marcan en la siguiente tanda de imágenes, sin volver a '
         + 'repartir los sitios. Leerlo va por la membresía de Claude; los planos que cambien quedan '
         + 'para rehacer, con su precio delante.'));
@@ -19271,7 +19429,7 @@ function vistaPresetLight() {
   // 🌐 lo que se cambia a mano. Autoguardado, como todo lo demás.
   const cliente = fichaCliente(clienteDe(ficha.id));
   paneles.nombre = bloqueLight('🌐 Nombre, idioma y proyecto', 'se cambian sin regenerar nada',
-    campoTexto('', ficha.nombre, valor => guardarPresetLight(ficha.id, { nombre: valor })),
+    campoNombreDelEstilo(ficha),
     listaClientes().length ? h('div', { clase: 'fila' },
       h('span', { clase: 'meta' }, cliente ? `En el proyecto 📁 ${cliente.nombre}` : 'Sin proyecto'),
       h('button', { clase: 'mini', onclick: () => moverEstiloACliente(ficha) }, 'Cambiar de proyecto')) : null,
@@ -20527,6 +20685,19 @@ async function regenerarPedidasLight(ficha, pedidas) {
    solo PUT 900 ms después del último toque, que es la misma regla del resto de
    la interfaz. `volcarPresetLight` es lo que hace que el botón «Guardar» no sea
    decorativo: escribe YA lo que quedara sin escribir. */
+/* El nombre del estilo se guarda solo; vacío no vale (el servidor se quedaba el
+   de antes y la pantalla decía «guardado»): se dice al salir y vuelve el de antes. */
+function campoNombreDelEstilo(ficha) {
+  const campo = campoTexto('', ficha.nombre, valor => guardarPresetLight(ficha.id, { nombre: valor.trim() ? valor : ficha.nombre }));
+  const entrada = campo.querySelector('input');
+  entrada.addEventListener('blur', () => {
+    if (entrada.value.trim()) return;
+    entrada.value = ficha.nombre;
+    toast(`El nombre no puede quedar vacío: sigue siendo «${ficha.nombre}»`, true);
+  });
+  return campo;
+}
+
 function guardarPresetLight(id, cambios, repintar) {
   /* LO PENDIENTE ES DE UN SOLO ESTILO. Si lo que quedaba por escribir era de
      otro, sale antes con SU id: mezclarlo mandaba los cambios de aquel a este
@@ -21065,14 +21236,23 @@ function pasoDelAccesoGuia(cuenta, intento) {
         'Pedir otro enlace')) : null);
 }
 
+/* La cifra sale de la tabla de precios del servidor, no a mano (23-12-2026):
+   cuatro minutos son unos 90 planos. Sin la tabla, no se dice ninguna. */
+function cuantoCuestanCuatroMinutos() {
+  const costes = (estadoConfig().ajustes || {}).costes || [];
+  const de = c => Number((costes.find(f => f.calidad === c) || {}).usd_total) || 0;
+  if (!de('low') || !de('medium')) return '';
+  return `; un vídeo de cuatro minutos son unos ${Math.round(de('low') * 90)} $ en calidad baja `
+    + `(unos ${Math.round(de('medium') * 90)} $ en foto, que empieza en calidad media)`;
+}
+
 function tarjetaOpenAIInicio() {
   const ficha = estadoConfig().ficha;
   const puesta = !!(ficha && ficha.openai && ficha.openai.length);
   return [
     h('div', { clase: 'pista' },
       'Con esta clave se dibujan los planos: sin ella no hay vídeo. Cada imagen '
-      + 'se paga; un vídeo de cuatro minutos son unos 4 $ en calidad baja (unos 7 $ '
-      + 'en foto, que empieza en calidad media).'),
+      + `se paga${cuantoCuestanCuatroMinutos()}.`),
     h('ol', { clase: 'inicio-pasos' },
       h('li', {}, 'Entra en ', enlaceInicio('platform.openai.com', 'https://platform.openai.com/'),
         ' y crea una cuenta si no la tienes.'),
@@ -21170,7 +21350,7 @@ function tarjetaComoInicio() {
         + 'se vuelve a pagar.'),
       punto('🌎', 'Español de Latinoamérica.', 'En el idioma del estilo: el guion usa '
         + '«ustedes» y vocabulario latino, y la voz se elige con acento latino.'),
-      punto('⏱️', 'De 1 segundo a 30 minutos.', 'La duración se ajusta en minutos y '
+      punto('⏱️', 'De 10 segundos a 30 minutos.', 'La duración se ajusta en minutos y '
         + 'segundos, con atajos para Reels, Shorts y YouTube.'),
       punto('💬', 'El asistente.', 'Pégale capturas o imágenes para explicarle qué pasa. '
         + 'Si estorba, la «–» lo deja en una pestaña en el borde.'),
@@ -22350,7 +22530,7 @@ function resumenAjuste(modo, est, cual) {
   if (cual === 'efectos') {
     const fijos = (est.fijos || []).length;
     const sonidos = Object.values(est.efectos || {}).reduce((n, l) => n + (l || []).length, 0);
-    return fijos ? `${fijos} elegido(s) a mano, el resto automáticos`
+    return fijos ? `${plural(fijos, 'elegido', 'elegidos')} a mano, el resto automáticos`
       : (sonidos ? `Automáticos (${sonidos} sonidos de FreeSound)` : 'Automáticos (se eligen al montar)');
   }
   if (cual === 'subtitulos') {
@@ -22482,10 +22662,11 @@ function editorMusica(modo, est, repintar) {
   return caja;
 }
 
-/* «+2 dB», «−3 dB», «tal cual». */
+/* «+2 · más alto», «−3 · más bajo», «tal cual»: el número son decibelios, pero
+   la palabra no la conoce nadie (23-12-2026). */
 function textoDb(db) {
   const n = Math.round(Number(db) * 10) / 10 || 0;
-  return n ? `${n > 0 ? '+' : '−'}${Math.abs(n)} dB` : 'tal cual';
+  return n ? `${n > 0 ? '+' : '−'}${Math.abs(n)} · más ${n > 0 ? 'alto' : 'bajo'}` : 'tal cual';
 }
 
 /* El ánimo de la música automática si se eligió a mano para todo el vídeo, o
@@ -22545,7 +22726,7 @@ function volumenFinoMusica(modo, est, repintar) {
         },
       }),
       etiqueta),
-    h('div', { clase: 'pista' }, 'Sube o baja la música por encima de lo elegido arriba, de 1 en 1 dB.'));
+    h('div', { clase: 'pista' }, 'Sube o baja la música por encima de lo elegido arriba, de punto en punto.'));
 }
 
 /* EL ÁNIMO DE LA MÚSICA AUTOMÁTICA (N9 de las notas de mejoras, 13-10-2026):
@@ -23028,7 +23209,9 @@ async function cambiarMontajeDelPlano(pid, sid, cambio) {
     if (r.cambiado) {
       toast(`${sid}: se aplicará al montar el vídeo (gratis)`);
       // el botón «Montar el vídeo» sale cuando el vídeo se queda pendiente
-      await recargarVideoAbierto();
+      // (solo las fichas: releer el vídeo entero vaciaba la previa y saltaba arriba, D18)
+      await refrescarFichasLight();
+      refrescarPlanLight('render', true);
     }
   } catch (err) { toast(err.message, true); }
   MONTAJE_PLANOS.guardando = '';
@@ -23329,7 +23512,7 @@ function bloqueElementosDelVideo(pid, d) {
   if (p && p.estado === 'listo') {
     const n = Object.values(p.propuesta || {}).reduce((t, l) => t + l.length, 0);
     b.appendChild(h('div', { clase: 'caja-aviso fila' },
-      h('span', { clase: 'crece' }, `Claude propone ${n} elemento(s) en ${Object.keys(p.propuesta || {}).length} imagen(es). `
+      h('span', { clase: 'crece' }, `Claude propone ${plural(n, 'elemento', 'elementos')} en ${plural(Object.keys(p.propuesta || {}).length, 'imagen', 'imágenes')}. `
         + 'Puedes verlos imagen a imagen (salen como «sin guardar») o aplicarlos todos.'),
       h('button', { clase: 'mini primario', onclick: () => aplicarPropuestaElementos(pid, false) }, 'Aplicar sumando'),
       h('button', { clase: 'mini', onclick: () => aplicarPropuestaElementos(pid, true) }, 'Aplicar en lugar de lo que hay'),
@@ -23428,7 +23611,7 @@ async function aplicarPropuestaElementos(pid, reemplazar) {
     ELEMENTOS_PLANOS.datos = r;
     ELEMENTOS_PLANOS.propuesta = null;
     Object.keys(planos).forEach(sid => { delete ELEMENTOS_PLANOS.borrador[sid]; });
-    toast(`${(r.cambiados || []).length} imagen(es) con elementos: se aplican al montar el vídeo (gratis)`
+    toast(`${plural((r.cambiados || []).length, 'imagen', 'imágenes')} con elementos: se aplican al montar el vídeo (gratis)`
       + ((r.recortados || []).length ? ` · en ${r.recortados.length} solo caben los 6 primeros` : ''));
     await recargarVideoAbierto();
   } catch (err) { toast(err.message, true); }
@@ -23981,13 +24164,13 @@ function siguientePasoLight(solo) {
         onclick: () => lanzarTandaLight('guion', 'pendientes') }, 'Regenerar el guion'),
       h('button', { clase: 'mini', disabled: corriendo,
         onclick: () => lanzarTandaLight('voz', 'pendientes') },
-      v.audio ? 'Regrabar la voz tal cual' : 'Grabar la voz tal cual'));
+      (v.audio ? 'Regrabar la voz tal cual' : 'Grabar la voz tal cual') + precioDeLaVoz()));
   }
   if ((!solo || solo === 'voz') && v.audio && estado('voz') === 'obsoleto') {
     const plan = textoDelPlan('voz');
     return aviso('el audio ya no corresponde a la voz del estilo. Regrábalo: las '
       + 'imágenes no se vuelven a pagar.' + (plan ? ` (${plan})` : ''),
-    'Regrabar la voz', () => lanzarTandaLight('voz', 'pendientes'));
+    `Regrabar la voz${precioDeLaVoz()}`, () => lanzarTandaLight('voz', 'pendientes'));
   }
   /* «LAS IMÁGENES O EL VÍDEO QUEDARON VIEJOS» ya no sale aquí: lo dicen el
      carril y la barra de la Voz y de Imágenes («Poner al día N imágenes»). */
@@ -24020,9 +24203,14 @@ function listaConY(lista) {
     : `${lista.slice(0, -1).join(', ')} y ${lista[lista.length - 1]}`;
 }
 
+/* EL DINERO SE ESCRIBE DE UNA SOLA FORMA (23-12-2026): «0,28 $», con coma y el
+   signo detrás. Había cuatro («$ 0,22», «$0.00», «0.17 $»…). Lo pequeño, con tres
+   decimales: una imagen son 0,047 $. Todo lo que enseñe un importe pasa por aquí. */
 function usdCorto(usd) {
-  const n = Number(usd || 0);
-  return `${n.toFixed(n < 0.1 ? 3 : 2)} $`;
+  const n = Number(usd) || 0;
+  if (!n) return '0 $';
+  if (n > 0 && n < 0.001) return 'menos de 0,001 $';
+  return `${n.toFixed(Math.abs(n) < 0.1 ? 3 : 2).replace('.', ',')} $`;
 }
 
 /* ============================================ CAMBIAR DE ESTILO UN VÍDEO
@@ -24688,7 +24876,7 @@ function pintarDictado() {
     boton.textContent = motor === 'openai' ? '🎙 Hablar · OpenAI'
       : motor === 'navegador' ? '🎙 Hablar · navegador' : '🎙 Hablar';
     boton.title = motor === 'openai'
-      ? 'Graba y lo pasa a texto OpenAI (≈ 0,003 $ por minuto). En Configuración '
+      ? `Graba y lo pasa a texto OpenAI (≈ ${usdCorto((ASISTENTE.estado || {}).dictado_usd_minuto || 0.003)} por minuto). En Configuración `
         + 'puedes elegir el dictado gratuito del navegador.'
       : motor === 'navegador'
         ? 'Dictado del propio navegador: gratis, el texto aparece mientras hablas.'
@@ -25469,7 +25657,7 @@ function bloqueAyudasPortada() {
         : 'Siempre se añade al final: sin letras ni logotipos, y con sitio para el titular.'),
       h('div', { clase: 'fila' }, calidad,
         h('button', { clase: 'primario mini', type: 'button', disabled: !!p.enviando, onclick: () => portadaConIA(p) },
-          `Dibujar (≈ ${Number((p.precio || {}).usd || 0).toFixed(3)} $)`),
+          `Dibujar (≈ ${usdCorto((p.precio || {}).usd)})`),
         h('button', { clase: 'mini fantasma', type: 'button', onclick: () => { PORT.iaPendiente = null; pintarEditorPortada(); } }, 'Cancelar'))));
   }
   if (PORT.ia) b.appendChild(h('div', { clase: 'cargando' }, PORT.ia));
@@ -25683,7 +25871,7 @@ function bloqueFondoPortada(d) {
       } });
     b.appendChild(h('div', { clase: 'fila' }, h('label', { clase: 'boton mini', for: 'fondo-portada-subir' },
       partida ? 'Subir una imagen (la 1.ª y luego la 2.ª)' : 'Subir una imagen'), entrada,
-    f.imagen ? h('span', { clase: 'meta' }, partida ? `${f.imagen2 ? '2' : '1'} subida(s)` : 'subida') : null));
+    f.imagen ? h('span', { clase: 'meta' }, partida ? (f.imagen2 ? '2 subidas' : '1 subida') : 'subida') : null));
   } else if (f.tipo === 'ia') {
     b.appendChild(h('div', { clase: 'meta' }, f.imagen ? 'Fondo hecho con IA.'
       : 'Todavía no hay fondo hecho con IA: pídelo abajo, en «Con la IA de imágenes».'));
@@ -26367,7 +26555,7 @@ function seccionConsumoClaude() {
 
 function dolares(n, redondo) {
   const v = Number(n) || 0;
-  return `$ ${redondo && Number.isInteger(v) ? String(v) : v.toFixed(2).replace('.', ',')}`;
+  return redondo && Number.isInteger(v) ? `${v} $` : usdCorto(v);
 }
 
 /* Una barra de progreso sin `style=""` (la CSP del proxy lo bloquea): el
@@ -26476,6 +26664,13 @@ function pintarModulo() {
   }
   devolverScroll('modulo', claveScrollModulo);
   volverAlAncla(ancla, claveScrollModulo);
+  // en el móvil la fila de pestañas volvía al principio y no se veía en cuál se estaba (D21)
+  const fila = m.querySelector('.pestanas-automatizar');
+  const activa = fila && fila.querySelector('.activa');
+  if (activa && fila.scrollWidth > fila.clientWidth + 2) {
+    const dentro = activa.getBoundingClientRect().left - fila.getBoundingClientRect().left + fila.scrollLeft;
+    fila.scrollLeft = Math.max(0, dentro - (fila.clientWidth - activa.offsetWidth) / 2);
+  }
 }
 
 /* -------------------------------------------------------------- INICIO
@@ -26555,6 +26750,26 @@ function montarEntrada() {
   if (estado.modulo && estado.modulo !== 'crear') {
     if (estado.pub) Object.assign(PUB, { seccion: estado.pub.seccion || 'cola', pid: estado.pub.pid || '' });
     irAModulo(estado.modulo, { sinHistoria: true });
+    return;
+  }
+  const sitio = estado.light || {};
+  if (sitio.vista === 'elegido' && sitio.pid) volverAlVideoTrasRecargar(sitio);
+}
+
+/* F5 DENTRO DE UN VÍDEO se queda en él, en el mismo paso (D20). Espera a que
+   cargue la galería (`restaurando` evita que ese primer pintado apunte otro
+   sitio en el historial) y no hace nada si mientras tanto se ha ido a otra parte. */
+async function volverAlVideoTrasRecargar(sitio) {
+  const turno = HISTORIA.turno;
+  HISTORIA.restaurando += 1;
+  try {
+    for (let i = 0; i < 200 && (!APP.light.datos || APP.light.cargando) && !APP.light.error; i++) {
+      await new Promise(listo => setTimeout(listo, 100));
+    }
+    if (turno !== HISTORIA.turno || MODULOS.actual !== 'crear' || (APP.light.vista || 'galeria') !== 'galeria') return;
+    if (videosLight().some(x => x.id === sitio.pid)) await volverAlSitio(sitio);
+  } finally {
+    HISTORIA.restaurando -= 1;
   }
 }
 
@@ -26959,11 +27174,19 @@ function fechaLarga() {
 
 function plural(n, uno, varios) { return `${n} ${n === 1 ? uno : varios}`; }
 
+/* LO QUE TE NECESITA, contado UNA vez para el saludo y para su tarjeta: cada uno
+   echaba su cuenta y decían «0 cosas» y «1 cosa» a la vez (F8). */
+function loQueTeNecesita() {
+  const c = PUB.cola || {};
+  const deHoy = (c.de_hoy || []).concat((c.esperan_ok || []).filter(e => !(c.de_hoy || []).some(x => x.id === e.id)));
+  return { filas: deHoy.concat((c.fallidos || []).filter(e => !deHoy.some(x => x.id === e.id))),
+    listos: (c.listos || []).filter(v => !Object.keys(v.envios || {}).length) };
+}
+
 function tarjetaInicioSaludo() {
   const c = PUB.cola || {};
   const salen = programadosDeLaSemana().length;
-  const listos = (c.listos || []).length;
-  const necesitan = (c.esperan_ok || []).length + (c.fallidos || []).length;
+  const { filas, listos } = loQueTeNecesita();
   const nombre = INI.usuario ? `, ${INI.usuario}` : '';
   return h('div', { clase: 'saludo-inicio' },
     h('span', { clase: 'halo halo-1', 'aria-hidden': 'true' }),
@@ -26974,8 +27197,8 @@ function tarjetaInicioSaludo() {
         salen ? h('span', { clase: 'resalta' }, plural(salen, 'vídeo', 'vídeos')) : null,
         salen ? ` ${salen === 1 ? 'sale' : 'salen'} esta semana.` : 'Esta semana no sale nada programado.'),
       h('p', { clase: 'meta' }, !PUB.cola ? 'mirando la cola…'
-        : `${plural(listos, 'vídeo listo', 'vídeos listos')} para publicar y `
-          + `${plural(necesitan, 'cosa que necesita', 'cosas que necesitan')} tu mirada.`)),
+        : `${plural(filas.length + listos.length, 'cosa te necesita', 'cosas te necesitan')}`
+          + `${listos.length ? ` (${plural(listos.length, 'vídeo listo', 'vídeos listos')} para publicar)` : ''}.`)),
     h('div', { clase: 'saludo-botones' },
       h('button', { type: 'button', clase: 'primario', title: 'Elige el estilo y empieza un vídeo',
         onclick: () => { entrarEnCrear(); toast('Elige el estilo del vídeo nuevo'); } }, '+ Nuevo vídeo'),
@@ -27001,11 +27224,8 @@ function tarjetaInicioCifras() {
 }
 
 function tarjetaInicioNecesitan() {
-  const c = PUB.cola || {};
   const caja = h('div', { clase: 'te-necesitan' });
-  const deHoy = (c.de_hoy || []).concat((c.esperan_ok || []).filter(e => !(c.de_hoy || []).some(x => x.id === e.id)));
-  const filas = deHoy.concat((c.fallidos || []).filter(e => !deHoy.some(x => x.id === e.id)));
-  const listos = (c.listos || []).filter(v => !Object.keys(v.envios || {}).length).slice(0, 3);
+  const { filas, listos } = loQueTeNecesita();
   caja.appendChild(cabezaTarjeta('Te necesitan', h('span', { clase: 'meta' },
     PUB.cola ? plural(filas.length + listos.length, 'cosa', 'cosas') : '')));
   if (!PUB.cola) {
@@ -27017,10 +27237,11 @@ function tarjetaInicioNecesitan() {
       + 'lo que sale hoy aparecerán aquí.'));
   }
   filas.forEach(e => caja.appendChild(filaEnvioCola(e)));
-  listos.forEach(v => caja.appendChild(h('div', { clase: 'fila fila-listo-inicio' },
+  listos.slice(0, 3).forEach(v => caja.appendChild(h('div', { clase: 'fila fila-listo-inicio' },
     h('span', { clase: 'etiqueta-listo' }, 'LISTO'),
     h('span', { clase: 'crece' }, `«${v.nombre || v.pid}» para publicar`),
     h('button', { type: 'button', clase: 'mini', onclick: () => irASeccionPublicar('ficha', v.pid) }, 'Publicar'))));
+  if (listos.length > 3) caja.appendChild(h('div', { clase: 'meta' }, `y ${plural(listos.length - 3, 'vídeo listo', 'vídeos listos')} más, en Publicar`));
   return caja;
 }
 
@@ -27070,7 +27291,7 @@ function tarjetaInicioRecientes(tam) {
       (v.nombre || '?').trim().charAt(0).toUpperCase()),
     h('b', {}, v.nombre),
     h('span', { clase: 'meta' }, [marcha.has(v.pid) ? 'Generando' : (listos.has(v.pid) ? 'Listo para publicar' : ''),
-      v.cliente_nombre, fechaCorta(v.actualizado)].filter(Boolean).join(' · '))))));
+      v.cliente_nombre, fechaAmable(v.actualizado)].filter(Boolean).join(' · '))))));
   return caja;
 }
 
@@ -30202,7 +30423,7 @@ async function correrAutoPublicar() {
 async function pedirCifrasAhoraPublicar() {
   const c = (PUB.metricasAuto || {}).coste || {};
   if (!(await preguntarPublicar('Pedir las cifras ahora, en segundo plano.\n\n'
-    + `Gasta ${c.consultas_vuelta != null ? c.consultas_vuelta : 'unas'} consulta(s) del cupo de Upload-Post `
+    + `Gasta ${c.consultas_vuelta != null ? plural(c.consultas_vuelta, 'consulta', 'consultas') : 'unas consultas'} del cupo de Upload-Post `
     + `(0 $: van incluidas en su plan) y tarda unos ${Math.max(1, Math.round(c.minutos_vuelta || 1))} min.\n\n¿Seguir?`,
   { titulo: 'Pedir las cifras ahora', aceptar: 'Pedirlas' }))) return;
   try {
@@ -30219,9 +30440,9 @@ function textoUltimaAutoPublicar(u) {
   if (u.cortada) return `La vuelta del ${fechaCorta(u.empezo).slice(0, 16)} se cortó (se reinició el servicio): la próxima sigue.`;
   if (!u.fin) return `Pidiendo las cifras desde ${fechaCorta(u.empezo).slice(0, 16)}…`;
   const partes = [`Última vuelta: ${fechaCorta(u.fin).slice(0, 16)} (${u.motivo || 'programada'})`,
-    `${u.actualizados || 0} publicación(es) al día`];
+    `${plural(u.actualizados || 0, 'publicación', 'publicaciones')} al día`];
   if (u.guardadas) partes.push(`${u.guardadas} de lo guardado`);
-  if (u.seguidores) partes.push(`seguidores de ${u.seguidores} proyecto(s)`);
+  if (u.seguidores) partes.push(`seguidores de ${plural(u.seguidores, 'proyecto', 'proyectos')}`);
   if (u.pendientes) partes.push(`${u.pendientes} para la siguiente`);
   return partes.join(' · ');
 }
@@ -30670,7 +30891,7 @@ async function actualizarResultadosPublicar() {
       method: 'POST', cuerpo: {},
     });
     const avisos = [];
-    if (r.pendientes) avisos.push(`quedan ${r.pendientes} envío(s): vuelve a pulsar en unos minutos`);
+    if (r.pendientes) avisos.push(`${r.pendientes === 1 ? 'queda' : 'quedan'} ${plural(r.pendientes, 'envío', 'envíos')}: vuelve a pulsar en unos minutos`);
     if ((r.errores || []).length) avisos.push(r.errores[0]);
     toast(avisos.length ? avisos.join(' · ')
       : r.consultados ? `Cifras al día (${r.actualizados || 0})`
@@ -30781,7 +31002,7 @@ function seccionResultadosPublicar() {
       + 'Alcance sumado: cuenta dos veces a quien vio dos publicaciones.' }, `Además: ${aparteTotal}`));
   }
   if (r.sin_cifras) {
-    caja.appendChild(h('div', { clase: 'meta' }, `${r.sin_cifras} publicación(es) sin cifras todavía: `
+    caja.appendChild(h('div', { clase: 'meta' }, `${plural(r.sin_cifras, 'publicación', 'publicaciones')} sin cifras todavía: `
       + 'las subidas a mano no se pueden medir desde aquí, y TikTok tarda unas horas en darlas.'));
   }
   const rejilla = h('div', { clase: 'rejilla-resultados' });
@@ -30799,7 +31020,7 @@ function seccionResultadosPublicar() {
     const seg = (r.seguidores || {})[red] || {};
     tabla.appendChild(h('div', { clase: 'fila fila-red' },
       h('b', { clase: 'nombre-red' }, NOMBRES_RED[red]),
-      h('span', { clase: 'meta' }, `${pr.posts || 0} publicación(es)`),
+      h('span', { clase: 'meta' }, plural(pr.posts || 0, 'publicación', 'publicaciones')),
       h('span', { clase: 'crece' }, textoMetricas(pr, true) || ''),
       typeof seg.seguidores === 'number'
         ? h('span', { clase: 'pastilla' }, `${numeroCorto(seg.seguidores)} seguidores`)
@@ -31081,7 +31302,7 @@ function seccionClavesAnalizarCuentas() {
   caja.appendChild(h('div', { clase: 'fila pago-cuentas' },
     h('label', {}, 'Tope al mes ($)'), tope,
     h('button', { type: 'button', clase: 'mini', onclick: () => guardarConexionConfig({ tope_usd: tope.value }) }, 'Guardar tope'),
-    h('span', { clase: 'meta' }, `gastado este mes: ${gasto.toFixed(2)} $ de ${Number(c.tope_usd || 0).toFixed(2)} $`)));
+    h('span', { clase: 'meta' }, `gastado este mes: ${usdCorto(gasto)} de ${usdCorto(c.tope_usd)}`)));
   return caja;
 }
 
@@ -31100,7 +31321,7 @@ function estadoConexionesCuentas() {
   ];
   return h('div', { clase: `caja-${(c.youtube || {}).puesta || meta.ig_id ? 'info' : 'aviso'} fila estado-conexiones-cuentas` },
     h('span', { clase: 'crece' }, h('b', {}, 'Conexiones (de todo el Studio): '),
-      `${partes.join(' · ')} · gastado este mes ${gasto.toFixed(2)} $ de ${Number(c.tope_usd || 0).toFixed(2)} $`,
+      `${partes.join(' · ')} · gastado este mes ${usdCorto(gasto)} de ${usdCorto(c.tope_usd)}`,
       c.simulado ? ' · modo SIMULADO' : ''),
     h('button', { type: 'button', clase: 'mini', title: 'Las claves de YouTube, Instagram y Apify están en Configuración',
       onclick: () => {
@@ -32026,6 +32247,72 @@ function repintarParrillaSinPisar() {
   pintarModulo();
 }
 
+/* LO QUE HAY ESCRITO SIN GUARDAR en Automatizar, en palabras ('' si nada). */
+function sinGuardarParrilla() {
+  const partes = [];
+  const marca = (PAR.marca || {}).marca || {};
+  if (PAR.marcaBorrador && ((PAR.marca || {}).campos || []).some(c => (PAR.marcaBorrador[c.id] || '') !== (marca[c.id] || ''))) {
+    partes.push('la marca del cliente');
+  }
+  const f = PAR.form || {};
+  if (String(f.texto || '').trim() || String(f.peticion || '').trim()) partes.push('el texto de «Añadir guiones»');
+  if (textoSinGuardarParrilla()) partes.push('el texto del guion abierto');
+  return partes.join(' y ');
+}
+
+/* CAMBIAR DE PROYECTO TIRABA LO ESCRITO sin decir nada (D11): se pregunta. */
+async function cambiarProyectoParrilla(cid) {
+  const queda = sinGuardarParrilla();
+  if (queda && !await preguntarParrilla('Cambiar de proyecto',
+    `Tienes sin guardar ${queda}. Si cambias de proyecto puede perderse. ¿Cambiar igualmente?`, 'Cambiar sin guardar', true)) {
+    pintarModulo();   // el desplegable vuelve a decir el proyecto que se ve
+    return;
+  }
+  elegirProyectoParrilla(cid);
+}
+
+/* RECARGAR O CERRAR CON ALGO ESCRITO QUE NO ESTÁ EN EL SERVIDOR (D11): lo
+   pregunta el navegador. Lo que se guarda solo no pregunta: sale en `pagehide`
+   (abajo), salvo que el servidor no conteste. */
+function algoSinGuardarEnCrear() {
+  const v = APP.light.video || {};
+  const e = v.encargo || {};
+  if (!v.pid && ['material', 'indicaciones'].some(k => String(e[k] || '').trim())) return true;
+  return !!((v.pedido || {}).sinGuardar || GUION_SIN_GUARDAR.si);
+}
+
+window.addEventListener('beforeunload', ev => {
+  if (!algoSinGuardarEnCrear() && !sinGuardarParrilla()) return;
+  ev.preventDefault();
+  ev.returnValue = '';
+});
+
+window.addEventListener('pagehide', () => {
+  const manda = (url, cuerpo) => fetch(url, { method: 'PUT', keepalive: true,
+    headers: Object.assign({ 'Content-Type': 'application/json' }, cabeceraDePases() ? { 'X-Estudio-Abiertos': cabeceraDePases() } : {}),
+    body: JSON.stringify(cuerpo) }).catch(() => {});
+  Object.entries(_bloquesPorGuardarLight || {}).forEach(([pid, bloques]) => manda(API.params(pid, 'guion'),
+    { params: {}, bloques_cambiados: bloques }));
+  if (APP.light.pendiente) {
+    const { id, ...cambios } = APP.light.pendiente;
+    manda(API.presetLight(id), cambios);
+  }
+  const pedido = APP.light.video.pedido;
+  if (pedido && pedido.reloj) {
+    // el encargo de un vídeo hecho: los campos que esperaban sus 900 ms
+    const porPaso = {};
+    CAMPOS_ENCARGO.forEach(c => {
+      if (JSON.stringify(pedido.copia[c.clave]) === JSON.stringify(pedido.guardado[c.clave])) return;
+      if (c.clave === 'estructura' && pedido.copia.estructura === 'clase' && !claseAplica(pedido.copia)) return;
+      porPaso[c.paso] = porPaso[c.paso] || {};
+      porPaso[c.paso][c.param] = pedido.copia[c.clave];
+    });
+    Object.entries(porPaso).forEach(([paso, params]) => manda(API.params(pedido.pid, paso), { params }));
+    const nombre = String(pedido.copia.nombre || '').trim();
+    if (nombre && nombre !== pedido.guardado.nombre) manda(API.proyecto(pedido.pid), { nombre });
+  }
+});
+
 function elegirProyectoParrilla(cid) {
   PAR.cid = cid;
   PAR.datos = null;
@@ -32133,17 +32420,17 @@ function cabeceraAutomatizar() {
         title: 'Qué es la Parrilla', onclick: () => { PAR.verAyuda = !PAR.verAyuda; pintarModulo(); } }, 'i')),
     PAR.verAyuda ? h('div', { clase: 'pista parrilla-opcional' },
       'La Parrilla es opcional: el Encargo de un vídeo se sigue pudiendo llenar a mano en Crear. '
-      + 'Cada proyecto tiene sus matrices de guiones.') : null);
+      + 'Cada proyecto tiene sus grupos de guiones.') : null);
   const acc = h('div', { clase: 'acc' });
   if (PAR.proyectos && PAR.proyectos.length) {
-    const sel = h('select', { 'aria-label': 'Proyecto', onchange: ev => elegirProyectoParrilla(ev.target.value) },
+    const sel = h('select', { 'aria-label': 'Proyecto', onchange: ev => cambiarProyectoParrilla(ev.target.value) },
       PAR.proyectos.map(p => {
         const c = p.cuentas || {};
         const total = (c.pendiente || 0) + (c.usado || 0) + (c.publicado || 0);
         return h('option', { value: p.id, selected: p.id === PAR.cid ? true : null },
           `${p.nombre}${total ? ` · ${cuantosGuiones(total)}` : ''}`);
       }));
-    acc.appendChild(h('label', { clase: 'chip-proyecto-auto', title: 'El proyecto (el cliente): cada uno tiene sus matrices de guiones' },
+    acc.appendChild(h('label', { clase: 'chip-proyecto-auto', title: 'El proyecto (el cliente): cada uno tiene sus grupos de guiones' },
       h('span', { 'aria-hidden': 'true' }, '📁'), sel));
   }
   acc.appendChild(h('button', { clase: 'primario anadir-cabecera', onclick: () => irASeccionParrilla('anadir') }, '+ Añadir guiones'));
@@ -32249,7 +32536,7 @@ function datosGuionCorto(g) {
   if (g.red) trozos.push(g.red);
   if (g.formato) trozos.push(g.formato);
   trozos.push(g.duracion_s ? `${g.duracion_s} s` : 'duración en el Encargo');
-  if (g.escenas) trozos.push(`${g.escenas} escena(s)`);
+  if (g.escenas) trozos.push(plural(g.escenas, 'escena', 'escenas'));
   return trozos.join(' · ');
 }
 
@@ -32315,7 +32602,7 @@ function seccionListaParrilla() {
   if (!matrices.length) {
     caja.appendChild(h('div', { clase: 'bloque vacio-parrilla' },
       h('h3', {}, 'Todavía no hay guiones en este proyecto'),
-      h('p', { clase: 'meta' }, 'Sube una matriz (Word, PDF o Excel), pídele guiones a Claude o pega uno. '
+      h('p', { clase: 'meta' }, 'Sube un documento con guiones (Word, PDF o Excel), pídele guiones a Claude o pega uno. '
         + 'Todo se convierte al formato del Studio y queda aquí, listo para pasar al Encargo.'),
       h('button', { clase: 'primario', onclick: () => irASeccionParrilla('anadir') }, 'Añadir guiones')));
     caja.appendChild(tarjetaPilotoParrilla());
@@ -32338,14 +32625,14 @@ function seccionListaParrilla() {
   /* LAS MATRICES, EN UN DESPLEGABLE (rama relato-sin-cortes, 06-11): con una
      fila de botones por matriz la pantalla crecía con cada lote. El botón dice
      cuál se ve; al pulsarlo salen todas para elegir. */
-  const etiqueta = elegida ? `${elegida.nombre} (${(elegida.guiones || []).length})` : `Todas las matrices (${total})`;
+  const etiqueta = elegida ? `${elegida.nombre} (${(elegida.guiones || []).length})` : `Todos los grupos (${total})`;
   caja.appendChild(h('div', { clase: 'fila filtros-parrilla' }, buscar,
     h('div', { clase: `desplegable-matrices${PAR.verMatrices ? ' abierto' : ''}` },
       h('button', { type: 'button', clase: 'boton-matrices', 'aria-expanded': PAR.verMatrices ? 'true' : 'false',
         onclick: () => { PAR.verMatrices = !PAR.verMatrices; pintarModulo(); } },
-      h('span', { clase: 'meta' }, 'Matriz:'), ` ${etiqueta} `, h('span', { clase: 'flecha-matrices' }, PAR.verMatrices ? '▴' : '▾')),
-      PAR.verMatrices ? h('div', { clase: 'chips-matrices', role: 'group', 'aria-label': 'Matrices' },
-        chip('todas', `Todas las matrices (${total})`),
+      h('span', { clase: 'meta' }, 'Grupo:'), ` ${etiqueta} `, h('span', { clase: 'flecha-matrices' }, PAR.verMatrices ? '▴' : '▾')),
+      PAR.verMatrices ? h('div', { clase: 'chips-matrices', role: 'group', 'aria-label': 'Grupos de guiones' },
+        chip('todas', `Todos los grupos (${total})`),
         matrices.map(m => chip(m.id, `${m.nombre} (${(m.guiones || []).length})`, datosMatrizParrilla(m)))) : null)));
   if (elegida) {
     caja.appendChild(h('div', { clase: 'fila cab-matriz' },
@@ -32526,10 +32813,12 @@ async function abrirGuionParrilla(gid) {
 }
 
 async function renombrarMatrizParrilla(m) {
-  const r = await dialogo({ titulo: 'Renombrar la matriz',
-    campos: [{ clave: 'nombre', etiqueta: 'Nombre de la matriz', valor: m.nombre }], aceptar: 'Guardar' });
-  const nombre = r ? String(r.nombre || '') : '';
-  if (!nombre.trim() || nombre.trim() === m.nombre) return;
+  const r = await dialogo({ titulo: 'Renombrar el grupo',
+    campos: [{ clave: 'nombre', etiqueta: 'Nombre del grupo', valor: m.nombre }], aceptar: 'Guardar' });
+  if (!r) return;
+  const nombre = String(r.nombre || '');
+  if (!nombre.trim()) { toast(`El nombre no puede quedar vacío: sigue siendo «${m.nombre}»`, true); return; }
+  if (nombre.trim() === m.nombre) return;
   try {
     await pedir(rutaProyectoParrilla(`/matrices/${encodeURIComponent(m.id)}`), { method: 'PUT', cuerpo: { nombre } });
     await cargarParrilla(true);
@@ -32538,13 +32827,13 @@ async function renombrarMatrizParrilla(m) {
 
 async function borrarMatrizParrilla(m) {
   const n = (m.guiones || []).length;
-  if (!await preguntarParrilla('Borrar la matriz', `¿Borrar la matriz «${m.nombre}»${n ? ` y sus ${cuantosGuiones(n)}` : ''}? `
-    + 'No se puede deshacer (los vídeos que ya se hicieron con ellos no se tocan).', 'Borrar la matriz', true)) return;
+  if (!await preguntarParrilla('Borrar el grupo', `¿Borrar el grupo «${m.nombre}»${n ? ` y sus ${cuantosGuiones(n)}` : ''}? `
+    + 'No se puede deshacer (los vídeos que ya se hicieron con ellos no se tocan).', 'Borrar el grupo', true)) return;
   try {
     await pedir(rutaProyectoParrilla(`/matrices/${encodeURIComponent(m.id)}`), { method: 'DELETE' });
     if (PAR.guion && PAR.guion.matriz === m.id) { PAR.guion = null; PAR.fichaAbierta = false; }
     PAR.matrizFiltro = 'todas';
-    toast('matriz borrada');
+    toast('grupo borrado');
     await cargarParrilla(true);
   } catch (e) { toast(`no se ha podido borrar: ${e.message}`, true); }
 }
@@ -32556,7 +32845,7 @@ async function borrarMatrizParrilla(m) {
    (que puede pasar por Apify, de pago, y PREGUNTA antes con el precio) y el
    chat. El coste de cada botón es el mismo de antes y se repite en la barra. */
 const ORIGENES_PARRILLA = [
-  ['subir', '📄', 'Subir un documento', 'Una matriz en Word, PDF o Excel', 'Claude · sin coste en dólares'],
+  ['subir', '📄', 'Subir un documento', 'Uno o varios guiones en Word, PDF o Excel', 'Claude · sin coste en dólares'],
   ['pedir', '✍️', 'Pedir a Claude', 'Claude escribe guiones nuevos de una vez', 'Claude · sin coste en dólares'],
   ['resultados', '📊', 'Desde mis resultados', 'Guiones nuevos a partir de tus vídeos que mejor funcionaron',
     'Claude · sin coste en dólares'],
@@ -32631,7 +32920,7 @@ function seccionAnadirParrilla() {
   } else {
     const area = h('textarea', {
       rows: 12, clase: 'texto-guion',
-      placeholder: 'Pega aquí el guion (o la matriz entera). Si ya está en el formato del Studio, marca la casilla.',
+      placeholder: 'Pega aquí el guion (o varios a la vez). Si ya está en el formato del Studio, marca la casilla.',
       oninput: ev => { f.texto = ev.target.value; },
     });
     area.value = f.texto;
@@ -32684,15 +32973,15 @@ function seccionAnadirParrilla() {
 
   const matrices = (PAR.datos && PAR.datos.matrices) || [];
   const destino = h('select', { onchange: ev => { f.matriz = ev.target.value; pintarModulo(); } },
-    [h('option', { value: '', selected: !f.matriz ? true : null }, 'Una matriz nueva')]
+    [h('option', { value: '', selected: !f.matriz ? true : null }, 'Un grupo nuevo')]
       .concat(matrices.map(m => h('option', { value: m.id, selected: f.matriz === m.id ? true : null },
         `${m.nombre} (${(m.guiones || []).length})`))));
   const nombre = h('input', { type: 'text', value: f.nombre, placeholder: f.origen === 'subir' && f.fichero
-    ? f.fichero.name.replace(/\.[^.]+$/, '') : 'Matriz de octubre', oninput: ev => { f.nombre = ev.target.value; } });
+    ? f.fichero.name.replace(/\.[^.]+$/, '') : 'Guiones de octubre', oninput: ev => { f.nombre = ev.target.value; } });
   nombre.dataset.foco = 'parrilla-nombre';
   caja.appendChild(h('div', { clase: 'bloque' }, h('h3', {}, 'Dónde se guardan'),
-    h('div', { clase: 'rejilla-parrilla' }, h('label', {}, 'Matriz', destino),
-      !f.matriz ? h('label', { clase: 'ancha' }, 'Nombre de la matriz nueva', nombre) : null)));
+    h('div', { clase: 'rejilla-parrilla' }, h('label', {}, 'Grupo de guiones', destino),
+      !f.matriz ? h('label', { clase: 'ancha' }, 'Nombre del grupo nuevo', nombre) : null)));
 
   const etiqueta = f.origen === 'subir' ? 'Subir y convertir'
     : f.origen === 'pedir' ? 'Pedir a Claude'
@@ -32700,7 +32989,7 @@ function seccionAnadirParrilla() {
   const coste = enMarcha ? 'Espera a que acabe la conversión en marcha.'
     : sinClaude ? 'No usa Claude.' : 'Usa Claude (tokens de la suscripción, sin coste en dólares).';
   const elegido = ORIGENES_PARRILLA.find(([id]) => id === f.origen) || [];
-  const lanzar = h('button', { disabled: enMarcha ? true : null, onclick: () => lanzarParrilla() }, `${etiqueta} ›`);
+  const lanzar = h('button', { disabled: enMarcha || PAR.lanzando ? true : null, onclick: () => lanzarParrilla() }, `${etiqueta} ›`);
   lanzar.className = 'primario principal lanzar-parrilla';
   caja.appendChild(barraAutomatizar({ estado: { e: enMarcha ? 'curso' : 'actual', texto: `${elegido[1] || ''} ${elegido[2] || ''}`.trim() },
     plan: coste, botones: [lanzar] }));
@@ -32727,16 +33016,48 @@ async function usarPlantillaParrilla() {
   } catch (e) { toast(`no se ha podido traer la plantilla: ${e.message}`, true); }
 }
 
+/* UNA SOLA VEZ: el doble clic guardaba el mismo guion dos veces (D8). */
 async function lanzarParrilla() {
+  if (PAR.lanzando) return;
+  PAR.lanzando = true;
+  const boton = document.querySelector('#modulo .lanzar-parrilla');
+  if (boton) boton.disabled = true;
+  try {
+    await lanzarParrillaYa();
+  } finally {
+    PAR.lanzando = false;
+    pintarModulo();
+  }
+}
+
+/* Con un código que ya está en la Parrilla el servidor no guarda y dice cuáles:
+   se pregunta, y solo entonces entran repetidos. null = no. */
+async function guardarGuionesNuevosParrilla(cuerpo) {
+  const ruta = rutaProyectoParrilla('/guiones');
+  try {
+    return await pedir(ruta, { method: 'POST', cuerpo: Object.assign({ avisar_repetidos: true }, cuerpo) });
+  } catch (e) {
+    const repetidos = (e.datos || {}).repetidos;
+    if (e.status !== 409 || !repetidos) throw e;
+    const varios = repetidos.length > 1;
+    if (!await preguntarParrilla(varios ? 'Esos guiones ya están' : 'Ese guion ya está',
+      `${varios ? 'Ya hay guiones' : 'Ya hay un guion'} en la Parrilla con ${varios ? 'estos códigos' : 'este código'}: `
+      + `${repetidos.slice(0, 8).join(', ')}${repetidos.length > 8 ? '…' : ''}. ¿Guardar otra copia? Los que ya están no se tocan.`,
+      'Guardar otra copia')) return null;
+    return pedir(ruta, { method: 'POST', cuerpo });
+  }
+}
+
+async function lanzarParrillaYa() {
   const f = PAR.form;
   const comunes = { modo: f.modo, matriz: f.matriz, nombre: f.nombre.trim(), red: f.red, formato: f.formato,
     duracion_s: f.duracion_s, notas: f.notas };
   try {
     if (f.origen === 'pegar' && f.yaFormato) {
       if (!f.texto.trim()) { toast('escribe o pega el guion', true); return; }
-      const r = await pedir(rutaProyectoParrilla('/guiones'), { method: 'POST',
-        cuerpo: { texto: f.texto, matriz: f.matriz, nombre: f.nombre.trim() } });
-      toast(`${cuantosGuiones((r.guiones || []).length)} guardados`);
+      const r = await guardarGuionesNuevosParrilla({ texto: f.texto, matriz: f.matriz, nombre: f.nombre.trim() });
+      if (!r) return;
+      toast(plural((r.guiones || []).length, 'guion guardado', 'guiones guardados'));
       vaciarFormParrilla();
       PAR.seccion = 'parrilla';
       PAR.matrizFiltro = 'todas';
@@ -32827,6 +33148,13 @@ async function cerrarFichaParrilla() {
   PAR.fichaAbierta = false;
   pintarModulo();
 }
+
+/* Escape cierra también la lista de grupos (D21). */
+window.addEventListener('keydown', ev => {
+  if (ev.key !== 'Escape' || !PAR.verMatrices || MODULOS.actual !== 'automatizar') return;
+  PAR.verMatrices = false;
+  pintarModulo();
+});
 
 /* Escape cierra el panel, salvo que haya otra cosa abierta encima (una guía,
    una pregunta) o que se esté escribiendo en un campo del panel. */
@@ -33013,7 +33341,7 @@ function bloqueEstadoGuionParrilla(g) {
   const marcaDelGuion = (g.leido || {}).marca || {};
   if (['mostrar', 'evitar', 'otras'].some(k => String(marcaDelGuion[k] || '').trim()
     && !/^ningun[oa]?\.?$/i.test(String(marcaDelGuion[k]).trim()))) {
-    estados.appendChild(h('button', { clase: 'mini fantasma', title: 'Copia su MARCA DEL CLIENTE, su tono y su CTA a la marca '
+    estados.appendChild(h('button', { clase: 'mini fantasma', title: 'Copia su MARCA DEL CLIENTE, su tono y su llamada a la acción a la marca '
       + 'del proyecto (solo lo que esté vacío)', onclick: () => marcaDesdeGuionParrilla(g) }, 'Usar su marca para el proyecto'));
   }
   return h('div', { clase: 'ficha-estado-guion' },
@@ -33075,8 +33403,18 @@ async function guardarGuionParrilla(cambios) {
     if ('estado' in cambios && cambios.estado === 'pendiente' && PAR.guion.video
       && !await preguntarParrilla('Volver a pendiente', 'Vuelve a pendiente y se olvida el vídeo con el que se enlazó '
         + '(el vídeo no se toca). ¿Sigo?', 'Volver a pendiente')) return;
-    PAR.guion = await pedir(rutaProyectoParrilla(`/guiones/${encodeURIComponent(PAR.guion.id)}`),
-      { method: 'PUT', cuerpo: cambios });
+    const ruta = rutaProyectoParrilla(`/guiones/${encodeURIComponent(PAR.guion.id)}`);
+    try {
+      // con el texto que se leyó: si en otra pestaña cambió, el servidor no lo pisa (D5)
+      PAR.guion = await pedir(ruta, { method: 'PUT',
+        cuerpo: 'texto' in cambios ? Object.assign({ texto_antes: PAR.guion.texto }, cambios) : cambios });
+    } catch (e) {
+      if (!(e.datos || {}).cambio_fuera) throw e;
+      if (!await preguntarParrilla('El guion cambió en otro sitio', 'Alguien (otra pestaña o el chat) ha guardado este guion '
+        + 'después de que lo abrieras. Si guardas, tu texto sustituye al suyo. Si no, lo tuyo se queda aquí sin guardar: '
+        + 'puedes copiarlo y abrir el guion otra vez para ver el otro.', 'Guardar el mío', true)) return;
+      PAR.guion = await pedir(ruta, { method: 'PUT', cuerpo: cambios });
+    }
     if ('texto' in cambios) PAR.borradorTexto = null;
     // «Estilo:» escrito en el guion: el servidor lo resuelve y sale elegido (direccion-al-dia)
     if ('texto' in cambios && ((PAR.guion.leido || {}).estilo_pedido) && PAR.guion.estilo) PAR.estiloElegido = PAR.guion.estilo;
@@ -33327,7 +33665,7 @@ async function marcaDesdeGuionParrilla(g) {
       { method: 'POST', cuerpo: {} });
     PAR.marca = null;
     if ((r.cambiados || []).length) {
-      toast(`marca del proyecto: ${r.cambiados.length} campo(s) rellenados desde este guion`);
+      toast(`marca del proyecto: ${plural(r.cambiados.length, 'campo relleno', 'campos rellenos')} desde este guion`);
     } else {
       toast('la marca del proyecto ya tenía esos campos: cámbialos en «Marca del cliente»', true);
     }
@@ -33520,7 +33858,7 @@ function mensajesChatParrilla() {
     if (tuyo && t.vidiq) marcas.push('📈 con vidIQ');  // rama vidiq-1
     if (tuyo && t.resultados) marcas.push('📊 con mis resultados');
     if (tuyo && t.cuenta) marcas.push(`📈 con ${t.cuenta}`);
-    if (tuyo && (t.imagenes || []).length) marcas.push(`📎 ${t.imagenes.length} captura(s)`);
+    if (tuyo && (t.imagenes || []).length) marcas.push(`📎 ${plural(t.imagenes.length, 'captura', 'capturas')}`);
     if (!tuyo && t.estado === 'listo' && t.segundos) marcas.push(`${Math.round(t.segundos)} s`);
     burbuja.appendChild(h('div', { clase: 'meta quien-chat' }, tuyo ? 'Tú' : 'Claude',
       marcas.length ? ` · ${marcas.join(' · ')}` : ''));
@@ -33900,8 +34238,8 @@ async function traerCuentaParrilla(forzar, pagar, pedida) {
     const enCache = plan.guardada && plan.guardada.sirve && !forzar;
     if (!enCache && !listas[0].gratis && !pagar) {
       const v = listas[0];
-      if (!confirm(`Esta cuenta se lee con ${v.nombre}: costará unos ${Number(v.coste_usd || 0).toFixed(2)} $.\n`
-        + `Gastado este mes: ${Number(plan.gasto_mes || 0).toFixed(2)} $ de ${Number(plan.tope_usd || 0).toFixed(2)} $. ¿Seguir?`)) return;
+      if (!confirm(`Esta cuenta se lee con ${v.nombre}: costará unos ${usdCorto(v.coste_usd)}.\n`
+        + `Gastado este mes: ${usdCorto(plan.gasto_mes)} de ${usdCorto(plan.tope_usd)}. ¿Seguir?`)) return;
       pagar = true;
     }
     // sin «pagar», si lo gratis no sirve el trabajo acaba pidiendo permiso (`pide_pago`)
@@ -33967,8 +34305,8 @@ async function trabajoCuentaAcabado(nuevo) {
   PAR.cuentaTrabajo = Object.assign({}, nuevo, { visto: true });
   if (nuevo.estado === 'listo') {
     if (nuevo.de_cache) toast('ya estaba leída hoy: no se ha vuelto a pagar');
-    else if (nuevo.tipo === 'duraciones') toast(`duraciones completadas${nuevo.coste_usd ? ` (≈${Number(nuevo.coste_usd).toFixed(2)} $)` : ''}`);
-    else if (nuevo.coste_usd) toast(`leída con Apify (≈${Number(nuevo.coste_usd).toFixed(2)} $)`);
+    else if (nuevo.tipo === 'duraciones') toast(`duraciones completadas${nuevo.coste_usd ? ` (≈${usdCorto(nuevo.coste_usd)})` : ''}`);
+    else if (nuevo.coste_usd) toast(`leída con Apify (≈${usdCorto(nuevo.coste_usd)})`);
     else toast(nuevo.tipo === 'analizar' ? 'análisis listo' : 'cuenta leída');
     PAR.cuentas = null;
     await cargarCuentasParrilla();
@@ -33979,8 +34317,8 @@ async function trabajoCuentaAcabado(nuevo) {
     const p = nuevo.pide_pago;
     const pedida = PAR.cuentaPedida || { texto: `@${nuevo.usuario}`, red: nuevo.red, cuantos: PAR.cuentaForm.cuantos };
     const plan = pedida.plan || {};
-    if (confirm(`${nuevo.error}\n\nGastado este mes: ${Number(plan.gasto_mes || 0).toFixed(2)} $ de `
-      + `${Number(plan.tope_usd || 0).toFixed(2)} $. ¿Pagar ≈${Number(p.coste_usd || 0).toFixed(2)} $ y seguir?`)) {
+    if (confirm(`${nuevo.error}\n\nGastado este mes: ${usdCorto(plan.gasto_mes)} de `
+      + `${usdCorto(plan.tope_usd)}. ¿Pagar ≈${usdCorto(p.coste_usd)} y seguir?`)) {
       PAR.cuentaTrabajo = null;
       await traerCuentaParrilla(false, true, pedida);
       return;
@@ -34011,7 +34349,7 @@ function bloqueCuentaAbierta(d) {
       onclick: () => { PAR.cuentaForm.texto = `@${d.usuario}`; PAR.cuentaForm.red = d.red; traerCuentaParrilla(true); } }, 'Volver a traer'),
     h('button', { clase: 'mini fantasma peligro', onclick: () => borrarCuentaParrilla(d) }, 'Olvidar')));
   bloque.appendChild(h('div', { clase: 'meta' }, `Leída el ${String(d.traida || '').replace('T', ' ').slice(0, 16)} por `
-    + `${d.fuente_nombre || d.fuente}${d.coste_usd ? ` (≈${Number(d.coste_usd).toFixed(2)} $)` : ''} · ${(d.videos || []).length} vídeos`));
+    + `${d.fuente_nombre || d.fuente}${d.coste_usd ? ` (≈${usdCorto(d.coste_usd)})` : ''} · ${(d.videos || []).length} vídeos`));
   if ((d.intentos || []).length) {
     bloque.appendChild(h('details', { clase: 'intentos-cuenta' }, h('summary', { clase: 'meta' }, 'Por qué esta vía'),
       h('ul', {}, d.intentos.map(x => h('li', { clase: 'meta' }, x)))));
@@ -34199,7 +34537,7 @@ function cifrasDeCuenta(d) {
       h('span', { clase: 'meta crece' }, `A ${dur.faltan} vídeo${dur.faltan === 1 ? '' : 's'} le${dur.faltan === 1 ? '' : 's'} falta la duración.`
         + (dur.se_puede ? '' : ` ${dur.motivo || ''}`)),
       dur.se_puede ? h('button', { clase: 'mini', disabled: ocupado ? true : null, onclick: () => completarDuracionesCuenta(d) },
-        `Completar con Apify (≈${Number(dur.coste_usd || 0).toFixed(2)} $)`) : null));
+        `Completar con Apify (≈${usdCorto(dur.coste_usd)})`) : null));
   }
   return caja;
 }
@@ -34207,8 +34545,8 @@ function cifrasDeCuenta(d) {
 async function completarDuracionesCuenta(d) {
   const dur = d.duraciones || {};
   if (!confirm(`Completar la duración de ${dur.faltan} vídeos de @${d.usuario} con Apify costará unos `
-    + `${Number(dur.coste_usd || 0).toFixed(2)} $.\nGastado este mes: ${Number(dur.gasto_mes || 0).toFixed(2)} $ de `
-    + `${Number(dur.tope_usd || 0).toFixed(2)} $. Solo se rellena la duración: las demás cifras no cambian. ¿Seguir?`)) return;
+    + `${usdCorto(dur.coste_usd)}.\nGastado este mes: ${usdCorto(dur.gasto_mes)} de `
+    + `${usdCorto(dur.tope_usd)}. Solo se rellena la duración: las demás cifras no cambian. ¿Seguir?`)) return;
   try {
     PAR.cuentaTrabajo = await pedirTrabajoParrilla(rutaCuentas(`/${encodeURIComponent(d.red)}/${encodeURIComponent(d.usuario)}/duraciones`),
       { pagar: true });
@@ -34372,7 +34710,7 @@ function resultadoConjunto(a) {
       h('div', {}, h('b', {}, g.gancho), h('span', { clase: 'meta' }, ` · ${cifrasGanchoConjunto(g)}`)),
       g.descripcion ? h('div', {}, g.descripcion) : null, ejemplosGancho(g.ejemplos)));
   if (!('temas' in r)) caja.appendChild(h('div', { clase: 'pista' }, 'Este análisis es de antes de los temas agrupados y los ganchos: haz uno nuevo para verlos.'));
-  if (r.quitadas) caja.appendChild(h('div', { clase: 'pista' }, `${r.quitadas} conclusión(es) de Claude se quitaron porque no citaban ningún vídeo que exista.`));
+  if (r.quitadas) caja.appendChild(h('div', { clase: 'pista' }, `${plural(r.quitadas, 'conclusión de Claude se quitó', 'conclusiones de Claude se quitaron')} por no citar ningún vídeo que exista.`));
   caja.appendChild(bloqueCompararConjuntos(a));
   caja.appendChild(bloqueProponerTemas(a));
   return caja;
@@ -34785,12 +35123,12 @@ function tarjetaPeriodo(titulo, previo, frente, p) {
   return h('div', { clase: 'tarjeta-periodo' },
     h('h4', {}, titulo),
     h('div', { clase: 'cifra' }, h('b', {}, typeof a.vistas === 'number' ? numeroCorto(a.vistas) : '—'),
-      h('span', { clase: 'meta' }, `vistas · ${a.posts || 0} publicación(es)`)),
+      h('span', { clase: 'meta' }, `vistas · ${plural(a.posts || 0, 'publicación', 'publicaciones')}`)),
     cambio ? h('span', { clase: `pastilla ${cambio.startsWith('+') ? 'ok' : (cambio === 'igual' ? '' : 'aviso')}`,
       title: `vistas ${frente}` }, `${cambio} ${frente}`) : null,
     textoRetencion(a) ? h('div', { clase: 'meta' }, textoRetencion(a)) : null,
     h('div', { clase: 'meta' }, `${previo}: ${typeof b.vistas === 'number' ? numeroCorto(b.vistas) : '—'} vistas · `
-      + `${b.posts || 0} publicación(es)`));
+      + plural(b.posts || 0, 'publicación', 'publicaciones')));
 }
 
 /* LO QUE SE LEE DE LOS RESULTADOS (publicar-mas): palabras clave y ganchos,
@@ -34829,7 +35167,7 @@ function sugerenciasCuandoPublicar(f) {
       h('span', { clase: 'crece meta' }, mejor
         ? `${mejor.dia_nombre} hacia las ${mejor.hora} (${mejor.franja}: ${mejor.indice}× lo normal, ${mejor.posts} publicaciones)`
         : `${g.texto} — punto de partida general, no sale de tus datos`
-          + (x.faltan ? ` (faltan ${x.faltan} publicación(es) con cifras para sugerir con las tuyas)` : '')),
+          + (x.faltan ? ` (faltan ${plural(x.faltan, 'publicación', 'publicaciones')} con cifras para sugerir con las tuyas)` : '')),
       h('button', { clase: 'mini', onclick: () => usarHoraPublicar(mejor ? mejor.proxima : g.proxima) }, 'Usar')));
   });
   return caja;
@@ -34889,7 +35227,7 @@ function bloqueHorariosPublicar() {
         `${m.dia_nombre} ${m.franja} (${m.indice}×, ${m.posts})`).join(' · ')));
     } else {
       fila.appendChild(h('span', { clase: 'crece meta' }, `${(x.general || {}).texto || ''} — general`
-        + (x.faltan ? `; con ${x.faltan} publicación(es) más con cifras se sugiere con las tuyas` : '')));
+        + (x.faltan ? `; con ${plural(x.faltan, 'publicación', 'publicaciones')} más con cifras se sugiere con las tuyas` : '')));
     }
     b.appendChild(fila);
   });
@@ -34927,7 +35265,7 @@ function seccionInformePublicar() {
         h('span', { clase: 'meta' }, typeof t[k] === 'number' ? nombre + deCuantasPublicaciones(t, k) : nombre),
         cambio ? h('span', { clase: 'meta' }, `${cambio} vs. ${r.en_curso ? 'los mismos días del mes anterior' : 'mes anterior'}`) : null);
     })));
-  caja.appendChild(h('div', { clase: 'meta' }, `${r.videos} vídeo(s) · ${r.dias_con_publicacion} día(s) con publicación`
+  caja.appendChild(h('div', { clase: 'meta' }, `${plural(r.videos, 'vídeo', 'vídeos')} · ${plural(r.dias_con_publicacion, 'día', 'días')} con publicación`
     + (r.sin_cifras ? ` · ${r.sin_cifras} sin cifras (a mano o redes que no las dan)` : '')));
   const redes = Object.keys(r.por_red || {});
   if (redes.length) {
@@ -35173,7 +35511,7 @@ function filtrosRecibidos(cuentas) {
 async function borrarArchivados() {
   const n = ((PAR.recibidos || {}).cuentas || {}).archivados || 0;
   if (!n) return;
-  if (!(await preguntarParrilla('Borrar los archivados', `¿Borrar los ${n} recibidos archivados? Se borran su texto y su captura, y no se pueden recuperar.`,
+  if (!(await preguntarParrilla('Borrar los archivados', `¿Borrar ${plural(n, 'recibido archivado', 'recibidos archivados')}? Se borran su texto y su captura, y no se pueden recuperar.`,
     'Borrar', true))) return;
   /* los borra el servidor, mirando cuáles están archivados AHORA (no la lista de esta pantalla) */
   try {
@@ -36785,7 +37123,12 @@ function tarjetaVideoPiloto(v) {
       h('ul', {}, v.revisar.map(r => h('li', {}, r.que, r.donde ? h('span', { clase: 'meta' }, ` · ${r.donde}`) : null)))));
   }
   const dinero = [];
-  if (typeof v.previsto_usd === 'number') dinero.push(`previsto ≈ ${usdCorto(v.previsto_usd)}`);
+  /* tras un reintento lo previsto es LO QUE FALTA, no el vídeo entero; y ya
+     terminado no dice nada (D16) */
+  const vivo = ['en_cola', 'trabajando'].includes(v.estado);
+  if (typeof v.previsto_usd === 'number' && (vivo || !(v.intentos > 1))) {
+    dinero.push(`${v.intentos > 1 ? 'queda' : 'previsto'} ≈ ${usdCorto(v.previsto_usd)}`);
+  }
   if (typeof v.coste_usd === 'number') dinero.push(`gastado ${usdCorto(v.coste_usd)}`);
   if (dinero.length) lineas.appendChild(h('span', { clase: 'meta' }, dinero.join(' · ')));
   // EL PILOTO AUTOMÁTICO (piloto-2): su hueco y su estado vivo (de los envíos)
@@ -36929,7 +37272,28 @@ function ajustesPiloto(d) {
   return caja;
 }
 
+//: Los números de los ajustes, con el nombre que se lee en la pantalla.
+const NUMEROS_DEL_PILOTO = { umbral_pct: 'el umbral (% de imágenes)', vueltas: 'las rondas de rehacer', tope_usd: 'el tope de dinero',
+  a_la_vez: 'los vídeos a la vez', cupo_max_pct: 'el cupo de Claude' };
+
+/* QUÉ NÚMERO FALTA O SE SALE, en palabras ('' si están bien). Antes salía el
+   nombre interno, o el servidor recortaba el valor y decía «guardados» (D21). */
+function falloDeNumerosPiloto(b) {
+  const lim = ((PIL.datos || {}).limites) || {};
+  for (const [clave, nombre] of Object.entries(NUMEROS_DEL_PILOTO)) {
+    if (!(clave in b)) continue;
+    if (b[clave] === '' || b[clave] === null || !Number.isFinite(Number(b[clave]))) return `Falta ${nombre}: escribe un número.`;
+    const [min, max] = lim[clave] || [];
+    if (min !== undefined && (Number(b[clave]) < min || Number(b[clave]) > max)) {
+      return `Revisa ${nombre}: tiene que estar entre ${min} y ${max}.`;
+    }
+  }
+  return '';
+}
+
 async function guardarAjustesPiloto() {
+  const fallo = falloDeNumerosPiloto(PIL.borrador || {});
+  if (fallo) { toast(fallo, true); return; }
   PIL.guardando = true;
   pintarModulo();
   try {
@@ -37324,6 +37688,8 @@ function pintarDialogoPiloto() {
     h('li', {}, 'Dibuja las imágenes; el revisor rehace lo que salga mal'),
     h('li', {}, 'Lo monta (espera su turno en la cola de montaje)'),
     h('li', {}, 'Escribe títulos, descripciones y hashtags de cada red y prepara las portadas')));
+  const sinLaminas = avisoSinLaminas((estilo || {}).laminas);
+  if (sinLaminas) dialogoP.appendChild(sinLaminas);
   if (f.pideDuracion || f.pideFormato) {
     const fila = h('div', { clase: 'fila campos-piloto' });
     if (f.pideDuracion) {
@@ -37364,6 +37730,8 @@ async function mandarAlPiloto() {
   const f = PIL.form;
   if (!f || PIL.enviando || pilotoConTextoAMedias(f.g)) return;
   if (f.pideDuracion && !(Number(f.duracion_s) >= 5)) { f.error = 'Escribe cuánto dura (5 s o más).'; pintarDialogoPiloto(); return; }
+  f.error = falloDeNumerosPiloto(f);
+  if (f.error) { pintarDialogoPiloto(); return; }
   PIL.enviando = true;
   f.error = '';
   pintarDialogoPiloto();

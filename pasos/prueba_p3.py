@@ -722,7 +722,7 @@ def prueba_reintento():
         igual(salidas["titulo"], "El bueno",
               "si el reintento vuelve peor, se entrega el intento anterior")
         igual(salidas["intentos"], 2, "sin mentir sobre cuantas llamadas se pagaron")
-        comprobar(any("se entrega el intento 1 y no el 2" in a
+        comprobar(any("se ha dejado la versión 1" in a
                       for a in salidas["avisos"]),
                   "y se dice cual se ha entregado")
 

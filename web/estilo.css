@@ -1109,7 +1109,12 @@ video { width: 100%; border-radius: 9px; border: 1px solid var(--linea); backgro
   transition: opacity .25s; pointer-events: none; z-index: 100; max-width: 460px;
 }
 #toast.ver { opacity: 1; }
-#toast.malo { background: var(--aviso); color: var(--blanco); }
+/* letra oscura sobre el amarillo (blanca no se leía); en el tema claro, las dos al revés */
+#toast.malo { background: var(--aviso); color: var(--sobre-ok); }
+#toast.mezcla { background: none; padding: 0; }
+#toast.mezcla .linea-aviso { padding: 10px 16px; border-radius: 9px; border-top: 0; }
+#toast.mezcla .linea-buena { background: var(--ok); color: var(--sobre-ok); }
+#toast.mezcla .linea-mala { background: var(--aviso); color: var(--sobre-ok); }
 
 /* ---------------------------------------------------------------- varios */
 
@@ -3005,7 +3010,7 @@ ul.inicio-como li { display: flex; gap: 10px; align-items: flex-start; line-heig
 }
 .parte-estilo input[type="checkbox"] { width: auto; margin: 0; flex: none; }
 .parte-estilo .crece { flex: 1; min-width: 0; }
-.parte-estilo .pastilla { flex: none; }
+.parte-estilo .pastilla { flex: 0 1 auto; min-width: 0; white-space: normal; text-align: left; }
 .parte-estilo .pastilla.coste { color: var(--acento); }
 .estilo-del-video > .fila { align-items: center; gap: 10px; flex-wrap: wrap; }
 
@@ -5630,7 +5635,8 @@ button.tarjeta-proyecto.sin, button.tarjeta-proyecto.nuevo { padding: 14px; min-
   padding: 10px; border-radius: 10px; border: 1px solid var(--linea); background: var(--panel); color: var(--texto);
   cursor: pointer; min-width: 0; }
 .opcion-piloto .meta { white-space: normal; overflow-wrap: anywhere; }
-.opcion-piloto.elegida { border-color: var(--acento); background: var(--acento-relleno); }
+.opcion-piloto.elegida { border-color: var(--acento); background: var(--acento-relleno); color: var(--sobre-acento); }
+.opcion-piloto.elegida .meta { color: var(--sobre-acento); }
 .campos-piloto { gap: 10px 14px; flex-wrap: wrap; align-items: flex-start; }
 .campo-piloto { display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
   min-width: 0; max-width: 260px; }
@@ -5711,6 +5717,9 @@ a.boton.primario { background: var(--acento-relleno); color: var(--sobre-acento)
   }
   .pie-cajon .boton-piloto-guion { flex: 1 1 0; }
   .cajon-guion .pie-cajon .principal { flex: 1.5 1 0; }
+  /* la marca del estado no se encoge debajo del «⋯» */
+  .cajon-guion .pie-cajon .dentro { grid-template-columns: minmax(22px, 1fr) minmax(0, auto); }
+  .cajon-guion .pie-cajon .estado .marca-estado { flex: none; }
 }
 
 /* con los dos botones («🤖 Hacer el vídeo completo» y «Pasar al Encargo») el

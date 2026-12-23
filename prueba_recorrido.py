@@ -159,6 +159,16 @@ def parar(proceso):
             proceso.kill()
 
 
+def como_dinero(usd):
+    """Una cantidad como la escribe la pantalla (`usdCorto`): «0,28 $»."""
+    n = float(usd or 0)
+    if not n:
+        return "0 $"
+    if 0 < n < 0.001:
+        return "menos de 0,001 $"
+    return (f"{n:.3f}" if abs(n) < 0.1 else f"{n:.2f}").replace(".", ",") + " $"
+
+
 class Api:
     def __init__(self, base):
         self.base = base
@@ -1169,8 +1179,8 @@ def rehacer_y_verlo_en_el_video(navegador, datos):
     pg.p.wait_for_timeout(1500)
     ok(pg.visible(".caja-aviso", "ANTES de tus últimos cambios"),
        "el Vídeo dice que su MP4 es de antes de las imágenes rehechas (sin recargar)")
-    ok(pg.visible(".barra-accion .estado", "Vídeo obsoleto"), "con su «Vídeo obsoleto» en la barra")
-    ok(pg.visible(".paso-carril", "Vídeo obsoleto"), "y en el carril")
+    ok(pg.visible(".barra-accion .estado", "Vídeo por actualizar"), "con su «Vídeo por actualizar» en la barra")
+    ok(pg.visible(".paso-carril", "Vídeo por actualizar"), "y en el carril")
     src_video = pg.p.locator("video").first.get_attribute("src") or ""
     boton = pg.p.locator(".barra-accion button").filter(has_text="Montar el vídeo").first
     ok(boton.is_enabled(), "y «Montar el vídeo» se puede pulsar")
@@ -3035,7 +3045,7 @@ def ortografia_por_palabra_entera(navegador, datos):
     pg.js(f"""ORTOGRAFIA_VIVA.set(claveOrtografia('{pid}', 'subtitulos'),
       {{ estado: 'listo', revisados: 10, sin_revisar: 3, propuestas: [] }}); pintarLight();""")
     texto = pg.p.locator(".panel-ortografia").last.inner_text()
-    ok("3 texto(s) se han quedado sin revisar" in texto and "Sin faltas en 7 textos" in texto,
+    ok("3 textos se han quedado sin revisar" in texto and "Sin faltas en 7 textos" in texto,
        f"los textos sin revisar se dicen y no cuentan como revisados ({texto[:220]!r})")
     # la respuesta rota en todas las tandas: el titular es para la persona
     pg.js(f"""ORTOGRAFIA_VIVA.set(claveOrtografia('{pid}', 'subtitulos'), {{ estado: 'error',
@@ -3143,7 +3153,7 @@ def coste_en_detalle(navegador, datos):
                   "Música", "Efectos", "Su estilo"):
         ok(parte in texto, f"con «{parte}»")
     _r, total = api.get(f"/api/proyectos/{pid}/coste")
-    ok(f"{float(total.get('total_usd') or 0):.2f}" in texto or f"{float(total.get('total_usd') or 0):.3f}" in texto,
+    ok(como_dinero(total.get("total_usd")) in texto,
        f"y el mismo total que la cabecera ({total.get('total_usd')})")
     pg.captura("21_coste_del_video", entera=False)
     pg.p.keyboard.press("Escape")
@@ -3384,7 +3394,7 @@ def musica_efectos_y_subtitulos_en_el_video(navegador, datos):
     ok(_version_de(datos, "render", "").get("activa") != render_antes,
        "y el MP4 se ha vuelto a montar")
     pg.p.wait_for_timeout(1500)
-    ok(pg.esperar(".ajustes-en-video .fila-ajuste-cab", "−4 dB", 15),
+    ok(pg.esperar(".ajustes-en-video .fila-ajuste-cab", "−4 · más bajo", 15),
        "y la fila de la música dice el ajuste (−4 dB)")
     # se deja como estaba para quien venga detrás
     api.put(f"/api/proyectos/{pid}/sonido", {"musica_db": 0, "remontar": True})
@@ -3459,7 +3469,7 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
         pg.js("await refrescarPlanLight('render', true); repintarBarra();")
         pg.p.wait_for_timeout(600)
         ok(pg.visible(".barra-accion button", "Montar el vídeo con 1 cambio · gratis")
-           and pg.visible(".barra-accion button", "Montar el vídeo · ≈ 0.25 $"),
+           and pg.visible(".barra-accion button", "Montar el vídeo · ≈ 0,25 $"),
            "en Vídeo: aplicar los cambios (gratis) y, aparte, montar con las imágenes viejas con su precio")
         pg.aceptar = False
         antes = len(pg.dialogos)
@@ -3482,7 +3492,7 @@ def montar_los_cambios_no_paga_imagenes(navegador, datos):
               " v.fichas.render = Object.assign({}, v.fichas.render, { salidas: {} });"
               " v.vista = 'video'; pintarLight(); await refrescarPlanLight('render', true); repintarBarra();")
         pg.p.wait_for_timeout(800)
-        ok(pg.visible(".barra-accion button", "Montar el vídeo · ≈ 0.25 $")
+        ok(pg.visible(".barra-accion button", "Montar el vídeo · ≈ 0,25 $")
            and not pg.visible(".barra-accion button", "Montar el vídeo con"),
            "sin MP4 y con el ánimo pedido, la barra ofrece montar el vídeo, con su precio")
         antes = len(pg.dialogos)
@@ -3638,14 +3648,14 @@ def regrabar_un_tramo_dice_la_verdad(navegador, datos):
         texto_otra = boton_otra.inner_text() if boton_otra.count() else ""
         ok("y 1 más con cambios" in texto_pedida and "$" not in texto_pedida,
            f"el botón de un tramo dice que se graba con el otro pendiente, sin precio inventado ({texto_pedida!r})")
-        ok(texto_otra.startswith("Regrabar este tramo") and "0.050 $" in texto_otra and "más" not in texto_otra,
+        ok(texto_otra.startswith("Regrabar este tramo") and "0,050 $" in texto_otra and "más" not in texto_otra,
            f"el del tramo pendiente lleva el precio del servidor ({texto_otra!r})")
         pg.aceptar = False
         antes = len(pg.dialogos)
         boton_pedida.click()
         pg.p.wait_for_timeout(1500)
         dicho = " ".join(pg.dialogos[antes:])
-        ok("1 tramo más" in dicho and "0.090 $" in dicho,
+        ok("1 tramo más" in dicho and "0,090 $" in dicho,
            f"la pregunta dice los dos tramos y la cifra real del servidor ({dicho[:160]!r})")
         ok(not pedidas, f"y diciendo que no, no graba nada ({pedidas})")
         pg.aceptar = True
@@ -4027,7 +4037,7 @@ def regenerar_audio_dice_su_precio(navegador, datos):
     ayuda = pg.p.evaluate("""() => { const b = [...document.querySelectorAll('.light-voz button')]
       .find(x => x.textContent.trim().startsWith('Regrabar la voz entera'));
       const a = b && b.closest('.ayuda-de'); return a ? a.getAttribute('data-ayuda') : ''; }""")
-    precio = f"≈ {entera:.2f} $"
+    precio = f"≈ {como_dinero(entera)}"
     ok(precio in (ayuda or ""), f"la ayuda del botón dice {precio!r}: {ayuda!r}")
     ok("cache" not in (ayuda or ""), "y ya no promete que lo que no cambió sale de la cache")
     pg.sin_errores("regenerar audio dice su precio")
@@ -10464,9 +10474,9 @@ def relato_sin_cortes(navegador, datos):
     if pg.esperar(".boton-matrices", segundos=15):
         ok(pg.p.locator(".chips-matrices").count() == 0, "las matrices empiezan plegadas en su desplegable")
         pg.pulsar(".boton-matrices")
-        ok(pg.esperar(".desplegable-matrices.abierto .chip-matriz", "Todas las matrices", 5),
+        ok(pg.esperar(".desplegable-matrices.abierto .chip-matriz", "Todos los grupos", 5),
            "al pulsarlo salen todas para elegir")
-        pg.pulsar(".chip-matriz", "Todas las matrices")
+        pg.pulsar(".chip-matriz", "Todos los grupos")
         ok(pg.p.locator(".chips-matrices").count() == 0, "y al elegir se vuelve a plegar")
     pg.sin_errores("las matrices en un desplegable")
     pg.cerrar()

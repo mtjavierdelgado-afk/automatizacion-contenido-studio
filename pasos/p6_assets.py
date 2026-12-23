@@ -613,6 +613,28 @@ def _texto_clave(escena):
                                    or escena.get("narracion") or "")
 
 
+def linea_cambiada(ficha, escena):
+    """¿La imagen que hay se dibujo con OTRA linea «Visual:»? (modo guion)
+
+    La imagen se conserva --es la regla-- pero nadie lo decia: se corregia la
+    linea, la tanda costaba 0 y el plano seguia ensenando lo de antes como si
+    estuviera al dia. Se mira en el prompt con el que se dibujo, que ya esta en
+    su ficha: no hay que guardar nada nuevo ni entra en ninguna firma. Ante la
+    duda, no: si el plan de ahora no lleva la linea tal cual, o la reescribio el
+    corrector al rehacerla con una nota, no se puede comparar.
+    """
+    def llano(texto):
+        return " " + " ".join(re.findall(r"\w+", str(texto or "").lower())) + " "
+
+    linea = llano((escena.get("linea_gv") or {}).get("visual"))
+    con_que = llano(ficha.get("prompt"))
+    if not linea.strip() or not con_que.strip() or ficha.get("corrector") \
+            or linea not in llano(escena.get("prompt")) or linea in con_que:
+        return False
+    return medios.normalizar_texto(ficha.get("vale_linea") or "") \
+        != medios.normalizar_texto((escena.get("linea_gv") or {}).get("visual") or "")
+
+
 def _emparejar_con_previo(escenas, anteriores):
     """Que plano de antes es cada plano de ahora. {id nuevo: escena anterior}.
 
@@ -2030,6 +2052,39 @@ def _cartelas_por_inicio(escenas, por_texto, puestas):
     return salida
 
 
+def _cartelas_de_repetidas(escenas, p):
+    """De quien es cada cartela cuando VARIOS planos dicen la misma frase.
+    -> {id: ficha o None}, solo con los planos que repiten frase
+
+    El indice por texto guarda una sola ficha por frase: con «¿Y sabes por
+    que?» en los planos 1 y 10, la cartela puesta en el 1 salia tambien en el
+    10, y si cada uno tenia la suya los dos ensenaban la segunda (22-12-2026).
+    Cada ficha va UNA vez: primero a su numero, y las que sobren, en orden, a
+    los planos que quedan. No paga nada: la cartela va sobre la imagen del plano
+    (`cartelas.TODAS_SOBRE_IMAGEN`), que esta dibujada igual con ella o sin ella.
+    """
+    planos, fichas = {}, {}
+    for escena in escenas:
+        planos.setdefault(_texto_clave(escena), []).append(escena["id"])
+    for uid in sorted(p.get("unidades") or {}):
+        ficha = ((p["unidades"][uid] or {}).get("cartela"))
+        if isinstance(ficha, dict) and ficha.get("plantilla") and ficha.get("ancla"):
+            fichas.setdefault(_texto_clave({"narracion": ficha["ancla"]}), []).append(
+                (str(uid).split(":", 1)[-1], ficha))
+    salida = {}
+    for texto, sids in planos.items():
+        suyas = fichas.get(texto) or []
+        if not texto or len(sids) < 2 or not suyas:
+            continue
+        reparto = {sid: ficha for sid, ficha in suyas if sid in sids}
+        sobran = [ficha for sid, ficha in suyas if sid not in sids]
+        for sid in sids:
+            if sid not in reparto:
+                reparto[sid] = sobran.pop(0) if sobran else None
+        salida.update(reparto)
+    return salida
+
+
 def _marcar_cartelas(escenas, beats, p):
     """Marca los planos que son CARTELA en vez de imagen. Devuelve el resumen.
 
@@ -2044,6 +2099,7 @@ def _marcar_cartelas(escenas, beats, p):
     Un plano que se hace cartela pierde su prompt y sus assets: no se genera.
     """
     por_texto = _cartelas_por_texto(p)
+    repetidas = _cartelas_de_repetidas(escenas, p)
     plan, apartadas = {}, []
     for indice, escena in enumerate(escenas):
         # POR LO QUE DICE EL PLANO, Y SI NO POR SU NUMERO.
@@ -2058,7 +2114,8 @@ def _marcar_cartelas(escenas, beats, p):
         # Desde ahora la ficha guarda contra que texto se decidio (`ancla`) y
         # se busca por ahi. Las de antes no lo traen y siguen yendo por su
         # numero: sin saber contra que se decidieron, moverlas seria adivinar.
-        ficha = por_texto.get(_texto_clave(escena))
+        ficha = repetidas.get(escena["id"], None if escena["id"] in repetidas
+                              else por_texto.get(_texto_clave(escena)))
         if not isinstance(ficha, dict):
             ficha = _ajustes_unidad(p, f"escena:{escena['id']}").get("cartela")
             # CON ANCLA DE OTRA FRASE NO VA POR SU NUMERO (21-12-2026). Pasó en
@@ -5008,6 +5065,55 @@ def _copiados_del_plan(escenas):
             if e.get("sigue_a") or e.get("componente")}
 
 
+def _saldrian_iguales(plan, dirs, p, unidades=None, forzar=False, notas=None, solo_pedidas=None):
+    """Planos que van a acabar con la MISMA imagen, ANTES de dibujar. -> [[id, id]]
+
+    `_planos_repetidos` lo ve al final, con todos los demas ya pagados, y al
+    reintentar volvia a caerse igual (revision del 22-12-2026: un video que
+    cierra con la misma linea «Visual:» con la que abre). Un plano sin otro de
+    su sitio delante no lleva nada que dependa de lo que se dibuje hoy, asi que
+    su firma ya se sabe: si dos coinciden, el segundo saldria del banco con el
+    fichero del primero. Es el MISMO criterio que el del final, no otra
+    excepcion.
+    """
+    if p.get("motor_imagen") == "adoptar":
+        return []
+    escenas = plan["escenas"]
+    por_id = {e["id"]: e for e in escenas}
+    tamano = p2_brief.comun.ficha_formato(plan.get("formato"))["tamano_imagen"]
+    copiados, firmas, dibujar, antes = _copiados_del_plan(escenas), {}, set(), []
+    for escena in escenas:
+        sid = escena["id"]
+        if sid in copiados or _sin_imagen(escena):
+            continue
+        uid, destino = f"escena:{sid}", os.path.join(dirs["escenas"], f"{sid}.png")
+        anteriores, antes = antes, antes + [sid]
+        existe = os.path.exists(destino)
+        pedida = uid in set(unidades) if unidades is not None else bool(forzar)
+        if existe and not pedida:
+            firma = (medios.leer_json(destino[:-4] + ".json", {}) or {}).get("firma")
+            if firma:
+                firmas.setdefault(firma, []).append(sid)
+            continue
+        if solo_pedidas is not None and uid not in solo_pedidas:
+            continue
+        nota = _texto_feedback(_ajustes_unidad(p, uid).get("feedback"))
+        # el rehecho a mano se salta el banco, y el que lleva nota lo reescribe
+        # el corrector: ninguno de los dos puede salir de otro plano
+        if pedida and (nota or (forzar and existe)):
+            continue
+        if continuidad_de(escena, anteriores, por_id) and not _referencia_base(escena, p, dirs, dirs["cache"]):
+            continue
+        refs = _referencias_escena(escena, plan, dirs, p, dirs["cache"], {}, anteriores=[], notas=notas)
+        prompt = _prompt_completo(escena, refs, p["estilo"], feedback=nota,
+                                  idioma=plan.get("idioma") or "", formato=plan.get("formato") or "",
+                                  fichas_reparto=plan.get("assets"))
+        firma = _firma_imagen(prompt, p["calidad"], tamano, [medios.huella_fichero(r["ruta"]) for r in refs])
+        firmas.setdefault(firma, []).append(sid)
+        dibujar.add(sid)
+    return [sids for sids in firmas.values() if len(sids) > 1 and dibujar & set(sids)]
+
+
 def _planos_repetidos(resultados, trabajo, copiados=()):
     """Grupos de escenas que han acabado con un fichero identico.
 
@@ -6082,6 +6188,20 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
         medios.escribir_json(os.path.join(trabajo, "dependencias.json"),
                              plan["dependencias"])
         return _salidas_parciales(plan, resultados, inventario, necesarios, avisar)
+    if not solo_cortar:
+        iguales = _saldrian_iguales(plan, dirs, p, unidades=unidades, forzar=rehacer,
+                                    notas=_notas_del_repaso(proyecto),
+                                    solo_pedidas=set(unidades or []) if solo_pedidas else None)
+        if iguales:
+            linea = next((str((e.get("linea_gv") or {}).get("visual") or "") for e in escenas
+                          if e["id"] == iguales[0][-1]), "")
+            raise RuntimeError(
+                "no se ha dibujado ningún plano: " + "; ".join(" y ".join(g) for g in iguales[:4])
+                + " saldrían con la misma imagen, porque se describen igual"
+                + (f" («{linea[:80]}»). Cambia una de esas líneas en «Guion visual» (paso Imágenes), por "
+                   f"ejemplo con otro encuadre" if linea else
+                   ". Escribe una nota en uno de ellos (paso Imágenes) o cambia su frase en el guion")
+                + ", y vuelve a generar")
     coste = _generar_escenas(plan, dirs, p, trabajo, toca, unidades,
                              resultados, avisar, forzar=rehacer,
                              notas_repaso=_notas_del_repaso(proyecto),
@@ -6106,9 +6226,11 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
             plan.setdefault("informe", {})["planos_repetidos"] = repetidos
         else:
             raise RuntimeError(
-                f"dos o mas planos han acabado con la MISMA imagen: {detalle}. "
-                f"Sus prompts salieron identicos y la cache devolvio el mismo "
-                f"fichero. Revisa que la narracion de cada plano entre en su prompt.")
+                f"dos o más planos han acabado con la MISMA imagen: {detalle}. "
+                f"Lo demás ya está dibujado y no se vuelve a pagar. Para seguir, cambia la "
+                f"descripción de {repetidos[0][-1]} si es igual que la de {repetidos[0][0]} y pulsa "
+                f"«Rehacer esta imagen» solo en ese plano: corregir la línea no basta, porque la "
+                f"imagen que ya existe se conserva.")
 
     avisar(0.97, "escribiendo el plan")
     medios.escribir_json(os.path.join(trabajo, "plan.json"), plan)

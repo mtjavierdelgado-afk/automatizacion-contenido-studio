@@ -288,6 +288,28 @@ def plantillas_elegibles():
 
 PLANTILLA_POR_DEFECTO = "tesis"
 
+#: LA VERSION DEL DIBUJO DE CADA PLANTILLA (23-12-2026). Mejorar el diseno de un
+#: rotulo no mueve ninguna firma --a proposito: dejaria obsoletos todos los
+#: videos que lo llevan--, asi que un video hecho seguia «listo» con el rotulo
+#: viejo y nadie lo decia. El numero se guarda con las capas del plano y la
+#: pantalla AVISA de los que llevan uno anterior. Sin estar aqui, es la 1.
+#: Sube el de una plantilla cuando cambie como se ve (lo vigila
+#: `prueba_medios_motor`). `capitulo` 2: el texto pequeno mas grande (22-12-2026).
+VERSION_DIBUJO = {"capitulo": 2}
+
+
+def dibujo_anterior(ficha):
+    """Si la ficha de un plano (`p7_callouts`) lleva un dibujo ya superado."""
+    ahora = VERSION_DIBUJO.get((ficha or {}).get("cartela"), 1)
+    return int((ficha or {}).get("dibujo") or 1) < ahora
+
+
+def con_dibujo(ficha):
+    """La ficha con la version de su dibujo. Solo si no es la 1: la ficha entra
+    en el sello del plano, y las demas tienen que salir identicas a las de siempre."""
+    version = VERSION_DIBUJO.get(ficha.get("cartela"), 1)
+    return dict(ficha, dibujo=version) if version > 1 else ficha
+
 #: Cuantos planos como poco entre dos cartelas. Sin esto, un guion con cuatro
 #: cifras seguidas encadena cuatro pantallas de texto y el video deja de ser un
 #: video. No es una cuota (el agente decide si hace falta ninguna): es un suelo.

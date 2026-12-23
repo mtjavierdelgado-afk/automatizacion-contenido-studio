@@ -1044,7 +1044,8 @@ def sintetizar_bloques(bloques, destino, cfg, avisar=None,
     # COMO SE PRONUNCIA (Configuracion): lo que se MANDA lleva cada palabra de
     # la lista escrita como suena; las marcas que vuelven se devuelven a la
     # palabra escrita antes de repartirlas (ver pasos/pronunciacion.py).
-    lista_pron = pronunciacion.cargar(cfg.get("idioma"))
+    lista_pron = pronunciacion.con_simbolos(pronunciacion.cargar(cfg.get("idioma")),
+                                            [b["texto"] for b in para_voz], cfg.get("idioma"))
     para_voz = [dict(b, texto=pronunciacion.aplicar(b["texto"], lista_pron)) for b in para_voz]
     texto = " ".join(b["texto"].strip() for b in para_voz)
 
@@ -1289,7 +1290,7 @@ def recortar_texto(bloques, segundos, velocidad=None):
     return texto if texto.endswith((".", "!", "?")) else texto + "."
 
 
-def texto_para_voz(texto, lista_pron=None):
+def texto_para_voz(texto, lista_pron=None, idioma=None):
     """Lo que se MANDA a la voz para un texto ya limpio, igual que en el video.
 
     Saneado (las letras sueltas van a <spell>) y con la lista «Como se
@@ -1297,8 +1298,10 @@ def texto_para_voz(texto, lista_pron=None):
     lo que se oye en «Escuchar» no seria lo que luego dice el video (16-10-2026).
     """
     if lista_pron is None:
-        lista_pron = pronunciacion.cargar()
-    return pronunciacion.aplicar(marcas_tts.sanear(texto), lista_pron)
+        lista_pron = pronunciacion.cargar(idioma)
+    saneado = marcas_tts.sanear(texto)
+    lista_pron = pronunciacion.con_simbolos(lista_pron, [saneado], idioma)
+    return pronunciacion.aplicar(saneado, lista_pron)
 
 
 def previsualizar(proyecto, params, segundos=20):
@@ -1316,8 +1319,9 @@ def previsualizar(proyecto, params, segundos=20):
     # La firma va sobre lo que se MANDA, no sobre lo escrito: cambiar la lista
     # «Como se pronuncia» tiene que dar otra escucha, o seguiria sonando la vieja.
     # Si no cambia nada, la firma es la de siempre y las escuchas ya pagadas valen.
-    lista_pron = pronunciacion.cargar(cfg.get("idioma"))
-    para_voz = texto_para_voz(texto, lista_pron)
+    lista_pron = pronunciacion.con_simbolos(pronunciacion.cargar(cfg.get("idioma")),
+                                            [marcas_tts.sanear(texto)], cfg.get("idioma"))
+    para_voz = texto_para_voz(texto, lista_pron, idioma=cfg.get("idioma"))
     firma = hashlib.sha256(json.dumps(
         [texto, cfg["modelo"], cfg["voz_id"], cfg["idioma"],
          cfg["experimental_controls"], simulado()]
@@ -1864,7 +1868,8 @@ def regrabar_seccion(bloques, seccion_id, cfg, meta, destino, peticion="",
     # la pausa del final de cada bloque, al montaje, como en la toma entera
     pausa_de, para_voz = pausas_de_final([b for b in nuevos if b["id"] in dentro])
     # como en la toma entera: lo que se manda, como suena (pasos/pronunciacion.py)
-    lista_pron = pronunciacion.cargar(cfg.get("idioma"))
+    lista_pron = pronunciacion.con_simbolos(pronunciacion.cargar(cfg.get("idioma")),
+                                            [b["texto"] for b in para_voz], cfg.get("idioma"))
     para_voz = [dict(b, texto=pronunciacion.aplicar(b["texto"], lista_pron)) for b in para_voz]
     trozo = " ".join(b["texto"].strip() for b in para_voz)
 

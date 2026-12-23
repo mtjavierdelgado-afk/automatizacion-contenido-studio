@@ -96,6 +96,7 @@ De ahi las tres reglas que gobiernan ahora los reintentos:
      una apuesta se puede perder. Si el segundo vuelve peor que el primero, se
      entrega el primero y se dice.
 """
+import difflib
 import json
 import os
 import re
@@ -1732,6 +1733,34 @@ def _problemas(bloques, palabras, brief, opciones, idioma):
     return motivos
 
 
+def _cambios_en_el_propio(original, final):
+    """Con «Esto YA es el guion», ¿ha cambiado el texto? -> aviso o "".
+
+    A Claude se le deja ajustarlo a la duracion (`REGLA_GUION_PROPIO`) y nadie
+    comparaba el resultado: el recorte se oia con la voz ya pagada. Las cifras
+    no cuentan, porque escribirlas con letras es lo que se le pide.
+    """
+    def fichas(texto):
+        return re.findall(r"[^\W\d_]+", str(texto or "").lower())
+
+    a, b = fichas(original), fichas(final)
+    if not a:
+        return ""
+    quitadas, puestas, trozos = 0, 0, []
+    for que, a1, a2, b1, b2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if que == "equal":
+            continue
+        quitadas, puestas = quitadas + a2 - a1, puestas + b2 - b1
+        if a2 - a1 >= 3:
+            trozos.append(" ".join(a[a1:a1 + 8]) + ("…" if a2 - a1 > 8 else ""))
+    # unas pocas palabras son cifras en letras o una errata corregida
+    if max(quitadas, puestas) <= max(6, len(a) * 0.08):
+        return ""
+    return (f"este guion era para respetarlo tal cual y ha cambiado: tenía {len(a)} palabras y ahora "
+            f"{len(b)}." + (f" Falta, por ejemplo, «{'», «'.join(trozos[:2])}»." if trozos else "")
+            + " Míralo antes de grabar la voz; si lo quieres entero, cambia la duración y vuelve a generarlo")
+
+
 def _avisos(bloques, palabras, brief, idioma):
     """Lo que hay que contarle al usuario aunque el guion se de por bueno."""
     _, minimo, maximo = _horquilla(brief, idioma)
@@ -2036,6 +2065,11 @@ def _redactar(proyecto, params, avisar):
                for b in bloques]
     avisos = list(_avisos(bloques, palabras, brief_doc, idioma))
     avisos.extend(pendientes)
+    if opciones.get("guion_propio"):
+        cambio = _cambios_en_el_propio(" ".join(t.get("texto", "") for t in transcript),
+                                       " ".join(marcas_tts.limpiar(b["texto"]) for b in bloques))
+        if cambio:
+            avisos.insert(0, cambio)
     tokens = comun.tokens_de_cli(sobre)
 
     avisar(0.96, "guardando el guion")

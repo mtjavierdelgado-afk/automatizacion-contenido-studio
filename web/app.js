@@ -12637,7 +12637,8 @@ function bloquesLight() {
       h('span', { clase: 'crece' }),
       pausasDeBloqueLight(bloque.id).length ? h('button', {
         clase: 'mini fantasma', disabled: !!trabajoVideoLight(),
-        title: 'Quita la pausa larga de este bloque; el resto queda igual',
+        title: 'Quita la pausa larga de este bloque; el resto queda igual'
+          + (hayAudio ? '. La voz ya grabada la lleva puesta: para dejar de oírla hay que regrabar ese tramo, y se paga' : ''),
         onclick: () => quitarPausasLight({ bloques: [bloque.id] }),
       }, 'Quitar pausa') : null,
       h('button', {
@@ -12929,7 +12930,8 @@ function barraPausasLight() {
       + `${finales.length === 1 ? 'bloque' : 'bloques'} (${finales.join(', ')}) `
       // B8: con una sola, «se hace» y «no corta» (decía «La pausa... se hacen»)
       + `${finales.length === 1 ? 'se hace' : 'se hacen'} al montar el vídeo y `
-      + `${finales.length === 1 ? 'no corta' : 'no cortan'} la voz. `
+      + `${finales.length === 1 ? 'no corta' : 'no cortan'} la voz: puedes dejar`
+      + `${finales.length === 1 ? 'la' : 'las'}. `
     : '';
   if (!sobra) {
     return h('div', { clase: 'caja-info barra-pausas' },
@@ -12959,7 +12961,7 @@ async function quitarPausasLight(cuerpo) {
       method: 'POST', cuerpo,
     });
     toast((r.quitadas || []).length
-      ? `pausa quitada en ${r.quitadas.join(', ')}${v.audio ? ': regraba el audio para oírlo' : ''}`
+      ? `pausa quitada en ${r.quitadas.join(', ')}${v.audio ? '. En la voz ya grabada se sigue oyendo hasta que regrabes ese tramo (el precio, en Voz)' : ''}`
       : 'no había pausas que quitar');
     await cargarVideoLight(v.pid);
   } catch (e) { toast(`no se ha podido: ${e.message}`, true); }
@@ -14296,7 +14298,7 @@ function obsoletasEnLaCabecera(escenas) {
   if (!cuantas) return null;
   return h('button', {
     clase: 'pastilla obsoleto',
-    title: 'planos cuyo dibujo se hizo para otra frase — pulsa para ir al primero',
+    title: 'planos cuyo dibujo se hizo para otra frase o con otra línea «Visual:» — pulsa para ir al primero',
     onclick: irAPrimeraObsoleta,
   }, cuantas === 1 ? '1 obsoleta' : `${cuantas} obsoletas`);
 }
@@ -14306,7 +14308,7 @@ function avisoImagenObsoleta(escena) {
   return h('div', { clase: 'aviso-obsoleta' },
     h('div', { clase: 'fila' },
       h('span', { clase: 'pastilla obsoleto' }, 'Obsoleto'),
-      h('span', { clase: 'meta' }, 'este dibujo se hizo para otra frase'),
+      h('span', { clase: 'meta' }, escena.linea_cambiada ? 'este dibujo se hizo con otra línea «Visual:»' : 'este dibujo se hizo para otra frase'),
       h('span', { clase: 'crece' }),
       h('button', {
         clase: 'mini fantasma',
@@ -14315,14 +14317,16 @@ function avisoImagenObsoleta(escena) {
           try {
             await pedir(`${API.proyecto(v.pid)}/escenas/${escena.id}/vale`,
                         { method: 'POST' });
-            delete escena.obsoleta;
+            delete escena.obsoleta; delete escena.linea_cambiada;
             repintarVideo();
           } catch (fallo) { toast(fallo.message, true); }
         },
       }, 'Me vale')),
-    h('div', { clase: 'meta' },
+    escena.linea_cambiada ? h('div', { clase: 'meta' }, `ahora se pide: «${escena.linea_cambiada}». La imagen se `
+      + 'conserva: si la quieres con la línea nueva, pulsa «Rehacer esta imagen» (se paga solo esa).') : null,
+    escena.linea_cambiada ? null : h('div', { clase: 'meta' },
       `se dibujó para: «${escena.dibujada_para || ''}»`),
-    h('div', { clase: 'meta' }, `y aquí ahora se dice: «${legible(escena.narracion)}»`));
+    escena.linea_cambiada ? null : h('div', { clase: 'meta' }, `y aquí ahora se dice: «${legible(escena.narracion)}»`));
 }
 
 
@@ -14725,6 +14729,7 @@ function vistaPreviaLight() {
   const elementos = elementosDelPlano(e); if (elementos) caja.appendChild(elementos);
   const sinAplicar = quitadosSinAplicar(); if (sinAplicar) caja.appendChild(sinAplicar);
   const sinDibujar = insertadosSinAplicar(); if (sinDibujar) caja.appendChild(sinDibujar); // insertar-imagen
+  const deAntes = rotulosDeAntes(); if (deAntes) caja.appendChild(deAntes);
   const ajustar = ajustarImagenDelPlano(e, escenas); if (ajustar) caja.appendChild(ajustar);
   caja.appendChild(cuadroFeedbackEscena(e));
   /* EL REVISOR: pedir que mire las imágenes y ver lo que dejó (ver
@@ -15611,6 +15616,38 @@ function insertadosSinAplicar() {
       onclick: () => deshacerImagenInsertada({ id: a.id, insertada: { en: a.id, texto: a.texto, n: a.n,
         palabra: a.palabra } }, true) }, 'Deshacer'))));
   return caja;
+}
+
+/* RÓTULOS CON EL DISEÑO DE ANTES: al mejorar una plantilla, los vídeos hechos
+   siguen con la vieja (cambiarlos solos los dejaría todos obsoletos). Se dice y
+   se rehacen esos planos si se quiere: sus capas, ninguna imagen. */
+function rotulosDeAntes() {
+  const lista = (PREVIA.ficha || {}).rotulos_de_antes || [];
+  if (!lista.length) return null;
+  const uno = lista.length === 1;
+  return h('div', { clase: 'ajustar-imagen caja-info' },
+    h('span', { clase: 'ajustar-imagen-titulo' },
+      `${lista.length} ${uno ? 'rótulo' : 'rótulos'} con el diseño anterior`),
+    h('div', { clase: 'fila ajustar-absorbe' },
+      h('span', { clase: 'meta crece' }, `En ${lista.join(', ')}. ${uno ? 'Rehacerlo' : 'Rehacerlos'} no paga ninguna imagen; `
+        + 'después monta el vídeo para verlo.'),
+      h('button', { clase: 'mini', disabled: PREVIA.guardando || !!trabajoVideoLight(),
+        onclick: () => rehacerRotulosDeAntes(lista) }, `Rehacer ${uno ? 'el rótulo' : 'los rótulos'} · gratis`)));
+}
+
+async function rehacerRotulosDeAntes(lista) {
+  const v = videoAbierto();
+  PREVIA.guardando = true;
+  repintarVideo();
+  try {
+    const d = await pedir(API.ejecutar(v.pid, 'callouts'),
+      { method: 'POST', cuerpo: { unidades: lista.map(id => `escena:${id}`) } });
+    seguirPasadaDeCorte(v.pid, d.trabajo_id, lista[0], 'Rótulos con el diseño de ahora. Monta el vídeo para verlos (gratis)');
+  } catch (err) {
+    toast(err.message, true);
+  }
+  PREVIA.guardando = false;
+  repintarVideo();
 }
 
 function imagenInsertadaDelPlano(e) {
@@ -16807,8 +16844,8 @@ async function refrescarLoDibujado() {
         (PREVIA.ficha.escenas || []).forEach(e => {
           const suya = suyas[e.id];
           e.imagen = suya.imagen;
-          if (suya.obsoleta) { e.obsoleta = true; e.dibujada_para = suya.dibujada_para; }
-          else { delete e.obsoleta; delete e.dibujada_para; }
+          if (suya.obsoleta) { e.obsoleta = true; e.dibujada_para = suya.dibujada_para; e.linea_cambiada = suya.linea_cambiada; }
+          else { delete e.obsoleta; delete e.dibujada_para; delete e.linea_cambiada; }
         });
         PREVIA.ficha.con_cartelas = fresca.con_cartelas;
       }
@@ -33264,6 +33301,8 @@ function bloqueEncargoParrilla(g) {
   if ((e.avisos || []).length) {
     bloque.appendChild(h('ul', { clase: 'avisos-encargo' }, e.avisos.map(a => h('li', { clase: 'meta' }, a))));
   }
+  /* lo leído, sin alarma: cuántas escenas y qué dibujarán las imágenes */
+  (e.notas || []).forEach(n => bloque.appendChild(h('div', { clase: 'pista nota-encargo' }, n)));
   // con qué estilo: los del proyecto primero; si no tiene, todos
   const lista = estilosParaPasarParrilla();
   const estilo = h('select', { onchange: ev => { PAR.estiloElegido = ev.target.value; pintarModulo(); } },
@@ -33414,6 +33453,8 @@ async function pasarAlEncargoParrilla(g, indice, estiloId) {
   e.imagenes = ['guion', 'voz'].includes(r.imagenes) ? r.imagenes : '';
   /* «Personas: no» del guion (rama direccion-al-dia); un guion sin ella la quita */
   if (r.sin_personas === true) e.sin_personas = true; else delete e.sin_personas;
+  /* y «Diagramas:» del guion: sin ella manda el estilo */
+  e.diagramas = r.diagramas || '';
   e.visuales = Array.isArray(r.visuales) ? r.visuales : [];
   e.estados_espacio = (r.estados && typeof r.estados === 'object' && !Array.isArray(r.estados)) ? r.estados : {};
   /* la portada propuesta en el guion (rama portada-en-guion): viaja con el

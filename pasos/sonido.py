@@ -842,6 +842,13 @@ def construir_cama(ficha, duracion_s, destino, avisar=None):
         return None, []
     cruce = float((ficha or {}).get("cruce_s") or CRUCE_S)
     total = float(duracion_s)
+    # EL CRUCE NO PUEDE DURAR MAS QUE EL TEMA QUE ENTRA (23-12-2026). En un
+    # video de menos de unos veinte segundos cada tema dura cinco o seis, el
+    # cruce de seis se comia el segundo entero y la musica callaba antes del
+    # final. En los largos no cambia nada.
+    if len(tramos) > 1:
+        cruce = max(0.1, min([cruce] + [total * float(t.get("fraccion") or 0) - 0.05
+                                        for t in tramos[1:]]))
     carpeta = os.path.dirname(os.path.abspath(destino))
     os.makedirs(carpeta, exist_ok=True)
 
@@ -1659,9 +1666,15 @@ def filtro_de_mezcla(con_musica, con_efectos, duracion_s, lufs=MUSICA_LUFS,
                  if ya_normalizada
                  else f"loudnorm=I={lufs:.1f}:TP=-1.5:LRA=11,"
                       f"volume={subida:g}dB")
+        # EL FUNDIDO DEL FINAL. La cama lo trae puesto de `construir_cama`; el
+        # tema suelto va en bucle y se cortaba en seco a todo volumen con el
+        # ultimo fotograma (23-12-2026). Los mismos segundos que en la cama.
+        fundido = float(min(CRUCE_S, max(1.0, duracion_s * 0.05), duracion_s))
+        salida = ("" if ya_normalizada else
+                  f",afade=t=out:st={duracion_s - fundido:.3f}:d={fundido:g}")
         partes.append("[2:a]aresample=%d,aformat=channel_layouts=stereo,"
-                      "atrim=0:%.3f,%s[mus]"
-                      % (FRECUENCIA, duracion_s, nivel))
+                      "atrim=0:%.3f,%s%s[mus]"
+                      % (FRECUENCIA, duracion_s, nivel, salida))
         # EL DUCKING, con la llave APLANADA. Ver el bloque de constantes: con
         # la voz tal cual de llave, la musica subia 11,7 dB en el remate de cada
         # frase y se llevaba por delante la ultima palabra, que es donde suele

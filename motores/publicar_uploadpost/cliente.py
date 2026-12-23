@@ -482,7 +482,8 @@ class ClienteUploadPost:
                 url = ""
             error = ""
             if estado == "fallido":
-                error = str(f.get("error") or f.get("message") or f.get("skip_reason")
+                error = str(f.get("error") or f.get("error_message") or f.get("message")
+                            or f.get("skip_reason") or f.get("error_code")
                             or "la red no lo aceptó")[:400]
             # el texto que quedó en la red, si Upload-Post lo devuelve (para
             # avisar de que lo recortó)

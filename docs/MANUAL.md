@@ -102,7 +102,7 @@ ve en la página.
   papelera).
 - **Sigue donde lo dejaste**: los cinco últimos vídeos en tarjetas, con su
   proyecto (📁), su estilo (🎨), la fecha («hoy 17:31», «ayer», «lun 19/10») y
-  **cómo van**: en Crear («✓ Montado», «⚠ 1 imagen obsoleta», «● En el Guion»,
+  **cómo van**: en Crear («✓ Montado», «⚠ 1 imagen por actualizar», «● En el Guion»,
   «⟳ 42 % · Dibujando los planos») y en Publicar («○ Listo para publicar»,
   «◷ jue 22/10 12:00 · 4 redes», «✓ Publicado en 2 redes», «⚠ Un envío
   falló»). Pulsar la tarjeta abre el vídeo; **Publicar ›** (si está montado)
@@ -284,8 +284,8 @@ desliza) está **el recorrido**, seis pasos en orden: **Estilo · Encargo ·
 Guion · Voz · Imágenes · Vídeo**. Cada paso dice cómo está, con forma y color:
 
 - **✓** hecho y al día · **●** estás aquí · **⟳ 42 %** generándose ·
-  **!** algo por hacer («Guion obsoleto», «2 tramos sin grabar», «1 imagen
-  obsoleta», «1 nota sin aplicar», «Vídeo obsoleto», «1 cambio por traer») ·
+  **!** algo por hacer («Guion por actualizar», «2 tramos sin grabar», «1 imagen
+  por actualizar», «1 nota sin aplicar», «Vídeo por actualizar», «1 cambio por traer») ·
   **○** pendiente · **·** aún no (con el porqué: «todavía no hay guion»).
 - Debajo de cada nombre, una línea con lo suyo («6 bloques · 115 palabras»,
   «0:53 · Gonzalo», «11 planos»…), y al final, **lo gastado en este vídeo**.
@@ -317,7 +317,7 @@ pestañas. **Guardar**, en la barra, adelanta el guardado y sigue al Encargo.
 Lo que se le pide a este vídeo, en el mismo orden en un vídeo nuevo y en uno
 hecho. En uno **nuevo** no se guarda nada hasta **Generar el guion** (la
 cabecera dice «borrador»); en uno **hecho** se guarda solo mientras escribes y
-lo que cambies deja el guion obsoleto: la barra ofrece **Regenerar el guion**.
+lo que cambies deja el guion por actualizar: la barra ofrece **Regenerar el guion**.
 
 - **El vídeo**: nombre, **duración objetivo** y **formato** (horizontal 16:9 o
   vertical 9:16). Cambiar el formato rehace todas las imágenes.

@@ -313,6 +313,11 @@ def _mediana_de(cobradas):
     return ordenadas[len(ordenadas) // 2]
 
 
+def dinero(n, decimales=2):
+    """Un importe como se lee en la pantalla (`usdCorto` en app.js): «0,05 $»."""
+    return f"{float(n or 0):.{decimales}f} $".replace(".", ",")
+
+
 def precio_por_imagen(calidad, tamano=TAMANO, modo=None):
     """LO QUE CUESTA UNA IMAGEN DE PLANO, con su procedencia. -> {usd, fuente, muestras}
 

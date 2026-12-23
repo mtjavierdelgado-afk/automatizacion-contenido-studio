@@ -4,12 +4,14 @@ Sin pagar ni salir a la red, con el motor de imágenes de mentira:
   1] una imagen vieja se dice con su motivo y montar no la cuenta como gasto;
   2] «darla por buena» la vuelve a sellar sin dejar nada por montar, y la que
      tiene una nota sin aplicar se queda fuera;
-  3] con la voz cambiada se vuelve a cortar gratis antes de montar, y si a un
-     plano le falta su imagen se para y lo dice;
+  3] con la voz regrabada (y solo con ella) se vuelve a cortar gratis antes de
+     montar; si a un plano le falta su imagen se para sin tocar la versión de
+     ahora; y con una vieja y una que falta se dibuja solo la que falta;
   4] `sin_dibujar` solo vale en la tanda del MP4 y quita todo lo que dibuja.
 
     python pasos/prueba_medios_montar.py
 """
+import contextlib
 import glob
 import hashlib
 import os
@@ -18,7 +20,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import prueba_medios_motor as M  # noqa: E402  (prepara las carpetas temporales)
-from prueba_medios_motor import CARPETA, P6, Ctx, _monta, _tanda  # noqa: E402
+from prueba_medios_motor import CARPETA, P6, V, Ctx, _monta, _tanda  # noqa: E402
 
 import app as servidor  # noqa: E402
 
@@ -80,7 +82,7 @@ def prueba_viejas_y_buenas():
         igual([v["id"] for v in viejas], [uids[0].split(":")[1]], "solo la que ha cambiado")
         ok("lo que se oye es lo mismo" in viejas[0]["motivo"], "y dice que su frase no ha cambiado")
         coste = servidor._coste_sin_dibujar(ctx, {"imagenes": 4, "imagenes_por_generar": 1, "usd_por_generar": 0.05,
-                                                  "usd_total": 0.2})
+                                                  "usd_por_imagen": 0.05, "usd_total": 0.2})
         igual((coste["imagenes_por_generar"], coste["usd_por_generar"], coste["usd_total"]), (0, 0.0, 0.0),
               "montar no la cuenta como gasto")
         igual((coste["viejas"]["imagenes"], coste["viejas"]["usd"]), (1, 0.05), "su precio viaja aparte")
@@ -111,48 +113,170 @@ def prueba_viejas_y_buenas():
        "al darla por buena sigue montado: no hay que montar otra vez")
 
 
-def prueba_cortar():
-    print("\n[3] con la voz cambiada, se vuelve a cortar gratis")
-    pr, es, p, uids = _dibujado()
-    ctx, hechos = Ctx(pr, es), []
-    real = servidor._correr_paso
-    pagadas = []
-
-    def correr(avisar, c, paso, unidades, opciones):
-        hechos.append(dict(opciones))
-        n, _r, error = _tanda(pr, es, p, unidades=unidades, **opciones)
-        pagadas.extend(n)
-        if error:
-            raise RuntimeError(error)
-    servidor._correr_paso = correr
+def _otra_voz(pr, es, bloques=None, cada=1.07):
+    """La voz regrabada: las mismas palabras en otros tiempos (o con otro texto)."""
+    guardado = V.BLOQUES_LOCUCION
+    V.BLOQUES_LOCUCION = bloques or guardado
     try:
+        meta, segundos = V.locucion_falsa()
+    finally:
+        V.BLOQUES_LOCUCION = guardado
+    for ficha, claves in [(p, ("s", "e")) for p in meta["palabras"]] + [(b, ("t_in", "t_out")) for b in meta["bloques"]]:
+        for clave in claves:
+            ficha[clave] = round(ficha[clave] * cada, 3)
+    meta["duracion"] = round(segundos * cada, 3)
+    V.medios.escribir_json(os.path.join(pr.ruta_trabajo("voz"), "audio_meta.json"), meta)
+    es.set_params("voz", {"voz": "prueba", "modo": "continuo", "velocidad": cada})
+    es.completar("voz", {"meta": "audio_meta.json", "duracion": meta["duracion"]})
+
+
+@contextlib.contextmanager
+def _con_motor(pr, es):
+    """Los pasos de verdad con el motor de imágenes de mentira.
+    -> {"pasadas": [opciones], "pagadas": [...]}"""
+    visto = {"pasadas": [], "pagadas": []}
+    reales = (servidor._correr_paso, P6._producir_imagen, M.medios.motor("imagen_openai/imagen.py").generar,
+              servidor._notas_de_imagenes)
+
+    def correr(_avisar, _ctx, paso, unidades, opciones=None):
+        visto["pasadas"].append(sorted(opciones or {}))
+        es.marcar_ejecutando(paso)
+        r = P6.ejecutar(pr, es.params(paso), lambda *a, **k: None, unidades=unidades, **(opciones or {}))
+        P6.propagar_dependencias(es, r["dependencias"])
+        es.completar(paso, r["salidas"], r["unidades"])
+        return r
+    servidor._correr_paso = correr
+    servidor._notas_de_imagenes = lambda _c: []
+    P6._producir_imagen, M.medios.motor("imagen_openai/imagen.py").generar = V._motor_de_mentira(visto["pagadas"])
+    try:
+        yield visto
+    finally:
+        (servidor._correr_paso, P6._producir_imagen, M.medios.motor("imagen_openai/imagen.py").generar,
+         servidor._notas_de_imagenes) = reales
+
+
+def _nada(*_a, **_k):
+    return None
+
+
+def _coste(ctx):
+    return servidor._coste_sin_dibujar(ctx, servidor._coste_previsto(ctx, ["video", "render"]))
+
+
+def _borrar(pr, plano):
+    for carpeta in (pr.ruta_paso("assets", pr.version_activa("assets")), pr.ruta_trabajo("assets", crear=False)):
+        ruta = os.path.join(carpeta, "escenas", f"{plano}.png")
+        if os.path.exists(ruta):
+            os.remove(ruta)
+
+
+def prueba_cortar():
+    print("\n[3] con la voz regrabada, se vuelve a cortar gratis")
+    pr, es, p, uids = _dibujado()
+    ctx = Ctx(pr, es)
+    with _con_motor(pr, es) as visto:
         antes = _pngs(pr)
-        servidor._cortar_sin_dibujar(lambda *a, **k: None, ctx)
-        igual(hechos, [], "con el corte al día no hace nada")
-        _ensuciar(es, p, uids[0])
-        es.set_params("voz", {"velocidad": 1.1})
-        ok(es.entradas_movidas("assets"), "la voz nueva pide volver a cortar")
-        servidor._cortar_sin_dibujar(lambda *a, **k: None, ctx)
-        igual((hechos, pagadas), ([{"solo_cortar": True}], []), "corta sin pagar ninguna imagen")
+        servidor._cortar_sin_dibujar(_nada, ctx)
+        igual(visto["pasadas"], [], "con la misma voz no hace nada")
+        _otra_voz(pr, es)
+        ok(servidor._voz_movida(ctx), "la voz nueva pide volver a cortar")
+        igual((_coste(ctx)["faltan"], _coste(ctx)["usd_por_generar"]), (0, 0.0), "y se promete gratis")
+        servidor._cortar_sin_dibujar(_nada, ctx)
+        igual((len(visto["pasadas"]), visto["pagadas"]), (1, []), "corta una vez, sin pagar ninguna imagen")
         igual(_pngs(pr), antes, "y las imágenes son las mismas")
-        ok(not es.entradas_movidas("assets") and uids[0] in es.unidades_obsoletas("assets"),
-           "la vieja sigue diciéndose vieja")
-        version = pr.ruta_paso("assets", pr.version_activa("assets"))
-        falta = uids[1].split(":")[1]
-        for carpeta in (version, pr.ruta_trabajo("assets", crear=False)):
-            ruta = os.path.join(carpeta, "escenas", f"{falta}.png")
-            if os.path.exists(ruta):
-                os.remove(ruta)
+        ok(not servidor._voz_movida(ctx), "el corte ya es el de la voz de ahora")
+        igual(es.unidades_obsoletas("assets"), [], "ninguna queda por actualizar")
+        # EL FALLO DEL ÁRBITRO: la primera nota en un plano repagaba todas las demás
+        servidor._correr_paso(_nada, ctx, "assets", [uids[0]], {})
+        igual((len(visto["pagadas"]), servidor._viejas_con_motivo(ctx)), (1, []),
+              "rehacer un plano por su nota paga ese y no deja viejos los demás")
+        igual(servidor._plan_de_ejecucion(ctx, "assets", {}), None, "ni la tanda siguiente los pide")
+
+    print("\n[3b] la que ya estaba vieja lo sigue estando")
+    pr, es, p, uids = _dibujado()
+    ctx = Ctx(pr, es)
+    with _con_motor(pr, es) as visto:
+        # la voz se regraba en su sitio (sin tocar params): los planos no se ensucian solos
+        _otra_voz(pr, es)
+        es.adoptar("assets")
+        _ensuciar(es, es.params("assets"), uids[0])
+        ok([v["id"] for v in servidor._viejas_con_motivo(ctx)] == [uids[0].split(":")[1]], "hay una vieja")
+        servidor._cortar_sin_dibujar(_nada, ctx)
+        igual(es.unidades_obsoletas("assets"), [uids[0]], "tras cortar, esa y solo esa")
+
+    print("\n[3c] si la voz nueva pide un plano que no existe, no se toca nada")
+    pr, es, p, uids = _dibujado()
+    ctx = Ctx(pr, es)
+    with _con_motor(pr, es) as visto:
+        mas = BLOQUES + [("B003", "La cuarta luz es la natural y entra por la ventana del fondo cada mañana de verano. "
+                                  "Colócate siempre a su lado para cocinar y verás todos los colores como son de verdad.")]
+        _otra_voz(pr, es, mas)
+        version, coste = pr.version_activa("assets"), _coste(ctx)
+        ok(coste["faltan"] > 0 and coste["usd_por_generar"] > 0, f"la pantalla lo dice antes, con su precio ({coste['faltan']})")
         try:
-            servidor._cortar_sin_dibujar(lambda *a, **k: None, ctx)
+            servidor._cortar_sin_dibujar(_nada, ctx)
+            ok(False, "se para")
+        except RuntimeError as fallo:
+            ok("con la voz de ahora" in str(fallo) and "ni se ha pagado nada" in str(fallo), f"se para y lo dice ({fallo})")
+        igual((pr.version_activa("assets"), len(P6.plan_actual(pr, "assets", estado=es)["escenas"]), visto["pagadas"]),
+              (version, len(uids), []), "sigue activa la versión de antes, entera")
+        ok(es.estado_de("assets") != "error", "y las imágenes no se quedan en error")
+
+    print("\n[3d] otro ritmo sin generar: se monta con el corte que hay")
+    pr, es, p, uids = _dibujado()
+    ctx = Ctx(pr, es)
+    with _con_motor(pr, es) as visto:
+        es.set_params("assets", dict(es.params("assets"), min_s=1.0, max_s=2.0))
+        ok(es.entradas_movidas("assets") and not servidor._voz_movida(ctx), "el ritmo no es la voz")
+        igual(_coste(ctx)["faltan"], 0, "no falta ninguna")
+        servidor._cortar_sin_dibujar(_nada, ctx)
+        igual(visto["pasadas"], [], "y no se vuelve a cortar")
+
+    print("\n[3e] una vieja y una que falta: cada una por su lado")
+    pr, es, p, uids = _dibujado()
+    ctx = Ctx(pr, es)
+    with _con_motor(pr, es) as visto:
+        _ensuciar(es, p, uids[0])
+        falta, vieja = uids[1].split(":")[1], uids[0].split(":")[1]
+        _borrar(pr, falta)
+        coste = _coste(ctx)
+        uno = round(coste["usd_por_imagen"], 3)
+        igual((coste["faltan"], coste["usd_por_generar"], coste["viejas"]["imagenes"], coste["viejas"]["usd"]),
+              (1, uno, 1, uno), "se cuentan y se cobran por separado")
+        try:
+            servidor._cortar_sin_dibujar(_nada, ctx)
             ok(False, "sin su imagen no se monta")
         except RuntimeError as fallo:
             ok(falta in str(fallo) and "ni se ha pagado nada" in str(fallo), f"sin su imagen se para y lo dice ({fallo})")
-        coste = servidor._coste_sin_dibujar(ctx, {"imagenes_por_generar": 1, "usd_por_generar": 0.05})
-        igual((coste["faltan"], coste["imagenes_por_generar"], "viejas" in coste), (1, 1, False),
-              "y la pantalla vuelve a decir su precio")
+        antes = _pngs(pr)[vieja]
+        # como la tanda con «conservar_viejas»
+        funcion, args = servidor._que_hace("assets", ctx, {"conservar_viejas": True})
+        ok(args[1] is None and args[2]["dejar_viejas"], "la tanda no pide ninguna unidad")
+        servidor._correr_paso(_nada, ctx, "assets", args[1], args[2])
+        igual((len(visto["pagadas"]), falta in _pngs(pr), _pngs(pr)[vieja] == antes), (1, True, True),
+              "se dibuja solo la que falta y la vieja no se toca")
+        igual([v["id"] for v in servidor._viejas_con_motivo(ctx)], [vieja], "que sigue diciéndose vieja")
+        servidor._sellar_como_buenas(ctx, [vieja])
+        ok(es.al_dia("assets"), "y al darla por buena no queda nada por poner al día")
+
+
+def prueba_nada_de_mas():
+    print("\n[3f] lo que no es un plano viejo no sale en el aviso")
+    pr, es, p, uids = _dibujado()
+    ctx = Ctx(pr, es)
+    hojas, planos = servidor._hojas_de_reparto, servidor._planos_previstos
+    try:
+        servidor._hojas_de_reparto = lambda _c, _r=frozenset(): (1, 0)
+        coste = _coste(ctx)
+        igual((coste["faltan"], coste["viejas"]["imagenes"], coste["usd_por_generar"]), (0, 0, 0.0),
+              "la hoja de un personaje sin hacer ni falta ni es vieja")
+        servidor._hojas_de_reparto = hojas
+        servidor._planos_previstos = lambda _c: {"total": 6, "con_imagen": 6, "origen": "el guion visual aprobado"}
+        es.set_params("assets", dict(es.params("assets"), min_s=1.5))
+        coste = _coste(ctx)
+        igual((coste["faltan"], coste["viejas"]["imagenes"]), (6 - len(uids), 0), "líneas «Visual:» nuevas: faltan, no son viejas")
     finally:
-        servidor._correr_paso = real
+        servidor._hojas_de_reparto, servidor._planos_previstos = hojas, planos
 
 
 def prueba_tanda():
@@ -171,7 +295,7 @@ def prueba_tanda():
 
 
 def main():
-    for prueba in (prueba_viejas_y_buenas, prueba_cortar, prueba_tanda):
+    for prueba in (prueba_viejas_y_buenas, prueba_cortar, prueba_nada_de_mas, prueba_tanda):
         prueba()
     M.shutil.rmtree(CARPETA, ignore_errors=True)
     print(f"\n{_cuenta[0]} comprobaciones, {len(_fallos)} fallos")

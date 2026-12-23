@@ -88,3 +88,47 @@ def montar_es_gratis_con_lo_que_hay(navegador, datos):
         api.put(f"/api/proyectos/{pid}/pasos/assets/params", {"params": {"unidades": de_antes}})
         api.post(f"/api/proyectos/{pid}/imagenes/dar-por-buenas", {})
         pg.cerrar()
+
+
+@escenario
+def con_una_vieja_se_dibuja_solo_la_que_falta(navegador, datos):
+    """Una imagen vieja y otra que falta: se cobra y se dibuja la que falta, y
+    la vieja no se cambia por otra sin decirlo (árbitro, 23-12-2026)."""
+    api, pid = datos["api"], datos["video"]
+    api.libre(pid)
+    pg = Pagina(navegador, datos, nombre="falta una")
+    _r, ficha = api.get(f"/api/proyectos/{pid}/pasos/assets")
+    de_antes = dict((ficha.get("params") or {}).get("unidades") or {})
+    try:
+        pg.js(f"await abrirVideoLight('{pid}');")
+        ok(_montar_desde_video(pg), "se parte de un vídeo montado al día")
+        api.libre(pid)
+        api.post(f"/api/proyectos/{pid}/imagenes/dar-por-buenas", {})
+        huellas = _huellas(datos, pid, api)
+        vieja, falta = [s for s in sorted(huellas)][:2]
+        suya = dict(de_antes.get(f"escena:{vieja}") or {}, direccion="otra descripción, con la luz de la noche")
+        api.put(f"/api/proyectos/{pid}/pasos/assets/params",
+                {"params": {"unidades": dict(de_antes, **{f"escena:{vieja}": suya})}})
+        for ruta in glob.glob(os.path.join(datos["proyectos"], pid, "pasos", "assets", "*", "escenas", f"{falta}.png")):
+            os.remove(ruta)
+        coste = _plan(api, pid)["coste"]
+        ok((coste["faltan"], coste["imagenes_por_generar"], coste["viejas"]["imagenes"]) == (1, 1, 1),
+           f"una falta y otra es vieja, por separado ({coste['faltan']}, {coste['viejas']['imagenes']})")
+        pg.js(f"await abrirVideoLight('{pid}');")
+        ir_al_paso(pg, "Imágenes")
+        ok(pg.esperar(".barra-accion button", "Dibujar la imagen que falta", 20), "Imágenes ofrece dibujar solo la que falta")
+        ok(pg.visible(".imagenes-viejas", "se queda como está"), "y de la vieja dice que se queda como está")
+        dialogos = len(pg.dialogos)
+        pg.pulsar(".barra-accion button", "Dibujar la imagen que falta")
+        pg.p.wait_for_timeout(2500)
+        api.libre(pid)
+        ahora = _huellas(datos, pid, api)
+        ok(falta in ahora, "la que faltaba ya está")
+        ok(ahora.get(vieja) == huellas[vieja], "y la vieja es la misma de antes")
+        ok(len(pg.dialogos) == dialogos, "sin preguntar de más: el precio iba en el botón")
+        ok([x["id"] for x in _plan(api, pid)["coste"]["viejas"]["planos"]] == [vieja], "y sigue en su aviso")
+        pg.sin_errores("con una vieja se dibuja solo la que falta")
+    finally:
+        api.put(f"/api/proyectos/{pid}/pasos/assets/params", {"params": {"unidades": de_antes}})
+        api.post(f"/api/proyectos/{pid}/imagenes/dar-por-buenas", {})
+        pg.cerrar()

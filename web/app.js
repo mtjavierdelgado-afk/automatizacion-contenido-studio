@@ -9027,7 +9027,7 @@ function bloqueFotoExplicada(c) {
   const caja = h('div', { clase: 'foto-explicada' });
   const dichas = (d.candidatos || []).slice(0, 6).map(sid => `${sid} «${((d.planos[sid] || {}).medidas || []).join(', ')}»`);
   caja.appendChild(h('p', { clase: 'meta' },
-    `${(d.candidatos || []).length} imagen(es) dicen una medida: ${dichas.join(' · ')}`
+    `${plural((d.candidatos || []).length, 'imagen dice', 'imágenes dicen')} una medida: ${dichas.join(' · ')}`
     + ((d.candidatos || []).length > 6 ? '…' : '') + '. Claude mira cada foto y marca dónde va; '
     + 'el plano queda quieto para que la medida no se mueva. Gratis: no se rehace ninguna imagen.'));
   conTrazos.filter(([, f]) => f.sin_dibujar).forEach(([sid, f]) =>
@@ -9079,7 +9079,7 @@ function bloqueFotoExplicada(c) {
   caja.appendChild(h('div', { clase: 'herramientas' },
     ids.length ? h('button', { clase: 'mini primario', disabled: ocupado || !elegidos.length,
       onclick: () => aplicarFotoExplicada(c.v.pid, Object.fromEntries(elegidos.map(sid => [sid, propuesta[sid]])), 'puestas') },
-    est.aplicando ? 'Aplicando…' : `Aplicar en ${elegidos.length} imagen(es)`) : null,
+    est.aplicando ? 'Aplicando…' : `Aplicar en ${plural(elegidos.length, 'imagen', 'imágenes')}`) : null,
     h('button', { clase: 'mini fantasma', disabled: ocupado, onclick: () => {
       Object.values(est.vistas).forEach(u => URL.revokeObjectURL(u));
       est.ficha = null; est.vistas = {}; est.avisosVista = {}; est.elegidos = new Set(); est.saltados = []; pintarLight();
@@ -9152,7 +9152,7 @@ async function aplicarFotoExplicada(pid, planos, que) {
         ahora.ficha = null; ahora.vistas = {}; ahora.elegidos = new Set();
       }
     }
-    toast(`${(r.cambiados || []).length} imagen(es) con las medidas ${que}: se aplica al montar el vídeo (gratis)`
+    toast(`${plural((r.cambiados || []).length, 'imagen', 'imágenes')} con las medidas ${que}: se aplica al montar el vídeo (gratis)`
       + ((r.saltados || []).length ? ` · ${(r.saltados || []).length} sin aplicar, mira por qué` : ''));
     if ((r.cambiados || []).length && ELEMENTOS_PLANOS.pid === pid) {
       // un borrador viejo de «✨ Elementos» de esos planos no trae la medida:
@@ -11637,7 +11637,9 @@ async function rehacerSubtitulosLight() {
   }
 }
 
-async function lanzarTandaLight(tanda, modo, avisado, sinDibujar) {
+/* `como` (23-12-2026): 'sin_dibujar' monta con las imágenes que hay, gratis;
+   'conservar_viejas' dibuja solo las que faltan y no toca las viejas. */
+async function lanzarTandaLight(tanda, modo, avisado, como) {
   const v = APP.light.video;
   if (!v.pid) return;
   const pid = v.pid;
@@ -11654,19 +11656,19 @@ async function lanzarTandaLight(tanda, modo, avisado, sinDibujar) {
     // lo tecleado en el último segundo entra en lo que se genera (y se paga)
     await guardarBloquesPendientesLight();
     if (v.pedido && v.pedido.pid === pid && v.pedido.reloj) await volcarEncargoLight(v.pedido);
-    await lanzarTandaLightYa(tanda, modo, v, pid, sinDibujar);
+    await lanzarTandaLightYa(tanda, modo, v, pid, como);
   } finally {
     delete LANZANDO_TANDA[pid];
     repintarBarra();
   }
 }
 
-async function lanzarTandaLightYa(tanda, modo, v, pid, sinDibujar) {
+async function lanzarTandaLightYa(tanda, modo, v, pid, como) {
   limpiarError(CLAVE_VIDEO_LIGHT);
   try {
     const datos = await pedir(`${API.proyecto(pid)}/generar`, {
       method: 'POST',
-      cuerpo: Object.assign({ tanda, modo: modo || 'pendientes' }, sinDibujar ? { sin_dibujar: true } : {}),
+      cuerpo: Object.assign({ tanda, modo: modo || 'pendientes' }, como ? { [como]: true } : {}),
     });
     const tid = datos.trabajo_id || (datos.trabajo || {}).id;
     if (!tid) throw new Error('el servidor no ha devuelto ningún trabajo');
@@ -13863,12 +13865,11 @@ function accionDeLaVoz() {
 /* EL PASO DE LAS IMÁGENES, desde la voz (y desde el guion con la voz al día):
    generarlas, ponerlas al día o, si ya lo están, ir a mirarlas. */
 /* CAMBIAR IMÁGENES QUE YA ESTÁN SE PREGUNTA (23-12-2026): el botón es lo
-   primero que se ve y se pulsaba sin saber que no hacía falta. Lo que falta
-   por dibujar no pregunta: ahí no se pierde nada y el precio va en el botón. */
+   primero que se ve y se pulsaba sin saber que no hacía falta. */
 function seguirRedibujando(n, usd) {
   const v = viejasDelVideo();
   if (!n || !v.n) return true;
-  return window.confirm(`${preguntaDeRedibujar(n, usd)} ¿Redibujar?`);
+  return window.confirm(`${preguntaDeRedibujar(v.n, usd)} ¿Redibujar?`);
 }
 
 /* Lo que pasa si se redibuja, dicho igual en los dos sitios que lo preguntan. */
@@ -13898,6 +13899,16 @@ function accionDeLasImagenes() {
     return { plan, botones: [botonDeBarra(h('button', { onclick:
       () => lanzarTandaLight('video') }, `Generar las imágenes${n ? ` · ${n}` : ''}${precio}`),
       { ayuda: unirAyuda(ayudaDiapositivas(false, false, quedaVideo), plan), disabled: quedaVideo === false })] };
+  }
+  /* FALTAN IMÁGENES Y ADEMÁS HAY VIEJAS: se dibujan solo las que faltan. Las
+     viejas tienen su aviso, con su precio (`avisoImagenesViejas`). */
+  const viejas = viejasDelVideo();
+  if (quedaVideo === true && viejas.n && viejas.faltan) {
+    const dibujando = COLA_IMG.pid === v.pid && (!!COLA_IMG.actual || COLA_IMG.cola.length > 0);
+    return { plan, botones: [botonDeBarra(h('button', { onclick:
+      () => lanzarTandaLight('video', 'pendientes', false, 'conservar_viejas') },
+      `Dibujar ${viejas.faltan === 1 ? 'la imagen que falta' : `las ${viejas.faltan} imágenes que faltan`} · ≈ ${usdCorto(viejas.usdFaltan)}`),
+      { disabled: dibujando, ayuda: 'Dibuja solo las que faltan. Las que ya tienes no se tocan.' })] };
   }
   if (quedaVideo === true) {
     const etiqueta = n ? `Poner al día ${n} ${n === 1 ? 'imagen' : 'imágenes'}` : 'Poner al día las imágenes';
@@ -15109,7 +15120,7 @@ function barraDeLasImagenes(mandos) {
     const n = obsoletasConocidas();
     const accion = accionDeLasImagenes();
     // con solo imágenes viejas, lo principal es montar: redibujarlas no hace falta
-    const soloViejas = viejasDelVideo().n > 0;
+    const soloViejas = viejasDelVideo().n > 0 && !viejasDelVideo().faltan;
     accion.botones = soloViejas ? [...(accion.botones || []), ...montarAlLado(true)] : [...montarAlLado(), ...(accion.botones || [])];
     return barraDeAccion(Object.assign({}, accion, { encima: mandos,
         estado: { e: 'aviso', texto: n ? `${n} ${n === 1 ? 'imagen por actualizar' : 'imágenes por actualizar'}` : 'Imágenes por poner al día' } }));
@@ -16317,12 +16328,14 @@ function vistaVideoLight() {
    hacer nada, y deja cerrarlo dándolas por buenas. */
 function viejasDelVideo() {
   const v = videoAbierto();
-  const viejas = ((((v.planes || {}).render || {}).coste) || {}).viejas || {};
-  return { n: Number(viejas.imagenes) || 0, usd: Number(viejas.usd) || 0, planos: viejas.planos || [] };
+  const coste = (((v.planes || {}).render || {}).coste) || {};
+  const viejas = coste.viejas || {};
+  return { n: Number(viejas.imagenes) || 0, usd: Number(viejas.usd) || 0, planos: viejas.planos || [],
+    faltan: Number(coste.faltan) || 0, usdFaltan: Number(coste.usd_por_generar) || 0 };
 }
 
 function avisoImagenesViejas(enImagenes) {
-  const { n, usd, planos } = viejasDelVideo();
+  const { n, usd, planos, faltan } = viejasDelVideo();
   if (!n) return null;
   const motivos = {};
   planos.forEach(x => { (motivos[x.motivo] = motivos[x.motivo] || []).push(x.id); });
@@ -16330,7 +16343,8 @@ function avisoImagenesViejas(enImagenes) {
   const una = n === 1;
   const cuerpo = h('div', { clase: 'imagenes-viejas' },
     h('div', {}, h('b', {}, una ? 'Hay 1 imagen que salió antes de tus últimos cambios. ' : `Hay ${n} imágenes que salieron antes de tus últimos cambios. `),
-      'No tienes que hacer nada: el vídeo se monta gratis con ', una ? 'ella.' : 'ellas.'),
+      'No tienes que hacer nada: ', faltan ? (una ? 'se queda como está.' : 'se quedan como están.')
+        : `el vídeo se monta gratis con ${una ? 'ella.' : 'ellas.'}`),
     h('ul', {}, Object.keys(motivos).map(m => h('li', {},
       h('span', {}, `${motivos[m].slice(0, 12).join(', ')}${motivos[m].length > 12 ? ` y ${motivos[m].length - 12} más` : ''}: `), m))),
     h('div', { clase: 'fila' },
@@ -22829,8 +22843,9 @@ async function montarElVideoLight(conAnimo, conViejas) {
     if (conViejas && !faltan && !viejas.n) { toast('Ya no queda ninguna imagen por actualizar'); return; }
     if (faltan && !window.confirm(`Para montar el vídeo hay que dibujar antes ${plural(faltan, 'imagen', 'imágenes')}: `
       + `≈ ${usdCorto(Number(coste.usd_por_generar) || 0)}. ¿Seguir?`)) return;
-    if (!faltan && conViejas && !window.confirm(`${preguntaDeRedibujar(viejas.n, viejas.usd)} ¿Redibujar y montar?`)) return;
-    const lanzar = () => lanzarTandaLight('render', 'pendientes', false, !faltan && !conViejas);
+    if (conViejas && viejas.n && !window.confirm(`${preguntaDeRedibujar(viejas.n, viejas.usd)} ¿Redibujar y montar?`)) return;
+    const como = conViejas ? '' : (faltan ? 'conservar_viejas' : 'sin_dibujar');
+    const lanzar = () => lanzarTandaLight('render', 'pendientes', false, como);
     const modo = { tipo: 'video', pid, diferir: true };
     const est = estadoAjustes(modo);
     if (conAnimo && est.animoPedido && !est.montandoAnimo) {

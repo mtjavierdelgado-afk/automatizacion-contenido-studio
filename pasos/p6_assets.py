@@ -61,6 +61,7 @@ import unicodedata
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -4596,6 +4597,39 @@ def _recolocar_escenas(carpeta, escenas):
     informe["movidas"] = len(mueve)
     return informe
 
+
+class SinImagenes(RuntimeError):
+    """El corte nuevo deja planos sin imagen. `planos`: cuales."""
+    def __init__(self, planos):
+        self.planos = list(planos)
+        super().__init__("el corte nuevo deja sin imagen " + ", ".join(self.planos[:8]))
+
+
+def planos_sin_dibujo(plan, carpeta):
+    """Los planos de `plan` que se quedarian sin imagen con las de `carpeta`,
+    una vez recolocadas (`_recolocar_escenas`). -> [id]. No toca nada.
+
+    Se ensaya en una carpeta aparte con ficheros vacios en lugar de los PNG: la
+    regla que decide que dibujo va a que plano es UNA, y copiarla aqui seria
+    tener dos."""
+    escenas = plan.get("escenas") or []
+    ensayo = tempfile.mkdtemp(prefix="corte_en_seco_")
+    try:
+        for nombre in (os.listdir(carpeta) if os.path.isdir(carpeta) else ()):
+            if nombre.endswith(".json"):
+                medios.copiar(os.path.join(carpeta, nombre), os.path.join(ensayo, nombre))
+            elif nombre.endswith(".png"):
+                open(os.path.join(ensayo, nombre), "wb").close()
+        _recolocar_escenas(ensayo, escenas)
+        hay = {n[:-4] for n in os.listdir(ensayo) if n.endswith(".png")}
+    finally:
+        shutil.rmtree(ensayo, ignore_errors=True)
+    # la segunda mitad de un plano largo copia la primera: no le falta
+    return [str(e["id"]) for e in escenas
+            if not cartelas.sin_imagen(e) and str(e["id"]) not in hay
+            and str(e.get("sigue_a") or "") not in hay]
+
+
 def _generar_escenas(plan, dirs, p, trabajo, toca, unidades, resultados, avisar,
                      forzar=False, notas_repaso=None, proyecto=None,
                      solo_conservar=False, solo_pedidas=None):
@@ -5884,7 +5918,8 @@ MOTOR_CAMBIOS = {
 }
 
 OPCIONES_EJECUCION = ("solo_assets", "replantear", "rehacer", "tipos",
-                      "conservar_piezas", "solo_cortar", "restaurar", "solo_pedidas")
+                      "conservar_piezas", "solo_cortar", "restaurar", "solo_pedidas",
+                      "sin_huecos", "dejar_viejas")
 
 
 def _anotar_tiempo(paso, arranque, hechas, detalle=None, proyecto=None):
@@ -5920,7 +5955,8 @@ def _anotar_tiempo(paso, arranque, hechas, detalle=None, proyecto=None):
 
 def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
              replantear=False, rehacer=False, tipos=None, previo=None,
-             conservar_piezas=False, solo_cortar=False, restaurar=None, solo_pedidas=False):
+             conservar_piezas=False, solo_cortar=False, restaurar=None, solo_pedidas=False,
+             sin_huecos=False, dejar_viejas=None):
     """Construye assets y escenas. Si unidades no es None, solo esas.
 
     Con solo_assets se para despues de los assets (sets, reparto, mapas y
@@ -5942,6 +5978,12 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
     fuerte que hay-- era la unica que no forzaba nada, y quien cambiaba la guia
     de estilo y le daba a «Rehacer todo» se llevaba de vuelta las mismas
     imagenes de antes, sacadas de la cache, con el estilo viejo.
+
+    MONTAR CON LO QUE HAY (23-12-2026) usa dos opciones. `sin_huecos`, con
+    `solo_cortar`: si el corte nuevo deja un plano sin imagen, se para ANTES de
+    escribir nada. `dejar_viejas`: las frases de los planos que ya estaban
+    viejos; todo lo demas que se conserva se sella y esos siguen diciendose
+    viejos. Con `solo_cortar` y sin esta opcion no se sella nada, como siempre.
     """
     arranque_paso = time.time()
     p = _con_defectos(params)
@@ -5971,6 +6013,10 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
     avisar(0.03, "cortando la narracion en planos")
     plan = planificar(proyecto, p, replantear=replantear, previo=previo)
     necesarios = plan["assets"]
+    if solo_cortar and sin_huecos:
+        huecos = planos_sin_dibujo(plan, dirs["escenas"])
+        if huecos:
+            raise SinImagenes(huecos)
     _avisar_conservacion(plan, avisar)
 
     # El plan se escribe YA, antes de generar nada. Se escribia solo al final, y
@@ -6245,6 +6291,15 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
         rehechas = dict(resultados)
     else:
         rehechas = {uid: ficha for uid, ficha in resultados.items() if uid in pedidas}
+    # LO QUE SE CONSERVA, SELLADO, menos lo que ya estaba viejo (`dejar_viejas`).
+    # Sin sellarlo, tras una voz regrabada quedaba TODO por actualizar: gratis
+    # mientras fuera todo, pero la primera nota en un plano lo volvia «parcial»
+    # y la tanda siguiente repagaba las demas (arbitro, 23-12-2026).
+    if dejar_viejas is not None and (solo_cortar or pedidas is None):
+        viejas = {medios.normalizar_texto(t) for t in dejar_viejas}
+        de_vieja = {f"escena:{e.get('id')}" for e in escenas if _texto_clave(e) in viejas}
+        rehechas = {uid: ficha for uid, ficha in resultados.items()
+                    if not (uid in de_vieja and (ficha or {}).get("origen") == "conservado")}
     # LO QUE SE DEVUELVE TRAS «QUITAR» (unir-planos): su imagen ya estaba
     # dibujada para ESA frase y se conserva, pero al retirarla el estado
     # olvido su registro. Se sella aqui --por su frase, nunca por su numero--
@@ -6316,7 +6371,7 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
         antes = set((plan_actual(proyecto) or {}).get("assets") or {})
         ahora_pide = set(plan.get("assets") or {})
         retirados += sorted(antes - ahora_pide)
-    _anotar_tiempo("assets", arranque_paso, len(rehechas),
+    _anotar_tiempo("assets", arranque_paso, 0 if solo_cortar else len(rehechas),
                    {"generadas": len(rehechas), "solo_assets": bool(solo_assets),
                     "unidades_pedidas": len(pedidas) if pedidas is not None else 0},
                    proyecto)

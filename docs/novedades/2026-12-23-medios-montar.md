@@ -5,3 +5,4 @@
 - **«Darlas por buenas»** cierra el aviso sin pagar y sin volver a montar. Las que tienen una nota tuya sin aplicar se quedan en la lista. «Me vale», en una sola imagen, hace lo mismo.
 - **Redibujar es otro botón**, con su precio, y pregunta antes: cambia las imágenes de ahora por otras.
 - **Si regrabas un trozo de voz**, al montar las imágenes se vuelven a colocar en su sitio, también gratis. Si la voz nueva necesita una imagen que no existe, te lo dice antes y no toca nada; y si alguna imagen se dibujó para otra frase, te avisa y la deja en la lista de viejas.
+- **Lo que pediste para una frase va con ella.** Si la voz nueva cambia el orden o quita una frase, la nota, la descripción y la corrección del subtítulo pasan al número nuevo de su plano.

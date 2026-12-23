@@ -502,6 +502,84 @@ def prueba_numeros():
         except RuntimeError:
             igual(es.params("assets")["unidades"], antes, "si no se puede cortar, lo pedido se queda donde estaba")
 
+    for con_frase in (True, False):
+        pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+        frases = [P6.huella_de_frase(e) for e in P6.plan_actual(pr, "assets", estado=es)["escenas"]]
+        with _con_motor(pr, es):
+            for n, uid in enumerate(uids):               # como un vídeo de verdad: cada plano con la suya
+                _cambiar(es, uid, direccion=f"descripción {n}", **({"direccion_de": frases[n]} if con_frase else {}))
+            es.adoptar("assets")
+            _cambiar(es, uids[2], direccion="ENCIMERA DE ROBLE")
+            _otra_voz(pr, es, [("B001", "La luz de tu cocina decide cómo te sientes cada mañana."), BLOQUES[1]])
+            servidor._cortar_sin_dibujar(_nada, ctx)
+            igual([es.params("assets")["unidades"][u].get("direccion") for u in uids[:3]],
+                  ["descripción 0", "ENCIMERA DE ROBLE", "descripción 3"],
+                  "al quitar una frase de en medio, cada descripción va con la suya" + ("" if con_frase else " (vídeos de antes)"))
+
+    luz, techo = "La luz de tu cocina decide cómo te sientes cada mañana.", "Una sola lámpara en el techo crea sombras duras."
+    ambiente = "La tercera es la luz de ambiente, cálida y baja."
+    guardado = list(BLOQUES)
+    BLOQUES[:] = [("B001", f"{luz} {techo}"), ("B002", f"{luz} {ambiente}")]
+    try:
+        pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    finally:
+        BLOQUES[:] = guardado
+    with _con_motor(pr, es) as visto:
+        _cambiar(es, uids[2], feedback="quiero madera", direccion="ENCIMERA DE ROBLE")
+        _otra_voz(pr, es, [("B001", luz), ("B002", f"{luz} {ambiente}")])
+        servidor._cortar_sin_dibujar(_nada, ctx)
+        suyo = es.params("assets")["unidades"][uids[1]]
+        igual((suyo.get("feedback"), suyo.get("direccion"), es.unidades_obsoletas("assets")),
+              ("quiero madera", "ENCIMERA DE ROBLE", [uids[1]]), "con una frase repetida, va con su dibujo y no con el primero que la dice")
+
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es):
+        _cambiar(es, uids[2], feedback="quiero madera")
+        _otra_voz(pr, es, sin_la_primera)
+        servidor._corte_en_seco(ctx)                          # ya en memoria: lo que se para es el corte
+        copias = {P6, servidor.modulo_de("assets")}
+        enteros = {m: m._recolocar_escenas for m in copias}
+
+        def parar(*_a, **_k):
+            _cambiar(es, uids[0], direccion="guardada mientras cortaba")
+            raise RuntimeError("parado")
+        for m in copias:
+            m._recolocar_escenas = parar
+        try:
+            servidor._cortar_gratis(_nada, ctx)
+        except RuntimeError:
+            es.limpiar_marca("assets")
+        finally:
+            for m, entero in enteros.items():
+                m._recolocar_escenas = entero
+        ahora = es.params("assets")["unidades"]
+        igual((ahora[uids[0]].get("direccion"), ahora[uids[2]].get("feedback")), ("guardada mientras cortaba", "quiero madera"),
+              "al parar el corte se deshace la mudanza, no lo guardado entretanto")
+
+    for movida in ("voz", "ritmo"):
+        pr, es, uids, ctx = _con_reparto()
+        with _con_motor(pr, es) as visto:
+            _cambiar(es, uids[3], direccion="otra cosa")
+            if movida == "voz":
+                _otra_voz(pr, es, [MARINEROS, BLOQUES[1]])
+            else:
+                es.set_params("assets", dict(es.params("assets"), max_s=9.0))
+            servidor._sellar_como_buenas(ctx, [uids[3].split(":")[1]])
+            servidor._correr_paso(_nada, ctx, "assets", [uids[2]], {})
+            pagadas = len(visto["pagadas"])
+            _pasada(ctx, {})
+            igual((pagadas, len(visto["pagadas"]), es.al_dia("assets")), (1, 1, True),
+                  f"darlas por buenas y rehacer una con {movida} pendiente no deja otras por pagar")
+
+    pr, es, uids, ctx = _con_reparto()
+    with _con_motor(pr, es) as visto:
+        _cambiar(es, "asset:estibadores", feedback="con gorra roja")
+        _otra_voz(pr, es, [("B001", f"{luz} {techo}"), BLOQUES[1]])
+        coste = _coste(ctx)
+        _redibujar(ctx)
+        igual((round(coste["viejas"]["usd"] / coste["usd_por_imagen"]), es.al_dia("assets")), (len(visto["pagadas"]), True),
+              "la hoja de un personaje que ya no sale ni se cobra ni queda pendiente")
+
     otra = [BLOQUES[0], ("B002", "Pide siempre tres presupuestos por escrito antes de firmar nada. Los electricistas serios te visitan primero.")]
     for bloques, texto in ((otra, "con otra frase cambiada"), (sin_la_primera, "si la frase de la vieja ya no se dice")):
         pr, es, uids, ctx = _con_reparto(BLOQUES[0])

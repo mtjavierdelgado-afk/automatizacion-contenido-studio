@@ -592,18 +592,25 @@ def _correr_paso(avisar, ctx, paso_id, unidades, opciones=None):
 
 
 def _sin_ensuciar_las_demas(ctx, unidades, opciones):
-    """REHACER UNA CON TODO SUCIO (una voz nueva): lo demas se conserva y se
+    """REHACER UNA CON EL CORTE PENDIENTE O TODO SUCIO (una voz nueva): lo demas se conserva y se
     sella, menos lo que alguien cambio. Sellando solo la pedida, las otras
     quedaban como «unas pocas sucias» y la tanda siguiente las PAGABA enteras."""
     opciones = dict(opciones or {})
     if (unidades and "dejar_viejas" not in opciones
-            and len(ctx.estado.unidades_obsoletas("assets")) >= len(ctx.estado.unidades_declaradas("assets"))):
+            and (ctx.estado.entradas_movidas("assets")
+                 or len(ctx.estado.unidades_obsoletas("assets")) >= len(ctx.estado.unidades_declaradas("assets")))):
         opciones["dejar_viejas"] = [u for u in _unidades_viejas(ctx) if u not in set(unidades)]
     return opciones
 
 
 def _correr_paso_marcado(avisar, ctx, paso_id, modulo, unidades, opciones):
     """El cuerpo de `_correr_paso`, con el paso ya marcado."""
+    # rehacer UNA con otra voz sin montar tambien vuelve a cortar
+    if (paso_id == "assets" and unidades and not (opciones or {}).get("solo_cortar")
+            and "dejar_viejas" not in (opciones or {}) and _voz_movida(ctx)):
+        opciones = _sin_ensuciar_las_demas(ctx, unidades, opciones)
+        with _mudanza(ctx):
+            return _correr_paso_marcado(avisar, ctx, paso_id, modulo, unidades, opciones)
     params = ctx.estado.params(paso_id)
     admitidas = getattr(modulo, "OPCIONES_EJECUCION", ())
     extra = {k: v for k, v in (opciones or {}).items() if k in admitidas}
@@ -665,6 +672,11 @@ def _correr_paso_marcado(avisar, ctx, paso_id, modulo, unidades, opciones):
                  if e.get("id")}
         huerfanas = [u for u in ctx.estado.unidades_declaradas(paso_id)
                      if str(u).startswith("escena:") and u not in vivos]
+        # y la hoja de un personaje que ya no sale: nadie la volvera a dibujar y
+        # dejaba el paso en ambar para siempre (arbitro, 23-12-2026)
+        if paso_id == "assets" and isinstance(plan_nuevo.get("assets"), dict):
+            huerfanas += [u for u in ctx.estado.unidades_declaradas(paso_id)
+                          if str(u).startswith("asset:") and u not in plan_nuevo["assets"]]
         if huerfanas:
             retiradas = sorted(set(retiradas or []) | set(huerfanas))
     if retiradas:
@@ -14221,7 +14233,7 @@ def _palabras_llanas(texto):
     return re.findall(r"\w+", sin.lower())
 
 
-def _retirar_lo_de_otro_texto(ctx, en_cola=()):
+def _retirar_lo_de_otro_texto(ctx, en_cola=(), sigue_a=None):
     """Las notas de un plano cuya FRASE CAMBIA: se mudan con su frase, o se van.
 
     EL FALLO (11-10-2026). Una nota aplicada deja su texto en
@@ -14243,6 +14255,9 @@ def _retirar_lo_de_otro_texto(ctx, en_cola=()):
     narracion entra en su firma) y que la tanda sella con los params de ahora:
     no se paga nada que no se fuera a pagar. Las notas que estan en la cola de
     imagenes (`en_cola`) no se tocan: son de ahora. -> [planos tocados]
+
+    `sigue_a`: {numero de antes: el plano que se lleva su dibujo} (`_a_donde_va`).
+    Con una frase repetida la nota es de ESE dibujo, no del primero que la dice.
     """
     p6 = PASOS_MODULOS.p6_assets
     assets = ctx.estado.params("assets") or {}
@@ -14268,9 +14283,12 @@ def _retirar_lo_de_otro_texto(ctx, en_cola=()):
     donde_ahora = {}
     for sid, frase in ahora.items():
         donde_ahora.setdefault(frase, sid)
+    suyo = {sid: destino for sid, destino in (sigue_a or {}).items()
+            if sid in antes and ahora.get(destino) == antes[sid]}
     cambiados = sorted(uid for uid in con_algo
                        if uid.startswith("escena:") and uid.split(":", 1)[1] in antes
-                       and antes[uid.split(":", 1)[1]] != ahora.get(uid.split(":", 1)[1]))
+                       and (antes[uid.split(":", 1)[1]] != ahora.get(uid.split(":", 1)[1])
+                            or suyo.get(uid.split(":", 1)[1], uid.split(":", 1)[1]) != uid.split(":", 1)[1]))
     if not cambiados:
         return []
     CAMPOS_A, CAMPOS_C = ("feedback", "alcance"), ("subtitulo_texto", "subtitulo_ancla")
@@ -14284,7 +14302,7 @@ def _retirar_lo_de_otro_texto(ctx, en_cola=()):
     # 2. y se mudan al numero donde su frase se dice ahora (si alli no hay ya
     #    una nota que se quede)
     for uid in cambiados:
-        destino = donde_ahora.get(antes[uid.split(":", 1)[1]])
+        destino = suyo.get(uid.split(":", 1)[1]) or donde_ahora.get(antes[uid.split(":", 1)[1]])
         if not destino:
             continue
         duid = f"escena:{destino}"
@@ -14312,75 +14330,103 @@ def _retirar_lo_de_otro_texto(ctx, en_cola=()):
     return cambiados
 
 
-def _mudar_notas(ctx):
+def _mudar_notas(ctx, sigue_a=None):
     """`_retirar_lo_de_otro_texto` sin tocar las notas que estan en la cola."""
     try:
         with _COLA_LOCK:
             estado = _COLA_NOTAS.get(ctx.id) or {}
             ids = set(estado.get("cola") or ()) | set((estado.get("actual") or {}).get("notas") or ())
         vivas = {str(n["plano"]) for n in _notas_de_imagenes(ctx) if n["id"] in ids} if ids else set()
-        _retirar_lo_de_otro_texto(ctx, en_cola=vivas)
+        _retirar_lo_de_otro_texto(ctx, en_cola=vivas, sigue_a=sigue_a)
     except Exception as fallo:                              # noqa: BLE001
         ctx.bitacora.anotar("notas_de_otro_texto_fallo", "assets", {"error": str(fallo)[:300]})
 
 
-def _mudar_direcciones(ctx):
+def _mudar_direcciones(ctx, sigue_a=None):
     """La direccion y el parrafo escritos para una FRASE se van con ella cuando
     un corte nuevo le cambia el numero. Sin esto, lo que alguien habia pedido
     cambiar en S003 se quedaba en el S003 nuevo, que dice otra cosa.
 
     De que frase es: `direccion_de` si la lleva; si no, la que tenia ese numero
-    en el corte de antes. La que ya no se dice se queda donde esta."""
+    en el corte de antes. Se va al plano que se lleva su dibujo (`sigue_a`) o,
+    si no, al primero que dice esa frase. La que ya no se dice se queda donde
+    esta, menos si llega la de otra frase: entonces manda la que llega."""
     p6 = PASOS_MODULOS.p6_assets
     unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
     viejo = p6.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
     nuevo = _plan_de_planos(ctx) or {}
     antes = {f"escena:{e.get('id')}": p6.huella_de_frase(e) for e in viejo.get("escenas") or []}
     ahora = {f"escena:{e.get('id')}": p6.huella_de_frase(e) for e in nuevo.get("escenas") or []}
+    dibujo = {f"escena:{a}": f"escena:{b}" for a, b in (sigue_a or {}).items()}
     donde = {}
     for uid, frase in ahora.items():
         if frase:
             donde.setdefault(frase, uid)
+
+    def frase_de(uid, campo):
+        de = (unidades.get(uid) or {}).get("direccion_de") if campo == "direccion" else ""
+        return " ".join(str(de or "").split()).lower() or antes.get(uid)
+
     cambios = {}
     for campos in (("direccion", "direccion_de"), ("redactado", "redactado_set")):
         mudan = {}
         for uid, datos in unidades.items():
             if not (isinstance(datos, dict) and datos.get(campos[0])):
                 continue
-            de = " ".join(str(datos.get("direccion_de") or "").split()).lower() if campos[0] == "direccion" else ""
-            frase = de or antes.get(uid)
-            if frase and ahora.get(uid) != frase and donde.get(frase):
-                mudan[uid] = donde[frase]
+            frase = frase_de(uid, campos[0])
+            destino = dibujo.get(uid) if frase and antes.get(uid) == frase else None
+            if not destino or ahora.get(destino) != frase:
+                destino = uid if ahora.get(uid) == frase else donde.get(frase)
+            if frase and destino and destino != uid:
+                mudan[uid] = destino
+        # el destino tiene la suya, y es de lo que dice ahora: se queda
+        mudan = {uid: d for uid, d in mudan.items()
+                 if d in mudan or not (unidades.get(d) or {}).get(campos[0]) or frase_de(d, campos[0]) != ahora.get(d)}
         for uid in mudan:
             base = cambios.setdefault(uid, dict(unidades[uid]))
             for campo in campos:
                 base.pop(campo, None)
-        for uid, destino in mudan.items():
+        for uid, destino in sorted(mudan.items()):
             base = cambios.setdefault(destino, dict(unidades.get(destino) or {}))
-            if not base.get(campos[0]):
-                base.update({k: unidades[uid][k] for k in campos if k in unidades[uid]})
+            for campo in campos:
+                base.pop(campo, None)
+            base.update({k: unidades[uid][k] for k in campos if k in unidades[uid]})
     if cambios:
         ctx.estado.actualizar_params("assets", {"unidades": cambios}, del_propio_paso=True)
 
 
-def _cortar_gratis(avisar, ctx, **opciones):
-    """Vuelve a cortar con lo de ahora sin dibujar, y lo que se pidio para una
-    frase (notas, subtitulo, descripcion) se va con ella a su numero nuevo. Si
-    no sale, los numeros son los de antes y todo se queda donde estaba."""
-    viejas = _unidades_viejas(ctx)          # con los numeros de ANTES
-    previos = {p: copy.deepcopy((ctx.estado.params(p) or {}).get("unidades") or {}) for p in ("assets", "callouts")}
-    _mudar_notas(ctx)
-    _mudar_direcciones(ctx)
+@contextlib.contextmanager
+def _mudanza(ctx):
+    """Lo que se pidio para una frase (notas, subtitulo, descripcion) se va con
+    ella a su numero nuevo, antes de una pasada que vuelve a cortar. Si la
+    pasada no sale, los numeros son los de antes y todo vuelve a donde estaba."""
+    def unidades_de(paso):
+        return copy.deepcopy((ctx.estado.params(paso) or {}).get("unidades") or {})
+    sigue_a = {de: plano for plano, de in _corte_en_seco(ctx)["de"].items()}
+    previos = {p: unidades_de(p) for p in ("assets", "callouts")}
+    _mudar_notas(ctx, sigue_a)
+    _mudar_direcciones(ctx, sigue_a)
+    mudados = {p: unidades_de(p) for p in previos}
     try:
-        return _correr_paso(_avisar_del_corte(avisar), ctx, "assets", [],
-                            dict(opciones, solo_cortar=True, dejar_viejas=viejas))
+        yield
     except BaseException:
         for paso, unidades in previos.items():
-            tocadas = {u: unidades.get(u, {}) for u, d in
-                       ((ctx.estado.params(paso) or {}).get("unidades") or {}).items() if d != unidades.get(u, {})}
-            if tocadas:
-                ctx.estado.actualizar_params(paso, {"unidades": tocadas}, del_propio_paso=True)
+            # solo lo que movio la mudanza: lo que alguien haya guardado en
+            # esos segundos es suyo
+            ahora = unidades_de(paso)
+            vuelve = {u: unidades.get(u, {}) for u, d in mudados[paso].items()
+                      if d != unidades.get(u, {}) and ahora.get(u) == d}
+            if vuelve:
+                ctx.estado.actualizar_params(paso, {"unidades": vuelve}, del_propio_paso=True)
         raise
+
+
+def _cortar_gratis(avisar, ctx, **opciones):
+    """Vuelve a cortar con lo de ahora sin dibujar, y muda lo pedido (`_mudanza`)."""
+    viejas = _unidades_viejas(ctx)          # con los numeros de ANTES
+    with _mudanza(ctx):
+        return _correr_paso(_avisar_del_corte(avisar), ctx, "assets", [],
+                            dict(opciones, solo_cortar=True, dejar_viejas=viejas))
 
 
 def _correr_assets_de_tanda(avisar, ctx, unidades, opciones):
@@ -20958,16 +21004,20 @@ def _corte_en_seco(ctx):
             if len(_CORTES_EN_SECO) > 64:
                 _CORTES_EN_SECO.clear()
             plan = p6.planificar(ctx.proyecto, ctx.estado.params("assets") or {}) or {}
-            _CORTES_EN_SECO[clave] = dict(p6.ensayar_recolocado(plan, *escenas), sin_hoja=[
+            ficha = dict(p6.ensayar_recolocado(plan, *escenas), sin_hoja=[
                 uid for uid, f in (plan.get("assets") or {}).items()
                 if isinstance(f, dict) and f.get("tipo") == "reparto"
                 and not any(os.path.exists(os.path.join(c, f"{f.get('nombre') or uid.split(':', 1)[-1]}.png"))
                             for c in hojas)])
+            ficha["piezas"] = set(plan.get("assets") or {})
             pagan = {str(e["id"]) for e in _escenas_que_pagan(plan)}
-            _CORTES_EN_SECO[clave]["otra_frase"] = [s for s in _CORTES_EN_SECO[clave]["otra_frase"] if s in pagan]
-        return _CORTES_EN_SECO[clave]
+            for cual in ("otra_frase", "otra_linea"):
+                ficha[cual] = [s for s in ficha[cual] if s in pagan]
+            _CORTES_EN_SECO[clave] = ficha
+            return ficha
+        return dict(_CORTES_EN_SECO[clave])
     except Exception:                                       # noqa: BLE001
-        return {"sin_imagen": [], "de": {}, "otra_frase": [], "sin_hoja": []}
+        return {"sin_imagen": [], "de": {}, "otra_frase": [], "sin_hoja": [], "piezas": set()}
 
 
 _CORTES_EN_SECO = {}
@@ -21016,10 +21066,13 @@ def _coste_sin_dibujar(ctx, coste):
     nuevas = len(seco["sin_imagen"]) if seco and not faltan else 0
     if seco and seco["de"]:
         # se redibuja sobre el corte NUEVO: la que ya no se dice no se paga, y
-        # las que ahora dicen otra frase si
+        # las que ahora dicen otra frase, o piden otra «Visual:», si
         siguen = set(seco["de"].values())
         viejas = [v for v in viejas if v["id"] in siguen]
-        nuevas += len([s for s in seco["otra_frase"] if seco["de"].get(s) not in ids_viejas])
+        # la hoja de un personaje que ya no sale tampoco se dibuja
+        hojas_viejas = max(0, hojas_viejas - len([u for u in rehara if u.startswith("asset:")
+                                                  and u not in seco["piezas"]]))
+        nuevas += len([s for s in seco["otra_frase"] + seco["otra_linea"] if seco["de"].get(s) not in ids_viejas])
     mas = nuevas + hojas_viejas + (0 if faltan else sin_hoja)
     ficha["viejas"] = {"imagenes": len(viejas), "planos": viejas, "ademas": mas if viejas else 0,
                        "usd": round((len(viejas) + mas) * usd_imagen, 3) if viejas else 0.0}

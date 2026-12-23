@@ -4610,7 +4610,8 @@ def ensayar_recolocado(plan, *carpetas):
     carpetas manda la ultima (como `sembrar_trabajo`: la version sobre `trabajo/`).
 
     -> {"sin_imagen": [ids], "de": {plano: de que numero viene su dibujo},
-        "otra_frase": [ids con un dibujo hecho para otra frase]}
+        "otra_frase": [ids con un dibujo hecho para otra frase],
+        "otra_linea": [ids con un dibujo hecho con otra linea «Visual:»]}
 
     Se ensaya en una carpeta aparte con ficheros vacios en lugar de los PNG: la
     regla que decide que dibujo va a que plano es UNA (`_recolocar_escenas`), y
@@ -4626,7 +4627,7 @@ def ensayar_recolocado(plan, *carpetas):
                     # dentro va su numero: es lo que dice despues de donde vino
                     medios.escribir_texto(os.path.join(ensayo, nombre), nombre[:-4])
         _recolocar_escenas(ensayo, escenas)
-        de, otra = {}, []
+        de, otra, linea = {}, [], []
         for escena in escenas:
             sid = str(escena["id"])
             ruta = os.path.join(ensayo, f"{sid}.png")
@@ -4634,15 +4635,18 @@ def ensayar_recolocado(plan, *carpetas):
                 continue
             with open(ruta, encoding="utf-8") as fh:
                 de[sid] = fh.read()
-            if _dibujo_de_otra_frase(medios.leer_json(os.path.join(ensayo, f"{sid}.json"), {}) or {}, escena):
+            ficha = medios.leer_json(os.path.join(ensayo, f"{sid}.json"), {}) or {}
+            if _dibujo_de_otra_frase(ficha, escena):
                 otra.append(sid)
+            elif linea_cambiada(ficha, escena):
+                linea.append(sid)
     finally:
         shutil.rmtree(ensayo, ignore_errors=True)
     # la segunda mitad de un plano largo copia la primera: no le falta
     return {"sin_imagen": [str(e["id"]) for e in escenas
                            if not cartelas.sin_imagen(e) and str(e["id"]) not in de
                            and str(e.get("sigue_a") or "") not in de],
-            "de": de, "otra_frase": otra}
+            "de": de, "otra_frase": otra, "otra_linea": linea}
 
 
 def _sin_lo_viejo(resultados, viejas, de_que_dibujo=None, pagan=(), heredadas=False):
@@ -6341,6 +6345,11 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
             resultados, dejar_viejas, de_que_dibujo,
             {f"escena:{e['id']}" for e in escenas if not cartelas.sin_imagen(e) and not e.get("sigue_a")},
             heredadas=solo_cortar)
+        # ni la que cambio su linea «Visual:» y nadie ha dibujado con la nueva
+        por_uid = {f"escena:{e['id']}": e for e in escenas}
+        rehechas = {u: r for u, r in rehechas.items()
+                    if (r or {}).get("origen") != "conservado" or u not in por_uid
+                    or not linea_cambiada(r, por_uid[u])}
     # LO QUE SE DEVUELVE TRAS «QUITAR» (unir-planos): su imagen ya estaba
     # dibujada para ESA frase y se conserva, pero al retirarla el estado
     # olvido su registro. Se sella aqui --por su frase, nunca por su numero--

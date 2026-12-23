@@ -69,6 +69,7 @@ suites=(
   pasos/prueba_medios_publicar.py
   pasos/prueba_medios_piloto.py
   pasos/prueba_medios_montar.py
+  pasos/prueba_medios_precio.py
   pasos/prueba_png_seguro.py
   pasos/prueba_diagramas.py
   pasos/prueba_foto_explicada.py

@@ -386,7 +386,9 @@ def main():
                 hecha(parte)
                 continue
             _c, antes = api.get(f"/api/proyectos/{pid}/coste")
-            t = {"prometido": float(((plan.get("coste") or {}).get("usd_por_generar")) or 0),
+            coste = plan.get("coste") or {}
+            t = {"prometido": float(coste.get("usd_por_generar") or 0),
+                 "con_personajes": float(coste.get("usd_con_personajes") or 0),
                  "antes": float(antes.get("total_usd") or 0), "t0": time.time()}
             codigo, lanzada = api.post(f"/api/proyectos/{pid}/generar", {"tanda": tanda, "modo": "pendientes"})
             tid = lanzada.get("trabajo_id") or (lanzada.get("trabajo") or {}).get("id")
@@ -404,6 +406,12 @@ def main():
         _c, despues = api.get(f"/api/proyectos/{pid}/coste")
         gastado = float(despues.get("total_usd") or 0) - float(t.get("antes") or 0)
         prometido = float(t.get("prometido") or 0)
+        if t.get("con_personajes") and gastado > prometido * 1.35 + 0.05:
+            # la pantalla dijo tambien lo que costaba si salia gente: vale solo si
+            # de verdad ha salido (hay hojas de personaje en el plan)
+            _c, ya = api.get(f"/api/proyectos/{pid}/generar?tanda={tanda}&modo=pendientes")
+            if (ya.get("coste") or {}).get("hojas_reparto"):
+                prometido = float(t["con_personajes"]) / 1.35
         if prometido or gastado > 0.01:
             informe.comprueba(gastado <= prometido * 1.35 + 0.05,
                               f"«{tanda}»: gastado {gastado:.3f} $ frente a {prometido:.3f} $ prometidos",

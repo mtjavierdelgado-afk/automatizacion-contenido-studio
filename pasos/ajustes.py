@@ -297,20 +297,47 @@ def _imagenes_registradas():
                 or (detalle.get("coste") or {}).get("via") != "tokens"):
             continue
         calidad = str(detalle.get("calidad") or "")
-        por_calidad.setdefault(calidad, []).append(float(r["usd"]))
+        cobrada = Cobrada(r["usd"])
+        # si OpenAI no desglosa la entrada, el texto va apuntado como imagen:
+        # de esa no se sabe cuantas llevaba
+        if not detalle["coste"].get("sin_desglosar"):
+            cobrada.referencias = round((detalle["coste"].get("entrada_imagen") or 0) / TOKENS_POR_REFERENCIA)
+        por_calidad.setdefault(calidad, []).append(cobrada)
         if detalle.get("modo") in MODOS:
-            por_calidad.setdefault(f"{calidad}|{detalle['modo']}", []).append(float(r["usd"]))
+            por_calidad.setdefault(f"{calidad}|{detalle['modo']}", []).append(cobrada)
     _MEDIDO.update(sello=sello, por_calidad=por_calidad)
     return por_calidad
+
+
+#: Lo que ocupa UNA imagen adjunta en la entrada, y lo que sube el precio por
+#: cada una (la imagen y las palabras que la presentan). Medido el 23-12-2026
+#: en 28 videos del servidor: con 1, 2, 3 y 4 referencias un plano de foto sale
+#: a 0,0217, 0,0282, 0,0353 y 0,0416 $ en baja, y a 0,0594, 0,0664, 0,0748 y
+#: 0,0820 $ en media. Lo de cada escalon es lo mismo en las dos calidades.
+TOKENS_POR_REFERENCIA = 704
+USD_POR_REFERENCIA = 0.0068
+
+
+class Cobrada(float):
+    """Lo cobrado por una imagen, que recuerda con cuantas adjuntas se hizo."""
+    referencias = 0
 
 
 #: Los modos de imagen de un video (`p6_assets.modo_de`).
 MODOS = ("ilustracion", "foto")
 
 
-def _mediana_de(cobradas):
+def _mediana_de(cobradas, referencias=None):
+    """La mediana de lo cobrado. Con `referencias` (las que lleva de media un
+    plano de ESTE video), la de una imagen con esas adjuntas: cada muestra se
+    lleva a ese numero antes de ordenar. Una sin ese dato no se mueve. Nunca
+    por debajo de la mediana sin ajustar: prometer de menos es lo que se arregla."""
+    if referencias:
+        ajustadas = [max(0.0, c + (float(referencias) - c.referencias) * USD_POR_REFERENCIA)
+                     if getattr(c, "referencias", 0) else c for c in cobradas]
+        return max(_mediana_de(ajustadas), _mediana_de(cobradas))
     ordenadas = sorted(cobradas)
-    return ordenadas[len(ordenadas) // 2]
+    return float(ordenadas[len(ordenadas) // 2])
 
 
 def dinero(n, decimales=2):
@@ -318,7 +345,7 @@ def dinero(n, decimales=2):
     return f"{float(n or 0):.{decimales}f} $".replace(".", ",")
 
 
-def precio_por_imagen(calidad, tamano=TAMANO, modo=None):
+def precio_por_imagen(calidad, tamano=TAMANO, modo=None, referencias=None):
     """LO QUE CUESTA UNA IMAGEN DE PLANO, con su procedencia. -> {usd, fuente, muestras}
 
     EL UNICO PRECIO DEL COTIZADOR (11-10-2026). Habia dos: el boton de generar
@@ -331,20 +358,25 @@ def precio_por_imagen(calidad, tamano=TAMANO, modo=None):
     se pide y ya hay bastantes--, tarifadas con el `usage` que devolvio OpenAI
     (asi lleva dentro las referencias adjuntas de TU estudio). Sin bastantes de
     ese modo, las de esa calidad en cualquier modo; sin bastantes de ninguna,
-    la cuenta de la tabla: imagen devuelta + la entrada medida."""
+    la cuenta de la tabla: imagen devuelta + la entrada medida.
+
+    `referencias`: cuantas imagenes adjuntas lleva de media un plano de este
+    video, si se sabe. Un video con dos personajes adjunta sus dos hojas en cada
+    plano, y cotizado con la mediana de los de sin gente prometio 0,28 $ y cobro
+    0,44 $ (prueba real del 23-12-2026)."""
     calidad = str(calidad or "low").lower()
     registradas = _imagenes_registradas()
     if modo in MODOS:
         cobradas = (registradas.get(f"{calidad}|{modo}") or [])[-200:]
         if len(cobradas) >= MUESTRAS_MINIMAS:
             nombre = "foto" if modo == "foto" else "ilustración"
-            return {"usd": round(_mediana_de(cobradas), 4), "muestras": len(cobradas),
+            return {"usd": round(_mediana_de(cobradas, referencias), 4), "muestras": len(cobradas),
                     "modo": modo,
                     "fuente": f"lo que te han cobrado: mediana de tus últimas "
                               f"{len(cobradas)} imágenes de plano en {nombre}"}
     cobradas = (registradas.get(calidad) or [])[-200:]
     if len(cobradas) >= MUESTRAS_MINIMAS:
-        return {"usd": round(_mediana_de(cobradas), 4), "muestras": len(cobradas),
+        return {"usd": round(_mediana_de(cobradas, referencias), 4), "muestras": len(cobradas),
                 "fuente": f"lo que te han cobrado: mediana de tus últimas "
                           f"{len(cobradas)} imágenes de plano"}
     tabla = coste_por_imagen(calidad, tamano)
@@ -352,8 +384,8 @@ def precio_por_imagen(calidad, tamano=TAMANO, modo=None):
             "fuente": "tabla de OpenAI + las referencias medidas (aún no hay bastantes imágenes tuyas)"}
 
 
-def usd_por_imagen(calidad, tamano=TAMANO, modo=None):
-    return precio_por_imagen(calidad, tamano, modo)["usd"]
+def usd_por_imagen(calidad, tamano=TAMANO, modo=None, referencias=None):
+    return precio_por_imagen(calidad, tamano, modo, referencias)["usd"]
 
 
 def tabla_de_costes(tamano=TAMANO):

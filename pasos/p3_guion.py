@@ -1886,8 +1886,8 @@ def _pedir(instruccion, opciones, trabajo, avisar, tramo, mensaje, prevision,
                 if mejor is None:
                     raise
                 return mejor[0], mejor[1], intento, list(motivos_mejor) + [
-                    f"el intento {intento} devolvio algo ilegible ({fallo}); se "
-                    f"entrega el intento {mejor[2]}"]
+                    f"la respuesta {intento} de Claude no se pudo leer ({fallo}): se ha "
+                    f"dejado la versión {mejor[2]}"]
             correcciones = [f"la respuesta anterior no se pudo leer ({fallo}). "
                             "Devuelve solo el objeto JSON pedido."]
             previo = None
@@ -1900,9 +1900,9 @@ def _pedir(instruccion, opciones, trabajo, avisar, tramo, mensaje, prevision,
             pendientes = list(motivos_mejor)
             if mejor[2] != intento:
                 pendientes.append(
-                    f"se entrega el intento {mejor[2]} y no el {intento}: el "
-                    f"ultimo volvio con mas problemas ({len(motivos)} frente a "
-                    f"{len(motivos_mejor)})")
+                    f"Claude lo escribió {intento} veces y se ha dejado la versión {mejor[2]}: "
+                    + ("la última tenía más cosas que corregir"
+                       if len(motivos) > len(motivos_mejor) else "la última no la mejoraba"))
             return mejor[0], mejor[1], intento, pendientes
         correcciones = motivos
         previo = datos

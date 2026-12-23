@@ -2567,6 +2567,25 @@ def _actualizar_quitando(ctx, paso_id, nuevos, quitar):
         return ctx.estado.set_params(paso_id, params)
 
 
+def _bloques_con_cambios(ctx, cambios):
+    """Las correcciones a mano del guion con SOLO los bloques tocados cambiados.
+
+    {bid: su entrada, o null para quitarla}. La pantalla mandaba el cajon
+    entero de lo que tenia leido, y con el video abierto en dos pestañas la
+    segunda borraba lo que habia guardado la primera (23-12-2026)."""
+    if not isinstance(cambios, dict) or any(
+            v is not None and not isinstance(v, dict) for v in cambios.values()):
+        raise ErrorApi(400, "'bloques_cambiados' lleva un objeto (o null) por bloque")
+    guardados = (ctx.estado.params("guion") or {}).get("bloques")
+    bloques = dict(guardados) if isinstance(guardados, dict) else {}
+    for bid, entrada in cambios.items():
+        if entrada is None:
+            bloques.pop(str(bid), None)
+        else:
+            bloques[str(bid)] = entrada
+    return bloques
+
+
 @app.put("/api/proyectos/{pid}/pasos/{paso}/params")
 def fijar_params(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     """Actualiza los parametros del paso; la obsolescencia cae en cascada sola."""
@@ -2596,6 +2615,11 @@ def fijar_params(pid: str, paso: str, cuerpo: dict = Body(default=None)):
     try:
         if reemplazar:
             cambiado = ctx.estado.set_params(paso_id, nuevos)
+        elif paso_id == "guion" and "bloques_cambiados" in datos:
+            # leer y escribir juntos: dos pestañas guardando a la vez no se pisan
+            with ctx.estado._lock:
+                bloques = _bloques_con_cambios(ctx, datos["bloques_cambiados"])
+                cambiado = _mezclar_params(ctx, paso_id, dict(nuevos, bloques=bloques), quitar)
         else:
             cambiado = _mezclar_params(ctx, paso_id, nuevos, quitar)
     except ValueError as fallo:
@@ -13698,6 +13722,14 @@ def surtir_efectos(pid: str, cuerpo: dict = Body(default=None)):
 
 # ------------------------------------------------------------------ ajustes
 
+def _usd_minuto_dictado():
+    """El de tarifas.json (`openai.usd_por_minuto_dictado`) o el de fabrica."""
+    propio = (COSTE.tarifas().get("openai") or {}).get("usd_por_minuto_dictado")
+    if isinstance(propio, (int, float)) and propio > 0:
+        return float(propio)
+    return PASOS_MODULOS.dictado.USD_POR_MINUTO if PASOS_MODULOS is not None else 0.003
+
+
 @app.get("/api/ajustes")
 def leer_ajustes():
     """Lo que hay puesto, y lo que cuesta cada calidad de imagen.
@@ -13710,6 +13742,8 @@ def leer_ajustes():
             "calidades": list(AJUSTES.CALIDADES),
             "costes": AJUSTES.tabla_de_costes(),
             "tamano": AJUSTES.TAMANO,
+            # lo que cuesta dictar un minuto, para decirlo sin una cifra a mano en la pantalla
+            "usd_minuto_dictado": _usd_minuto_dictado(),
             "zona": AJUSTES.zona_en_uso()}
 
 
@@ -15460,6 +15494,7 @@ def estado_asistente():
             # dictado del navegador, si lo tiene
             "dictado": (AJUSTES.leer().get("dictado") != "navegador"
                         and PASOS_MODULOS.dictado.disponible()),
+            "dictado_usd_minuto": _usd_minuto_dictado(),
             "dictado_modo": AJUSTES.leer().get("dictado") or "auto"}
 
 
@@ -23563,7 +23598,7 @@ def _proyecto_parrilla(cid, peticion):
 
 
 def _estilos_para_parrilla(peticion):
-    """[{id, nombre, cliente}] de los estilos que quien pregunta puede ver."""
+    """[{id, nombre, cliente, laminas}] de los estilos que quien pregunta puede ver."""
     cerrados = _cerrados(peticion)
     asignaciones = CLIENTES._leer(raiz_proyectos())
     try:
@@ -23575,7 +23610,11 @@ def _estilos_para_parrilla(peticion):
         cid = CLIENTES.cliente_de(raiz_proyectos(), f.get("id") or "", datos=asignaciones)
         if cerrados and cid in cerrados:
             continue
+        laminas = ((f.get("datos") or {}).get("estilo") or {}).get("referencias")
+        # cuantas laminas tiene: con menos de tres no se puede dibujar, y el
+        # dialogo del piloto lo dice antes de empezar
         salida.append({"id": f.get("id"), "nombre": f.get("nombre") or f.get("id"),
+                       "laminas": len(laminas) if isinstance(laminas, list) else 0,
                        "cliente": cid or _parrilla().SIN_PROYECTO})
     return salida
 
@@ -23805,11 +23844,34 @@ def parrilla_borrar_matriz(cid: str, mid: str, peticion: Request):
     return {"ok": True}
 
 
+def _guiones_repetidos(cid, texto):
+    """Los codigos (sin codigo, el titulo) de `texto` que YA estan en la
+    Parrilla de ese proyecto o que vienen dos veces en el propio texto."""
+    P = _parrilla()
+    clave = lambda g: str(g.get("codigo") or g.get("titulo") or "").strip().lower()  # noqa: E731
+    vistos = {clave(g) for m in _por_parrilla(P.listar, raiz_proyectos(), cid)["matrices"]
+              for g in m["guiones"]}
+    repetidos = []
+    for trozo in P.separar(str(texto or "")[:P.MAX_UNA_LLAMADA * 20]):
+        g = P.leer_guion(trozo)
+        if clave(g) and clave(g) in vistos:
+            repetidos.append(str(g.get("codigo") or g.get("titulo")).strip())
+        vistos.add(clave(g))
+    return repetidos
+
+
 @app.post("/api/parrilla/proyectos/{cid}/guiones", status_code=201)
 def parrilla_anadir_en_formato(cid: str, peticion: Request, cuerpo: dict = Body(default=None)):
-    """Sin Claude: {texto (ya en el formato), matriz?, nombre?} -> {matriz, guiones}"""
+    """Sin Claude: {texto (ya en el formato), matriz?, nombre?, avisar_repetidos?}
+    -> {matriz, guiones}. Con `avisar_repetidos`, si alguno ya esta en la
+    Parrilla no guarda nada: 409 con `repetidos` para que la pantalla pregunte."""
     cid = _proyecto_parrilla(cid, peticion)
     d = _cuerpo(cuerpo)
+    if d.get("avisar_repetidos"):
+        repetidos = _guiones_repetidos(cid, d.get("texto"))
+        if repetidos:
+            raise ErrorApi(409, "ya hay guiones con ese código en la Parrilla: "
+                                + ", ".join(repetidos[:8]), {"repetidos": repetidos})
     mid, gids = _por_parrilla(_parrilla().anadir_en_formato, raiz_proyectos(), cid,
                               str(d.get("matriz") or ""), d.get("texto"),
                               nombre=d.get("nombre") or "")
@@ -23959,10 +24021,21 @@ def parrilla_guion(cid: str, gid: str, peticion: Request):
 @app.put("/api/parrilla/proyectos/{cid}/guiones/{gid}")
 def parrilla_guardar_guion(cid: str, gid: str, peticion: Request,
                            cuerpo: dict = Body(default=None)):
-    """{texto?, uso?, formato?, duracion_s?, estado?} -> el guion."""
+    """{texto?, uso?, formato?, duracion_s?, estado?, texto_antes?} -> el guion.
+    `texto_antes` es el texto que la pantalla tenia leido: si el guardado ya no
+    es ese (otra pestaña, el chat), 409 y no se pisa nada (23-12-2026)."""
     cid = _proyecto_parrilla(cid, peticion)
-    return _con_estilo_del_guion(_por_parrilla(
-        _parrilla().guardar_guion, raiz_proyectos(), cid, gid, _cuerpo(cuerpo)), peticion)
+    P = _parrilla()
+    cambios = _cuerpo(cuerpo)
+    antes = cambios.pop("texto_antes", None)
+    with P._lock(P._cid(cid)):
+        if antes is not None and "texto" in cambios:
+            guardado = _por_parrilla(P.leer, raiz_proyectos(), cid, gid)["texto"]
+            if guardado not in (str(antes), str(cambios.get("texto") or "")):
+                raise ErrorApi(409, "el guion ha cambiado en otra pestaña desde que lo abriste",
+                               {"cambio_fuera": True})
+        guion = _por_parrilla(P.guardar_guion, raiz_proyectos(), cid, gid, cambios)
+    return _con_estilo_del_guion(guion, peticion)
 
 
 @app.delete("/api/parrilla/proyectos/{cid}/guiones/{gid}")
@@ -24756,6 +24829,13 @@ def _piloto_correr(raiz, vid):
             ctx.gestor.cancelar(trabajo_id)
         final = ctx.gestor.esperar(trabajo_id)
         ahora_ficha = P.leer(raiz, vid)
+        if final["estado"] in ("cancelado", "error"):
+            # LO GASTADO TAMBIEN AL PARARLO O AL FALLAR: la cadena solo lo apunta
+            # si acaba o se detiene sola, y la tarjeta decia 0 $ con imagenes pagadas
+            try:
+                P.cambiar(raiz, vid, coste_usd=round(_piloto_gastado(ctx), 3))
+            except Exception:                               # noqa: BLE001
+                pass                      # sin la cifra, el estado se apunta igual
         if final["estado"] == "cancelado":
             P.cambiar(raiz, vid, estado="cancelado", trabajo="", terminado=ahora(), saltar="",
                       cancelar=False, mensaje="lo has parado tú: «Reintentar» sigue donde iba")
@@ -25178,8 +25258,8 @@ def _piloto_decidir(ctx, raiz, vid, aj, forzar):
                                       f"{'imagen' if len(marcadas) == 1 else 'imágenes'}: {lista}",
                            "Imágenes", tipo="imagen_marcada")
     if resumen.get("sin_revisar"):
-        P.apuntar_revision(raiz, vid, f"{resumen['sin_revisar']} imágenes no se pudieron revisar "
-                                      "(Claude no contestó): míralas tú", "Imágenes", tipo="imagen_sin_revisar")
+        P.apuntar_revision(raiz, vid, f"{'1 imagen no se pudo' if resumen['sin_revisar'] == 1 else str(resumen['sin_revisar']) + ' imágenes no se pudieron'}"
+                                      " revisar (Claude no contestó): mírala tú", "Imágenes", tipo="imagen_sin_revisar")
     if ((plan.get("informe") or {}).get("guion_visual") or {}).get("descuadre"):
         # la voz ya no es la de las escenas: no se publica solo sin que alguien mire
         P.apuntar_revision(raiz, vid, "La voz no dice lo mismo que las escenas de la Parrilla: mira que "

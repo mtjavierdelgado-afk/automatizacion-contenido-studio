@@ -922,7 +922,7 @@ def partir(texto):
             if len(titulo) > C.MAX_TEXTO or any(len(v) > C.MAX_TEXTO for v in vinetas):
                 largos.append(len(salida))
             for k, grupo in enumerate(grupos):
-                t = {"titulo": titulo[:C.MAX_TEXTO - 8] + (" (sigue)" if k else "")}
+                t = {"titulo": titulo[:C.MAX_TEXTO - 8] + (" (sigue)" if k and titulo else "")}
                 t.update({f"v{i + 1}": v[:C.MAX_TEXTO] for i, v in enumerate(grupo)})
                 salida.append(("lista", t))
         elif _es_cifra(lineas[0]) and len(lineas) > 1:

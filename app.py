@@ -8896,10 +8896,18 @@ def _insertados_sin_aplicar(ctx, plan):
     puestos = {(i.get("texto"), int(i.get("n") or 0), int(i.get("palabra") or 0))
                for e in plan.get("escenas") or [] if isinstance(e.get("insertada"), dict)
                for i in [e["insertada"]]}
+    # una insertada que LUEGO SE QUITO ya se dibujo: su trozo de voz vive en el
+    # `absorbe` de su vecino. Sin contarla, el Estudio decia «no llego a
+    # dibujarse» y no dejaba insertar ninguna mas en todo el video (23-12-2026)
+    p6 = PASOS_MODULOS.p6_assets
+    absorbidos = {p6._texto_clave({"narracion": a.get("narracion")})
+                  for e in plan.get("escenas") or [] for a in e.get("absorbe") or []
+                  if isinstance(a, dict)}
     return [{"id": e["id"], "texto": e["texto"], "n": e["n"], "palabra": e["palabra"],
              "que": e.get("que") or ""}
             for e in _insertar_planos().leer(ctx.proyecto.raiz)
-            if (e["texto"], e["n"], e["palabra"]) not in puestos]
+            if (e["texto"], e["n"], e["palabra"]) not in puestos
+            and not any(a and e["texto"].endswith(" " + a) for a in absorbidos)]
 
 
 def _ficha_insertando(ctx):

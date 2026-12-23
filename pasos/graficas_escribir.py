@@ -103,21 +103,69 @@ def _solo_digitos(texto):
     return re.sub(r"\D", "", texto)
 
 
+#: LA CIFRA VALE CON SU UNIDAD (23-12-2026). Solo con los dígitos, una ficha que
+#: dice «50 familias» y «20 años de experiencia» daba por buenos «Ahorra 50%» y
+#: «Desde S/ 20». Y los plazos y las garantías («en 15 días», «2 años») son una
+#: promesa: cuentan aunque el número sea pequeño.
+_NUM = r"\d(?:[\d.,\s]*\d)?"
+_UNIDADES = (
+    ("moneda", re.compile(rf"(?:\bs/\.?|\bus\$|\$|€|\busd|\bpen)\s*{_NUM}"
+                          rf"|{_NUM}\s*(?:soles?|dólar(?:es)?|dolar(?:es)?|euros?|usd|€|\$)")),
+    ("%", re.compile(rf"{_NUM}\s*(?:%|por\s*ciento)")),
+    ("de cada", re.compile(r"\d+\s+de\s+(?:cada\s+)?\d+")),
+    ("2x1", re.compile(r"\b\d\s*x\s*\d\b(?!\s*(?:m|cm|mm|metros?)\b)")),
+    ("veces", re.compile(r"\d+\s*(?:x|veces)\b")),
+    ("día", re.compile(r"\d+\s*d[ií]as?\b")),
+    ("semana", re.compile(r"\d+\s*semanas?\b")),
+    ("mes", re.compile(r"\d+\s*mes(?:es)?\b")),
+    ("año", re.compile(r"\d+\s*años?\b")),
+    ("hora", re.compile(r"\d+\s*(?:h|hs|hrs?|horas?)\b")),
+    ("minuto", re.compile(r"\d+\s*(?:min|minutos?)\b")),
+)
+#: Una cifra sin unidad que en la fuente va detrás de «precio», «cuesta»…: es dinero.
+_PRECIO_SIN_MONEDA = re.compile(
+    rf"\b(?:precios?|cuestan?|vale|valen|tarifas?|costo|coste)\b[\s:]*(?:es|de|desde|a)?\s*({_NUM})")
+_CON_LETRAS = {p: str(n) for n, p in enumerate(
+    ("dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce"), 2)}
+_CON_LETRAS.update({"quince": "15", "veinte": "20", "treinta": "30", "cincuenta": "50", "cien": "100"})
+_RE_CON_LETRAS = re.compile(
+    r"\b(" + "|".join(_CON_LETRAS) + r")\b(?=\s+(?:de\s+cada|por\s*ciento|soles|d[oó]lares|"
+    r"d[ií]as|semanas|meses|años|horas|minutos|veces))")
+_RE_CADA_LETRAS = re.compile(r"(\d+\s+de\s+cada\s+)(" + "|".join(_CON_LETRAS) + r")\b")
+
+
+def _para_cifras(texto):
+    """`_plano`, con los números escritos con letras que llevan unidad en cifra
+    («nueve de cada diez» -> «9 de cada 10», «dos años» -> «2 años»)."""
+    texto = _RE_CON_LETRAS.sub(lambda m: _CON_LETRAS[m.group(1)], _plano(texto))
+    return _RE_CADA_LETRAS.sub(lambda m: m.group(1) + _CON_LETRAS[m.group(2)], texto)
+
+
+def _con_unidad(texto):
+    """[(la cifra tal cual, unidad o "", sus números)] de un texto ya plano."""
+    salida, quedan = [], texto
+    for unidad, regla in _UNIDADES:
+        for m in regla.finditer(quedan):
+            numeros = tuple(_solo_digitos(n) for n in re.findall(
+                r"\d+" if unidad in ("de cada", "2x1") else _NUM, m.group(0)))
+            salida.append((m.group(0).strip(), unidad, numeros))
+        # lo ya contado con su unidad no se vuelve a contar suelto
+        quedan = regla.sub(lambda m: "\x00" * len(m.group(0)), quedan)
+    for m in _RE_CIFRA.finditer(quedan):
+        salida.append((m.group(0).strip(), "", (_solo_digitos(m.group(0)),)))
+    return salida
+
+
 def cifras_que_no_estan(texto, fuente):
-    """Las cifras «de verdad» (moneda, %, «x de y», 3+ dígitos…) de `texto` que
-    no aparecen en `fuente` (el tema y la ficha). Se compara por sus dígitos
-    («S/ 1 299» casa con «S/1299» o «1.299 soles»)."""
-    fuente_p = _plano(fuente)
-    digitos_fuente = {_solo_digitos(m.group(0)) for m in re.finditer(r"\d[\d.,\s]*\d|\d", fuente_p)}
-    faltan = []
-    for m in _RE_CIFRA.finditer(_plano(texto)):
-        cifra = m.group(0).strip()
-        numeros = re.findall(r"\d[\d.,\s]*\d|\d", cifra)
-        # «8 de 10»: valen si los dos números están en la fuente
-        if numeros and all(_solo_digitos(n) in digitos_fuente for n in numeros):
-            continue
-        faltan.append(cifra)
-    return faltan
+    """Las cifras «de verdad» (moneda, %, plazos, «x de y», 3+ dígitos…) de
+    `texto` que no aparecen en `fuente` (el tema y la ficha) CON SU UNIDAD. Se
+    compara por sus dígitos («S/ 1 299» casa con «S/1299» o «1.299 soles»)."""
+    fuente_p = _para_cifras(fuente)
+    dadas = {(unidad, numeros) for _c, unidad, numeros in _con_unidad(fuente_p)}
+    dadas |= {("moneda", (_solo_digitos(m.group(1)),)) for m in _PRECIO_SIN_MONEDA.finditer(fuente_p)}
+    sueltas = {_solo_digitos(m.group(0)) for m in re.finditer(_NUM, fuente_p)}
+    return [cifra for cifra, unidad, numeros in _con_unidad(_para_cifras(texto))
+            if ((unidad, numeros) not in dadas if unidad else numeros[0] not in sueltas)]
 
 
 def _texto(valor, campo):

@@ -903,7 +903,11 @@ def _concatenar(clips, destino, audio, desfase, trabajo, musica=None,
             orden += ["-i", musica]
         if con_efectos:
             orden += ["-i", efectos]
-        if con_musica or con_efectos:
+        # LA VOZ SOLA TAMBIEN PASA POR EL NIVEL DE SALIDA (23-12-2026): sin
+        # musica ni efectos se muxeaba tal cual y ese video sonaba mucho mas
+        # bajo que los demas. Sin `duracion` no hay grafo que valga: se queda
+        # como estaba (solo la llaman asi las herramientas de medir).
+        if con_musica or con_efectos or float(duracion or 0) > 0:
             def mezcla(medida=None):
                 return sonido.filtro_de_mezcla(
                     con_musica, con_efectos, max(0.1, float(duracion)),

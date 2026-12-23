@@ -406,7 +406,10 @@ def _config_voz(proyecto, params):
             base[clave] = params[clave]
     if isinstance(params.get("voz"), dict):
         base.update(params["voz"])
-    return base
+    # el idioma, resuelto como en el paso de voz: sin esto un video en ingles
+    # sin idioma guardado se creia en español, su toma no se reconocia y se
+    # pagaba otra entera (23-12-2026). Solo se lee: en los params no se escribe
+    return p4_voz.params_con_idioma(proyecto, base)
 
 
 def _sellar_sin_cambios(proyecto, bloques, cfg, destino, avisa):

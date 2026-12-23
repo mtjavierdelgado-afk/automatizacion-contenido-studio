@@ -2888,7 +2888,7 @@ def ortografia_de_los_subtitulos(navegador, datos):
        f"aplicarlas no toca ni la voz ni las imágenes ({estados}; antes, voz {estado_voz})")
     ok(pg.esperar(".caja-aviso", "ANTES de tus últimos cambios", 15),
        "y el Vídeo dice que hay que volver a montarlo")
-    ok("No se dibuja ninguna imagen" in pg.p.locator(".caja-aviso").filter(
+    ok("con las imágenes que ya tienes: es gratis" in pg.p.locator(".caja-aviso").filter(
         has_text="ANTES de tus").first.inner_text(), "sin dibujar ninguna imagen")
     # se monta por la API (el botón depende de lo que hayan dejado otros escenarios)
     r, d = api.post(f"/api/proyectos/{pid}/generar", {"tanda": "render", "modo": "pendientes"})

@@ -23605,14 +23605,14 @@ function editorSubtitulos(modo, est, repintar) {
  * no una tabla de aquí: el montaje de los cortos y hasta cuántos segundos es
  * corto viven en un solo sitio. */
 const NIVELES_MOVIMIENTO = [
-  ['sobrio', 'Sobrio', 'Lo de siempre: un acercamiento lento, casi quieto.'],
+  ['sobrio', 'Sobrio', 'Un acercamiento lento, casi quieto. Con «Cambio cada pocos segundos», además se desliza a otra zona en las imágenes largas.'],
   ['vivo', 'Vivo', 'El zoom se nota, hay paneos y los planos largos cambian de encuadre a mitad.'],
   ['dinamico', 'Dinámico', 'Como vivo, más un golpe de zoom en la palabra clave y cortes secos entre planos.']];
 const ESTILOS_SUB_MONTAJE = [
   ['clasicos', 'Clásicos', 'Los de siempre: abajo, en su caja.'],
   ['redes', 'De redes', 'Grandes, de dos a cuatro palabras, con la palabra que se dice resaltada en el color del estilo.']];
 const INTERRUPTORES_MONTAJE = [
-  ['reencuadres', 'Cambio cada pocos segundos', 'Ninguna imagen se queda igual más de 4 segundos: la cámara va a un detalle, a otra zona o vuelve a abrir. Con la misma imagen, sin coste.'],
+  ['reencuadres', 'Cambio cada pocos segundos', 'Cuando una imagen dura mucho, cada 4 segundos como máximo (3 en Dinámico) la cámara va a un detalle, a otra zona o vuelve a abrir. Con la misma imagen, sin coste. Los mapas y los textos dibujados se ven enteros.'],
   ['gancho', 'Gancho del primer segundo', 'El primer plano entra con un zoom rápido y la primera frase sale grande en el centro.'],
   ['cifras', 'Cifras clave en pantalla', 'Cuando la voz dice una cifra con su unidad («ochenta y cuatro centímetros»), sale grande: «84 cm».'],
   ['barra', 'Barra de progreso', 'Una línea fina arriba que avanza con el vídeo.'],

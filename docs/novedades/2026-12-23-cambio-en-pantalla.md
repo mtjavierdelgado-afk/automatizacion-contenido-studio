@@ -1,13 +1,17 @@
-**Ninguna imagen quieta más de 4 segundos (23 de diciembre)**
+**La pantalla cambia cada pocos segundos (23 de diciembre)**
 - Cuando una frase es larga, su imagen ya no se queda igual todo ese rato: cada
-  pocos segundos la cámara va a un detalle, a otra zona o vuelve a abrir. En
-  «Dinámico», cada 3 segundos como mucho.
+  4 segundos como mucho, la cámara va a un detalle, a otra zona o vuelve a
+  abrir. En «Dinámico», cada 3 como mucho.
 - Es la misma imagen, así que no cuesta nada. El cambio cae en una pausa de la
   voz siempre que la hay.
 - Con el movimiento «Sobrio» la cámara se desliza de una zona a otra, sin
   cortes. En «Vivo» y «Dinámico» es un corte.
-- Un mapa, un gráfico o un diagrama se ven siempre enteros, para no cortar sus
-  textos. Una imagen que pusiste «Quieta» sigue quieta.
+- Un mapa, un gráfico o una imagen a la que se le pidió un texto se ven enteros:
+  solo se acercan y se alejan un poco, para no cortar las letras. Las cartelas y
+  las portadas de capítulo salen como siempre.
+- Una imagen que pusiste «Quieta» sigue quieta, y una con una flecha, un círculo,
+  un subrayado o una etiqueta puestos a mano no cambia de zona, para que sigan
+  señalando lo mismo.
 - Los vídeos nuevos ya nacen así. En uno que ya tienes: Vídeo → «Movimiento y
   efectos» → «Cambio cada pocos segundos», y montarlo otra vez (gratis).
 

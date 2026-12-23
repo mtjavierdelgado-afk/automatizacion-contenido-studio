@@ -28,6 +28,7 @@ sys.path.insert(0, RAIZ)
 sys.path.insert(0, os.path.join(RAIZ, "pasos"))
 
 import camara  # noqa: E402
+import elementos_video  # noqa: E402
 
 _ok = 0
 _fallos = []
@@ -168,15 +169,31 @@ def prueba_con_texto():
     print("\n5. una imagen con texto dibujado no se recorta")
     casos = {"un mapa o un gráfico": {"componente": "mapa_lima"},
              "la carta «diagrama»": {"carta": "diagrama"},
-             "una línea que pide un esquema": {"linea_gv": {"visual": "Esquema de las tres capas de luz"}},
-             "una línea que pide un rótulo": {"linea_gv": {"visual": "A labelled floor plan"}}}
+             "una línea que pide un rótulo": {"linea_gv": {"visual": "A labelled floor plan"}},
+             "una dirección que lo pide": {"direccion": "An infographic with labels"}}
+    corta, media = "Mira este mapa de Lima.", "Mira este mapa de Lima con sus tres distritos."
     for que, mas in casos.items():
-        for nivel in NIVELES:
-            tramos = camara.trayecto_de(escena_de(FRASE, **mas), 1, montaje(nivel))["tramos"]
-            ok(max(escala(c) for t in tramos for c in (t["ini"], t["fin"])) <= 1.06
-               and all(a["fin"] == b["ini"] for a, b in zip(tramos, tramos[1:])),
-               f"{que}, {nivel}: respira entera, sin cortes")
-    for texto in ("Sala con una lámpara de pie, sin texto ni letreros", "A cozy room, no text, no labels"):
+        peor, cortes, golpes = 1.0, 0, 0
+        for frase in (corta, media, FRASE):
+            for nivel in NIVELES:
+                for i in range(4):
+                    escena = escena_de(frase, **mas)
+                    tray = camara.trayecto_de(escena, i, montaje(nivel, gancho=True), gancho=True, cifras=[2])
+                    tramos = tray["tramos"]
+                    golpes += len(tray["golpes"])
+                    cortes += sum(a["fin"] != b["ini"] for a, b in zip(tramos, tramos[1:]))
+                    dura = escena["t_out"] - escena["t_in"]
+                    peor = max([peor] + [escala(camara.ventana_cruda_en(tray, dura * k / 40)) for k in range(41)])
+        ok(peor <= 1.061 and not cortes and not golpes,
+           f"{que}: corta o larga, en los tres niveles y con gancho, se ve entera (x{peor:.2f})")
+    for texto in ("Esquema de las tres capas de luz", "Pizarra con la palabra AHORRO escrita",
+                  "Plano de planta con medidas", "Captura de pantalla de la app", "Una señal que dice PARE",
+                  "Un post de Instagram que dice «50 %»", "Precios escritos en etiquetas",
+                  "Tabla de precios de tres sofás", "A wooden sign on the door"):
+        ok(camara.tiene_texto_dibujado({"linea_gv": {"visual": texto}}), f"«{texto}» lleva texto")
+    for texto in ("Sala con una lámpara de pie, sin texto ni letreros", "A cozy room, no text, no labels",
+                  "Una tabla de cortar sobre la mesa", "Suelo de tablas de madera clara",
+                  "Un primer plano de la lámpara", "Sala vacía, plano medio"):
         ok(not camara.tiene_texto_dibujado({"linea_gv": {"visual": texto}}), f"«{texto}» no lleva texto")
 
 
@@ -200,6 +217,18 @@ def prueba_lo_que_se_respeta():
         ok(all(abs(g["t"] - c) >= 0.3 for g in tray["golpes"] for c in cambios(tray)),
            f"dinamico/{i}: ningún golpe de zoom pegado a un corte")
         ok(not camara.trayecto_de(larga, i, montaje("vivo"))["golpes"], f"vivo/{i}: sin golpes")
+    peor = 1.0
+    for i in range(12):
+        for semilla in range(4):
+            tray = camara.trayecto_de(larga, i, montaje("dinamico"), semilla=semilla)
+            peor = max([peor] + [escala(camara.ventana_cruda_en(tray, 12.2 * k / 120)) for k in range(121)])
+    ok(peor <= 1.46, f"dinamico: contando los golpes, nunca se acerca más de x1,46 (x{peor:.2f})")
+    ok(elementos_video.senala([{"tipo": "flecha"}]) and elementos_video.senala([{"tipo": "circulo"}])
+       and not elementos_video.senala([{"tipo": "icono"}]) and not elementos_video.senala([]),
+       "una flecha o un círculo señalan; la cruz y el check de la «Marca:», no")
+    igual(camara.trayecto_de(larga, 1, camara.sin_reencuadres(montaje("vivo"))),
+          camara.trayecto_de(larga, 1, montaje("vivo", False)),
+          "y un plano con algo señalado se mueve como sin los reencuadres")
     ok(golpes, "y en dinámico sigue habiendo golpe en la palabra clave")
 
 

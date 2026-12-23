@@ -148,6 +148,16 @@ def de_plano_o_marca(params, uid, escena, vertical=False):
     return de_marca(escena, vertical)
 
 
+#: Los que senalan un sitio de la imagen. Van en coordenadas de la pantalla: si
+#: la camara se va a otra zona, acaban senalando otra cosa.
+TIPOS_QUE_SENALAN = ("flecha", "circulo", "subrayado", "etiqueta")
+
+
+def senala(elementos):
+    """Si alguno de estos elementos apunta a un sitio de la imagen."""
+    return any(isinstance(e, dict) and e.get("tipo") in TIPOS_QUE_SENALAN for e in elementos or [])
+
+
 def momento(el, escena, duracion):
     """(desde, hasta) en segundos dentro del plano."""
     t_in = float(escena.get("t_in") or 0.0)

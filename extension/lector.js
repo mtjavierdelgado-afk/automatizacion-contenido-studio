@@ -267,19 +267,26 @@
           while (c && c !== document.documentElement && !c.querySelector(CUENTAS)) c = c.parentElement;
           caja = c && c !== document.documentElement && !c.closest('[data-e2e="anchoring-chrome-host"]') && deEste(c) ? c : null;
         }
+        /* la página de UN vídeo con el reproductor nuevo (medido el 23-12): sus cifras también van en la
+           capa. Vale solo si la capa es de ESTE vídeo: la misma descripción ENTERA que dan las etiquetas
+           de la página (con «Parte 1» y «Parte 2» no basta el principio), su mismo autor y ningún enlace
+           a otro vídeo. Si algo no cuadra, sus cifras no se cogen */
+        const capaDelVideo = document.querySelectorAll('[data-e2e="anchoring-chrome-host"]');
+        if (!caja && ogVale && descripcion && capaDelVideo.length === 1 && seVe(capaDelVideo[0])) {
+          const capa = capaDelVideo[0];
+          const suya = limpio(textoEn(capa, '[data-e2e="video-desc"]')), cortada = descripcion.replace(/\s*(…|\.\.\.)$/, '');
+          const arroba = ((location.pathname.match(/^\/(@[^/]+)/) || [])[1] || '').toLowerCase();
+          const autores = [...capa.querySelectorAll('a[href]')]
+            .map(a => ((a.getAttribute('href') || '').replace(/^https?:\/\/[^/]+/, '').match(/^\/(@[^/?#]+)\/?$/) || [])[1]).filter(Boolean);
+          const mismoTexto = suya === descripcion || (cortada !== descripcion && cortada.length > 40 && suya.startsWith(cortada));
+          if (mismoTexto && arroba && autores.some(x => x.toLowerCase() === arroba) && deEste(capa)
+            && capa.querySelector(CUENTAS)) caja = capa;
+        }
       }
       /* el reproductor nuevo (medido el 12-11 en el inicio): UNA sola capa con las cifras y la
          descripción del vídeo que suena, aparte de la lista de vídeos */
       const capas = document.querySelectorAll('[data-e2e="anchoring-chrome-host"]');
       if (!caja && esMuro && capas.length === 1 && seVe(capas[0]) && capas[0].querySelector(CUENTAS)) caja = capas[0];
-      if (!caja && idVideo && ogVale && capas.length === 1 && seVe(capas[0])) {
-        /* la página de UN vídeo con el reproductor nuevo (medido el 23-12): sus cifras también van en
-           esa capa. Vale solo si la descripción de la capa es la que las etiquetas de la página dan de
-           este vídeo: así la capa del inicio, con otro vídeo detrás, no presta las suyas */
-        const llano = t => limpio(t).toLowerCase().slice(0, 40);
-        const suya = llano(textoEn(capas[0], '[data-e2e="video-desc"]'));
-        if (suya.length > 7 && llano(descripcion).startsWith(suya) && capas[0].querySelector(CUENTAS)) caja = capas[0];
-      }
       if (!caja && esMuro) {
         /* «Para ti» de antes: la barra no cambia; vale el vídeo que se ve, y su enlace si lo trae */
         caja = cajaDelVideoQueSeVe(CUENTAS);

@@ -620,11 +620,14 @@ redibujarla con el texto dentro, y se paga al aplicarla.
     el tamaño.
   - **Movimiento y efectos**: el movimiento de cámara, el estilo de los
     subtítulos, el gancho, las cifras, la barra de progreso y las transiciones.
-    **Cambio cada pocos segundos** hace que ninguna imagen se quede igual más
-    de 4 segundos (3 en «Dinámico»): la cámara va a un detalle, a otra zona o
-    vuelve a abrir, con la misma imagen y sin coste. En «Sobrio» se desliza; en
-    los otros dos, corta. Los mapas, gráficos y diagramas se ven siempre
-    enteros, y una imagen «Quieta» sigue quieta. Los vídeos nuevos lo traen
+    **Cambio cada pocos segundos**: cuando una imagen dura mucho, cada 4
+    segundos como mucho (3 en «Dinámico») la cámara va a un detalle, a otra
+    zona o vuelve a abrir, con la misma imagen y sin coste. En «Sobrio» se
+    desliza; en los otros dos, corta. Los mapas, los gráficos y las imágenes a
+    las que se les pidió un texto se ven enteros. Una imagen «Quieta» sigue
+    quieta, y una con una flecha, un círculo, un subrayado o una etiqueta puestos
+    a mano no cambia de zona. Las cartelas y las portadas de capítulo salen como
+    siempre. Los vídeos nuevos lo traen
     encendido; en uno ya hecho se enciende aquí.
 - **Notas del vídeo**: pausa donde algo no encaje, **✎ Comentar este momento**
   y escribe. **Aplicar N notas** (barra) aplica lo más barato que resuelva cada

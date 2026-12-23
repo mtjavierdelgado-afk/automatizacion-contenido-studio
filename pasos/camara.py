@@ -92,7 +92,12 @@ AJUSTES_REENCUADRES = {
 
 #: En una imagen con texto dibujado (un mapa, un grafico, un diagrama) acercarse a
 #: un detalle cortaria sus rotulos: solo respira un poco, entera siempre.
-DETALLE_CON_TEXTO = 0.05
+#: Tampoco lleva golpe de zoom ni la entrada cercana del gancho.
+DETALLE_CON_TEXTO = 0.06
+
+#: Los golpes de zoom (dinamico) solo caen en un encuadre mas abierto que esto:
+#: encima de un detalle, la imagen se acercaria tanto que perderia nitidez.
+ESCALA_MAX_CON_GOLPE = 1.2
 
 #: Los dos estilos de subtitulo. «clasicos» son los de siempre.
 SUBTITULOS = ("clasicos", "redes")
@@ -653,11 +658,18 @@ def _cortes_interiores(palabras, duracion, tope, minimo):
     return cortes[::-1]
 
 
-_TEXTO_EN_LA_LINEA = re.compile(
+_TEXTO_EN_LA_IMAGEN = re.compile(
     r"\b(?:mapas?|infograf[ií]as?|diagramas?|gr[aá]fic[oa]s?|esquemas?|r[oó]tulos?|"
-    r"letreros?|carteles?|tablas?|cotas?|textos?|maps?|infographics?|diagrams?|charts?|"
-    r"labels?|labell?ed|captions?|text)\b", re.I)
-_ROTULOS = r"(?:textos?|r[oó]tulos?|letreros?|carteles?|text|labels?|captions?)"
+    r"letreros?|carteles?|pizarras?|se[nñ]al(?:es)?|etiquetas?|cotas?|medidas|textos?|"
+    r"palabras?|escrit[oa]s?|frases?|que\s+(?:dice|pone)|"
+    r"tablas?\s+(?:de\s+(?:datos|precios|medidas|horarios)|comparativas?|con)|"
+    r"planos?\s+(?:de\s+(?:planta|la\s+casa|obra)|arquitect[oó]nicos?|acotados?)|"
+    r"capturas?(?:\s+de\s+pantalla)?|post\s+de|"
+    r"maps?|infographics?|diagrams?|charts?|labels?|labell?ed|captions?|text|"
+    r"signs?|written|words?|reads|screenshots?|whiteboards?|blackboards?|floor\s+plans?|"
+    r"blueprints?)\b|[«“\"][^»”\"]*\w[^»”\"]*[»”\"]", re.I)
+_ROTULOS = (r"(?:textos?|r[oó]tulos?|letreros?|carteles?|etiquetas?|palabras?|text|labels?|"
+            r"captions?|words?|signs?)")
 _SIN_TEXTO = re.compile(
     r"\b(?:sin|ning[uú]n|no|without)\s+(?:\w+\s+){0,2}?" + _ROTULOS
     + r"(?:\s*(?:,|\b(?:ni|nor|or|y|and|o)\b)\s*(?:no\s+|sin\s+)?" + _ROTULOS + r")*\b", re.I)
@@ -665,12 +677,29 @@ _SIN_TEXTO = re.compile(
 
 def tiene_texto_dibujado(escena):
     """Si la imagen lleva rotulos dentro que un detalle cortaria: un mapa o un
-    grafico, la carta «diagrama», o una linea del guion que lo pide."""
+    grafico, la carta «diagrama», o lo que se pidio dibujar (la linea del guion o
+    la direccion del plano) nombra un texto. Ante la duda se ve entera: perder un
+    acercamiento no se nota, un texto cortado si.
+
+    El `prompt` NO se mira: todos llevan clausulas sobre el texto, y la frase
+    narrada, sin que haya ninguno en la imagen."""
     escena = escena or {}
     if escena.get("componente") or escena.get("carta") == "diagrama":
         return True
-    linea = str((escena.get("linea_gv") or {}).get("visual") or "")
-    return bool(_TEXTO_EN_LA_LINEA.search(_SIN_TEXTO.sub(" ", linea)))
+    pedido = " ".join(str(x or "") for x in ((escena.get("linea_gv") or {}).get("visual"),
+                                             escena.get("direccion")))
+    return bool(_TEXTO_EN_LA_IMAGEN.search(_SIN_TEXTO.sub(" ", pedido)))
+
+
+def _tramos_enteros(cortes, duracion, giro):
+    """La camara de una imagen con texto: se acerca y se aleja muy poco, sin parar
+    y sin ningun corte, siempre con la imagen entera a la vista."""
+    lejos, cerca = _caja((0.5, 0.5), 1.0), _caja((0.5, 0.5), 1.0 + DETALLE_CON_TEXTO)
+    bordes = [0.0] + list(cortes) + [duracion]
+    return [{"t0": round(t0, 3), "t1": round(t1, 3), "curva": "suave",
+             "ini": list(lejos if (giro + k) % 2 == 0 else cerca),
+             "fin": list(cerca if (giro + k) % 2 == 0 else lejos)}
+            for k, (t0, t1) in enumerate(zip(bordes, bordes[1:]))]
 
 
 def _tramos_reencuadrados(escena, indice, semilla, nivel, duracion, cortes, base):
@@ -681,19 +710,14 @@ def _tramos_reencuadrados(escena, indice, semilla, nivel, duracion, cortes, base
     el; sin el, pasean por `_CENTROS`.
     """
     ajustes = AJUSTES_REENCUADRES[nivel]
-    con_texto = tiene_texto_dibujado(escena)
-    zoom = 0.0 if con_texto else float(ajustes["zoom"])
-    detalle = DETALLE_CON_TEXTO if con_texto else float(ajustes["detalle"])
-    # en un grafico la camara viaja siempre: un corte del 5 % parece un fallo
-    viaje = float(AJUSTES_REENCUADRES["sobrio"]["viaje"] if con_texto else ajustes["viaje"])
+    zoom, detalle = float(ajustes["zoom"]), float(ajustes["detalle"])
+    viaje = float(ajustes["viaje"])
     giro = int(indice) + int(semilla or 0)
     propio = (base or {}).get("centro")
     anclado = (propio and (base or {}).get("origen_centro") not in (None, "por_defecto")
                and len(propio) == 2 and all(es_finito(v) for v in propio))
 
     def centro_de(k):
-        if con_texto:
-            return (0.5, 0.5)
         if anclado:
             dx, dy = ((0.0, 0.0), (0.05, -0.03), (0.0, 0.0), (-0.05, 0.03))[k % 4]
             return (float(propio[0]) + dx, float(propio[1]) + dy)
@@ -747,6 +771,20 @@ def _con_entrada(tramos):
              dict(primero, t0=round(entrada, 3))] + list(tramos[1:]))
 
 
+def _escala_en(tramos, t):
+    """La mayor escala del tramo que suena en ese instante."""
+    for tramo in tramos:
+        if tramo["t0"] <= t < tramo["t1"]:
+            return 1.0 / max(1e-6, min(tramo["ini"][2], tramo["fin"][2]))
+    return 1.0
+
+
+def sin_reencuadres(montaje):
+    """El mismo montaje sin los reencuadres: para un plano que lleva algo
+    senalado a mano (ver `elementos_video.senala`)."""
+    return dict(montaje, reencuadres=False)
+
+
 def trayecto_de(escena, indice, montaje, semilla=0, cifras=None, gancho=False,
                 base=None):
     """El trayecto de camara de un plano, o None si va el movimiento de siempre.
@@ -783,6 +821,10 @@ def trayecto_de(escena, indice, montaje, semilla=0, cifras=None, gancho=False,
         regla = AJUSTES_REENCUADRES[nivel]
         cortes = _cortes_interiores(_palabras_con_tiempo(escena), duracion,
                                     float(regla["tope"]), float(regla["minimo"]))
+        if tiene_texto_dibujado(escena):
+            # entera siempre, dure lo que dure: ni detalles, ni golpe, ni gancho
+            return {"tramos": _tramos_enteros(cortes, duracion, int(indice) + int(semilla or 0)),
+                    "golpes": []}
         if cortes:
             muchos = _tramos_reencuadrados(escena, indice, semilla, nivel, duracion,
                                            cortes, base)
@@ -858,10 +900,19 @@ def trayecto_de(escena, indice, montaje, semilla=0, cifras=None, gancho=False,
 
     golpes = []
     if ajustes["golpe"] and palabras:
-        cuando = _palabra_clave(palabras, cifras or ())
         fronteras = [float(t["t0"]) for t in tramos[1:]]
-        if (cuando is not None and 0.35 <= cuando <= duracion - 0.5
-                and all(abs(cuando - f) >= 0.35 for f in fronteras)):
+
+        def cabe(t):
+            return (t is not None and 0.35 <= t <= duracion - 0.5
+                    and all(abs(t - f) >= 0.35 for f in fronteras)
+                    and not (muchos and _escala_en(tramos, t) > ESCALA_MAX_CON_GOLPE))
+
+        cuando = _palabra_clave(palabras, cifras or ())
+        if muchos and not cabe(cuando):
+            # con varios encuadres la palabra clave puede caer en un detalle: el
+            # golpe va en la mejor de las que caen en uno abierto
+            cuando = _palabra_clave([x for x in palabras if cabe(x[1])])
+        if cabe(cuando):
             golpes.append({"t": round(max(0.0, cuando - 0.03), 3), "escala": 1.08,
                            "sube": 0.08, "baja": 0.7})
     return {"tramos": tramos, "golpes": golpes}

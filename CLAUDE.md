@@ -92,15 +92,17 @@ cambies a ciegas: dilo en tu conversación para que el dueño lo coordine.
 
 | Rama abierta | Ficheros reservados | Desde |
 |---|---|---|
-| `youtube-madrugada` | **Los Shorts programados ya no dependen del cupo de YouTube de la tarde** (23-12): suben de madrugada, en privado, y YouTube los publica a su hora. Sale de `graves-22dic`, ya con `main` dentro. El dueño dio su OK para cargarla en el servidor y probarla con un Short programado, tras su instantánea; aún NO está cargada. **Propios:** `pasos/youtube_cupo.py`, `pasos/prueba_youtube_cupo.py`, `docs/novedades/2026-12-23-youtube-madrugada.md` (nuevos). **Por zonas:** `pasos/publicar.py` (`_subir_lote`, `_refrescar`, `cancelar` y los lotes de lo programado; `medios-22dic` también la tocó y ya está unida: esta une main antes); `motores/publicar_uploadpost/cliente.py` (motivo del fallo); `pasos/prueba_publicar.py`; `pruebas.sh`/`pruebas.ps1` (una línea) | 23-12-2026 |
+| `youtube-madrugada` | **Los Shorts programados ya no dependen del cupo de YouTube de la tarde** (23-12): suben de madrugada, en privado, y YouTube los publica a su hora. Sale de `graves-22dic`, ya con `main` dentro. El dueño dio su OK para cargarla en el servidor y probarla con un Short programado, tras su instantánea; **CARGADA en el servidor desde el 23-12 (3:28 a. m. de Lima)**, falta la prueba real. **Propios:** `pasos/youtube_cupo.py`, `pasos/prueba_youtube_cupo.py`, `docs/novedades/2026-12-23-youtube-madrugada.md` (nuevos). **Por zonas:** `pasos/publicar.py` (`_subir_lote`, `_refrescar`, `cancelar` y los lotes de lo programado; `medios-22dic` también la tocó y ya está unida: esta une main antes); `motores/publicar_uploadpost/cliente.py` (motivo del fallo); `pasos/prueba_publicar.py`; `pruebas.sh`/`pruebas.ps1` (una línea) | 23-12-2026 |
 | `cambio-en-pantalla` | **Que algo cambie en pantalla cada pocos segundos** (23-12, pedido del dueño): con `montaje.reencuadres`, una imagen larga se parte en encuadres de 4 s como mucho (2,8 en dinámico), con la misma imagen y sin coste. Solo nace en vídeos NUEVOS; sin la clave, el trayecto sale idéntico. Sale de `medios-22dic` (ya unida). Árbitro en LISTA. **Propios:** `pasos/prueba_cambio_en_pantalla.py`, `pruebas/recorrido/cambio_en_pantalla.py`, `docs/novedades/2026-12-23-cambio-en-pantalla.md` (nuevos). **Por zonas:** `pasos/camara.py`; `pasos/p7_callouts.py` (solo la llamada a `trayecto_de`); `pasos/elementos_video.py` (`senala`); `app.py` (`_montaje_al_crear`, `GET /api/montaje`); `web/app.js` (`INTERRUPTORES_MONTAJE`, `montajeAutomatico`); `extension/lector.js` y su manifest (1.4.1, las cifras de TikTok); `docs/MANUAL.md`; `pruebas.sh`/`pruebas.ps1` (una línea) | 23-12-2026 |
 
 Quien abre una rama la apunta aquí (en `main`, regla 8); quien la une a `main`,
 la quita.
 
-**El servidor corre `main`** desde el 22-12-2026 (noche), y desde el 23-12 con
-`medios-22dic` dentro: `asvs
-actualizar` a secas es lo normal. Quien pruebe su rama en el servidor hace antes
+**El servidor corre `youtube-madrugada`** (= `main` hasta db34fd6 más esa rama)
+desde el 23-12-2026, con el OK del dueño, hasta probarla con un Short programado.
+`asvs actualizar` a secas la QUITA (y un Short ya programado con ella se queda sin
+quien lo siga): si necesitas cargar `main` u otra rama, une antes
+`origin/youtube-madrugada` y avisa en tu hilo. Quien pruebe su rama en el servidor hace antes
 `git merge origin/main` y avisa en su hilo: una rama sin «Sin personas» (que
 llegó con `cierre-studio`) repagaría todas las imágenes de un vídeo sin personas.
 

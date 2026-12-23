@@ -117,6 +117,8 @@ def con_una_vieja_se_dibuja_solo_la_que_falta(navegador, datos):
         coste = _plan(api, pid)["coste"]
         ok((coste["faltan"], coste["imagenes_por_generar"], coste["viejas"]["imagenes"]) == (1, 1, 1),
            f"una falta y otra es vieja, por separado ({coste['faltan']}, {coste['viejas']['imagenes']})")
+        # reabrirlo justo después de haber pedido su plan: se vuelve a pedir (23-12)
+        pg.js(f"for (const t of ['render', 'video']) PLANES_LIGHT.ultima['{pid}:' + t] = Date.now() + 60000;")
         pg.js(f"await abrirVideoLight('{pid}');")
         ir_al_paso(pg, "Imágenes")
         ok(pg.esperar(".barra-accion button", "Dibujar la imagen que falta", 20), "Imágenes ofrece dibujar solo la que falta")

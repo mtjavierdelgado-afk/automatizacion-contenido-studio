@@ -8458,6 +8458,12 @@ async function cargarVideoLight(pid) {
     v.fichas = {};
     for (const ficha of (proyecto.pasos || [])) v.fichas[ficha.id] = ficha;
     alDiaConElMontaje(pid);
+    /* EL PLAN SE PIDE DE NUEVO al releer: con el freno de 3 s, reabrir un vídeo
+       enseguida dejaba sus botones con el precio de antes, o sin él, hasta el
+       siguiente repintado (23-12-2026). */
+    for (const clave of Object.keys(PLANES_LIGHT.ultima)) {
+      if (clave.startsWith(`${pid}:`)) delete PLANES_LIGHT.ultima[clave];
+    }
     // los bloques se vuelven a leer: lo de «cómo estaban al empezar» ya no vale
     _bloquesAlEditarLight = {};
     // la copia del encargo se rehace de los params que acaban de llegar: lo

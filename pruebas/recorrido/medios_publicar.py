@@ -305,3 +305,71 @@ def medios_graficas(navegador, datos):
     finally:
         pg.p.unroute_all(behavior="ignoreErrors")
         pg.cerrar()
+
+
+@escenario
+def medios_doble_clic_y_guia(navegador, datos):
+    """E23b y E24b: un doble clic no guarda ni pregunta dos veces. E25b: la
+    clave pegada en la guía no se pierde al pulsar «Siguiente»."""
+    pg = Pagina(navegador, datos, nombre="medios: doble clic")
+    pedidas = []
+    try:
+        def nota(r):
+            if r.request.method != "POST":
+                return r.continue_()
+            pedidas.append("nota")
+            time.sleep(0.5)
+            r.continue_()
+        pg.p.route("**/api/sistema/notas*", nota)
+        pg.js("conmutarConfig(true);")
+        ok(pg.esperar(".nota-nueva textarea", segundos=15), "las notas de Configuración")
+        pg.p.locator(".nota-nueva textarea").first.fill("Nota de los medios")
+        pg.p.evaluate("""() => { const b = [...document.querySelectorAll('.nota-nueva button')].pop(); b.click(); b.click(); }""")
+        pg.p.wait_for_timeout(2000)
+        ok(pedidas == ["nota"], f"doble clic en «Añadir»: UNA nota ({len(pedidas)})")
+        pg.js("conmutarConfig(false);")
+
+        # la guía: «Siguiente» guarda la clave pegada antes de pasar
+        guardadas = []
+        pg.p.route("**/api/claves*", lambda r: (guardadas.append(r.request.post_data or ""),
+                                                      r.fulfill(status=400, json={"error": "clave de prueba"}))
+                   if r.request.method in ("PUT", "POST") else r.continue_())
+        pg.js("abrirInicio(0);")
+        for _ in range(8):
+            if pg.visible("#inicio .fila-clave input[type=password]"):
+                break
+            pg.p.locator("#inicio button.primario").last.click()
+            pg.p.wait_for_timeout(500)
+        campo = pg.p.locator("#inicio .fila-clave input[type=password]").first
+        campo.fill("clave-de-mentira-0001")
+        paso = pg.p.evaluate("() => INICIO.paso")
+        pg.p.locator("#inicio button.primario").last.click()
+        pg.p.wait_for_timeout(1500)
+        ok(any("clave-de-mentira-0001" in g for g in guardadas), "«Siguiente» guarda la clave pegada")
+        ok(pg.p.evaluate("() => INICIO.paso") == paso, "y si no vale, no pasa de tarjeta")
+        ok(pg.p.locator("#inicio .fila-clave input[type=password]").first.input_value() == "clave-de-mentira-0001",
+           "ni la borra")
+    finally:
+        pg.p.unroute_all(behavior="ignoreErrors")
+        pg.cerrar()
+
+
+@escenario
+def medios_asistente_doble_clic(navegador, datos):
+    """E24b: dos pulsaciones en la primera pregunta abren UNA charla (la segunda gastaba cupo)."""
+    pg = Pagina(navegador, datos, nombre="medios: asistente")
+    try:
+        pg.p.locator("#burbuja-asistente").click()
+        pg.p.wait_for_timeout(1500)
+        n = pg.p.evaluate("""async () => {
+          const real = window.pedir; const vistas = [];
+          const f = window.fetch; window.fetch = (u, o) => { if (o && o.method === 'POST' && /asistente/.test(String(u))) {
+              vistas.push(String(u)); return new Promise(r => setTimeout(() => r(new Response('{"error":"prueba"}', { status: 400,
+                headers: { 'content-type': 'application/json' } })), 400)); } return f(u, o); };
+          const t = document.querySelector('#asistente-texto'), b = document.querySelector('#btn-enviar-asistente');
+          t.value = '¿Qué me falta?'; t.dispatchEvent(new Event('input', { bubbles: true })); b.disabled = false;
+          b.click(); t.value = '¿Qué me falta?'; b.disabled = false; b.click();
+          await new Promise(r => setTimeout(r, 1200)); window.fetch = f; return vistas; }""")
+        ok(len(n) == 1, f"dos pulsaciones, UNA petición ({n})")
+    finally:
+        pg.cerrar()

@@ -27094,7 +27094,7 @@ function plural(n, uno, varios) { return `${n} ${n === 1 ? uno : varios}`; }
 function tarjetaInicioSaludo() {
   const c = PUB.cola || {};
   const salen = programadosDeLaSemana().length;
-  const listos = (c.listos || []).length;
+  const listos = (c.listos || []).filter(quedaPorPublicar).length;
   const necesitan = (c.esperan_ok || []).length + (c.fallidos || []).length;
   const nombre = INI.usuario ? `, ${INI.usuario}` : '';
   return h('div', { clase: 'saludo-inicio' },
@@ -27128,7 +27128,7 @@ function tarjetaInicioCifras() {
       prog.length ? `el próximo, ${cuandoLegible(prog[0].cuando)}` : 'esta semana'),
     cifra('Vistas 7 días', INI.vistas7 ? numeroCorto(vistas) : '…',
       INI.vistas7 ? (INI.vistas7.length ? `${plural(INI.vistas7.length, 'publicación', 'publicaciones')} con cifras` : 'sin cifras todavía') : ''),
-    cifra('Para publicar', PUB.cola ? String((c.listos || []).length) : '…',
+    cifra('Para publicar', PUB.cola ? String((c.listos || []).filter(quedaPorPublicar).length) : '…',
       (c.listos || [])[0] ? recortar(c.listos[0].nombre || c.listos[0].pid, 40) : 'nada pendiente'));
 }
 

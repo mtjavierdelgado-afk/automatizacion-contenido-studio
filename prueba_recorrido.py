@@ -5440,9 +5440,9 @@ def publicar_lo_que_se_mando(navegador, datos):
     pg.p.locator(f"{propio} > summary").first.click()
     pg.p.wait_for_timeout(500)
     texto = pg.p.locator(propio).first.inner_text()
-    ok("instagram_title" in texto and "Tercera parte." in texto and "#fiestaslima" in texto,
+    ok("Texto (" in texto and "instagram_title" not in texto and "Tercera parte." in texto and "#fiestaslima" in texto,
        "con el texto entero que se mandó a Instagram (y sus hashtags)")
-    ok("title (" in texto and texto.count("Tercera parte.") >= 2,
+    ok("Título general (" in texto and texto.count("Tercera parte.") >= 2,
        "y el «title» común también lleva el texto entero, no solo la primera línea")
     pg.p.wait_for_timeout(5000)
     ok(pg.visible(f"{propio} pre", "Tercera parte."), "y se queda abierto aunque la ficha se repinte")

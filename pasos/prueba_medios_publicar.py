@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.join(RAIZ, "pasos"))
 
 import ajustes as AJ  # noqa: E402
 import aprobacion as APR  # noqa: E402
+import graficas_carrusel as GC  # noqa: E402
 import publicar as P  # noqa: E402
 import publicar_redes as PR  # noqa: E402
 import vidiq as VQ  # noqa: E402
@@ -287,10 +288,29 @@ def prueba_sueltos():
                f"el error del revisor dice el nombre de la pantalla: {fallo}")
 
 
+def prueba_numero_del_punto():
+    print("\n[E19b] cada lámina «Punto» lleva su número")
+    def doc(*numeros):
+        return {"laminas": [{"tipo": "portada", "capas": []}] + [
+            {"tipo": "punto", "capas": [{"rol": "numero", "txt": n}]} for n in numeros]}
+
+    def numeros(d):
+        return [lam["capas"][0]["txt"] for lam in d["laminas"][1:]]
+    d = doc("01", "02", "01")
+    GC._numerar_punto(d, 3)
+    igual(numeros(d), ["01", "02", "03"], "una al final lleva el siguiente (salía «01»)")
+    d = doc("01", "01", "02")
+    GC._numerar_punto(d, 2)
+    igual(numeros(d), ["01", "02", "03"], "una en medio corre las de detrás")
+    d = doc("01", "01", "A")
+    GC._numerar_punto(d, 2)
+    igual(numeros(d), ["01", "02", "A"], "y un número escrito a mano se queda")
+
+
 def main():
     print("PUBLICAR Y SEGURIDAD: LOS MEDIOS Y LEVES DEL 22-12-2026")
     for prueba in (prueba_ficha_danada, prueba_a_mano_mientras_escribe, prueba_reintentar,
-                   prueba_pendiente_dos_veces, prueba_limites, prueba_refrescar, prueba_sueltos):
+                   prueba_pendiente_dos_veces, prueba_limites, prueba_refrescar, prueba_sueltos, prueba_numero_del_punto):
         try:
             prueba()
         except Exception:                                    # noqa: BLE001

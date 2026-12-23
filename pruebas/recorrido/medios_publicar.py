@@ -247,3 +247,61 @@ def medios_movil_del_piloto(navegador, datos):
     finally:
         pg.p.unroute_all(behavior="ignoreErrors")
         pg.cerrar()
+
+
+@escenario
+def medios_graficas(navegador, datos):
+    """E17b, E18b, E20b y el dibujo de «Carrusel» en «+ Crear» del móvil."""
+    api = datos["api"]
+    _r, d = api.post("/api/clientes", {"nombre": "Cliente de los medios"})
+    cid = d.get("id") or (d.get("cliente") or {}).get("id")
+    pg = Pagina(navegador, datos, ancho=1300, alto=760, nombre="medios: gráficas")
+    try:
+        pg.js(f"elegirCliente({json.dumps(cid)});")
+        ok(pg.esperar(".seccion-graficas .crear-en-graficas", segundos=20), "las gráficas del proyecto")
+
+        # E20b: un lote que no vale vuelve con lo pegado
+        pg.p.evaluate(f"() => {{ carruselesEnLoteGraficas({json.dumps(cid)}); }}")
+        ok(pg.esperar(".capa-dialogo textarea", segundos=10), "el diálogo del lote")
+        pegado = "Familia: Inventada\n\nUn titular\n\nUna lámina"
+        pg.p.route("**/capas/lote", lambda r: r.fulfill(status=400, json={"error": "no hay ninguna familia «Inventada»"}))
+        pg.p.locator(".capa-dialogo textarea").fill(pegado)
+        pg.p.locator(".capa-dialogo button[type=submit]").click()
+        ok(pg.esperar(".capa-dialogo", "Inventada", 8), "el fallo se dice dentro del diálogo, que sigue abierto")
+        ok(pg.p.locator(".capa-dialogo textarea").input_value() == pegado, "con todo lo pegado")
+        pg.p.locator(".capa-dialogo .dialogo-botones button[type=button]").click()
+        pg.p.wait_for_timeout(400)
+        ok(not pg.visible(".capa-dialogo"), "y cancelar sale")
+
+        # el dibujo de «Carrusel» en el móvil no pisa su palabra
+        pg.p.set_viewport_size({"width": 390, "height": 844})
+        pg.pulsar(".seccion-graficas .crear-en-graficas", "+ Crear")
+        ok(pg.esperar(".gc-que-carrusel", segundos=10), "«+ Crear» en el móvil")
+        hueco = pg.p.evaluate("""() => { const b = document.querySelector('.gc-que-carrusel');
+          return b.querySelector('b').getBoundingClientRect().left - b.querySelector('.gc-que-dibujo').getBoundingClientRect().right; }""")
+        ok(hueco >= 20, f"las láminas de detrás (20 px) no pisan «Carrusel» ({hueco:.0f} px)")
+        pg.captura("medios_crear_movil", entera=False)
+
+        # E18b: al abrir, el lienzo cabe entero en su sitio
+        pg.p.set_viewport_size({"width": 1300, "height": 760})
+        pg.pulsar("#crear-grafica .gc-avanzado .nueva-en-capas", "Empezar en blanco")
+        ok(pg.esperar("#editor-capas .ce-lienzo [data-c]", segundos=40), "el editor")
+        pg.p.wait_for_timeout(1500)
+        m = pg.p.evaluate("""() => { const l = document.querySelector('.ce-lienzo').getBoundingClientRect(),
+          t = document.querySelector('.ce-tira').getBoundingClientRect(); return [Math.round(l.top), Math.round(l.bottom), Math.round(t.top)]; }""")
+        ok(m[1] <= m[2] + 1, f"el lienzo no queda debajo de la tira de láminas ({m})")
+
+        # E17b: un texto que no cabe se avisa al guardar
+        pg.p.evaluate("""() => { const E = EditorCapas._estado(); const c = E.doc.laminas[0].capas.find(x => x.rol === 'titulo');
+          c.txt = 'PALABRAS '.repeat(80); }""")
+        pg.p.keyboard.press("Escape")
+        cap = pg.p.evaluate("() => EditorCapas._estado().doc.laminas[0].capas.find(x => x.rol === 'titulo').id")
+        pg.p.locator(f".ce-capas [data-id='{cap}']").first.click()
+        pg.p.keyboard.press("Shift+ArrowRight")
+        pg.p.wait_for_timeout(800)
+        ok(pg.p.locator(".ce-lienzo [data-no-cabe]").count() == 1, "el texto que no cabe ni con la letra pequeña queda señalado")
+        pg.captura("medios_no_cabe", entera=False)
+        pg.sin_errores("gráficas")
+    finally:
+        pg.p.unroute_all(behavior="ignoreErrors")
+        pg.cerrar()

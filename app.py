@@ -4447,7 +4447,7 @@ def coste_en_detalle(pid: str):
         "estilo": estilo,
         "tandas": _tandas_de(ctx, eventos),
         "precio_imagen": AJUSTES.precio_por_imagen(calidad, modo=PASOS_MODULOS.p6_assets.modo_de(
-            (ctx.estado.params("assets") or {}).get("estilo"))),
+            (ctx.estado.params("assets") or {}).get("estilo")), **_con_referencias(ctx)),
         "tarifas": {"usd_por_caracter": COSTE.tarifa_caracter(),
                     "usd_por_token": COSTE.tarifa_tokens()},
     }
@@ -9015,7 +9015,7 @@ def _precio_de_una_imagen(ctx):
     params = ctx.estado.params("assets") or {}
     calidad = str(params.get("calidad") or "low")
     precio = AJUSTES.precio_por_imagen(calidad, modo=PASOS_MODULOS.p6_assets.modo_de(
-        params.get("estilo")), **_con_referencias(_plan_para_el_precio(ctx)))
+        params.get("estilo")), **_con_referencias(ctx))
     return calidad, round(float((precio or {}).get("usd") or 0.0), 4)
 
 
@@ -10021,7 +10021,7 @@ def _usd_por_imagen(ctx):
         # CON SU MODO: un plano de foto no cuesta lo que uno de ilustracion
         return round(float(AJUSTES.usd_por_imagen(
             calidad, modo=PASOS_MODULOS.p6_assets.modo_de(assets.get("estilo")),
-            **_con_referencias(_plan_para_el_precio(ctx))) or 0.0), 4)
+            **_con_referencias(ctx)) or 0.0), 4)
     except Exception:                                       # noqa: BLE001
         return 0.0
 
@@ -20387,56 +20387,74 @@ def _planos_previstos(ctx):
 _CORTES_DE_PRUEBA = {}
 
 
-#: El plan de ese corte de prueba, uno por video: de el salen las referencias
-#: que llevara cada plano y las hojas de personaje que hay que dibujar.
-_PLAN_DE_PRUEBA = {}
-
-
 def _plan_para_el_precio(ctx):
-    """El plan de este video o, sin ninguno, el del corte de prueba. -> plan o {}"""
+    """El plan de este video o, sin ninguno, el del corte de prueba con los
+    ajustes de AHORA. -> plan o {}"""
     try:
         plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
-        if plan.get("escenas"):
-            return plan
-        return dict(_PLAN_DE_PRUEBA.get(str(ctx.proyecto.raiz)) or {}) if _planos_cortando_la_voz(ctx) else {}
+        return plan if plan.get("escenas") else ((_corte_de_prueba(ctx) or {}).get("_plan") or {})
     except Exception:                                       # noqa: BLE001
         return {}
 
 
-def _referencias_por_plano(plan):
+def _referencias_por_plano(plan, params=None, proyecto=None):
     """Cuantas imagenes adjuntas lleva de media un plano que se paga. -> float o None
 
-    La lamina del estilo, la hoja de cada personaje que sale y el plano anterior
-    de su sitio (o la base, si se edita): lo que monta `_referencias_escena`."""
+    La lamina del estilo, la hoja de cada personaje que sale, el sitio (la base
+    que se edita, o la imagen del espacio y el plano anterior de ese sitio) y la
+    foto real del parecido: lo que monta `p6_assets._referencias_escena`."""
     p6 = PASOS_MODULOS.p6_assets
+    params = params or {}
     escenas = [e for e in (plan or {}).get("escenas") or [] if e.get("id")]
     pagan = [e for e in _escenas_que_pagan({"escenas": escenas}) if not e.get("componente")]
     if not pagan:
         return None
     por_id = {e["id"]: e for e in escenas}
     orden = [e["id"] for e in escenas]
+    bases = p6.rutas_de_bases(proyecto, params) if proyecto is not None else {}
+    principal = None
+    if p6.ruta_imagen_del_espacio(proyecto, params):
+        principal, _ = _catalogo_visual().ids_del_espacio(
+            _catalogo_visual().normalizar_espacio_fijo(params.get("espacio_fijo")))
     total = 0
     for escena in pagan:
-        antes = orden[:orden.index(escena["id"])]
-        total += 1 + len(set(escena.get("personajes") or []))
-        total += 1 if escena.get("editar_base") else len(p6.continuidad_de(escena, antes, por_id))
+        total += 1 + len(set(escena.get("personajes") or [])) + len(p6._referencias_reales(escena, params))
+        if escena.get("editar_base") and (escena.get("base_clave") or escena.get("set")) in bases:
+            total += 1
+            continue
+        if escena.get("ref_clave") in bases or escena.get("set") in bases or (
+                principal and escena.get("set") == principal):
+            total += 1
+        total += len(p6.continuidad_de(escena, orden[:orden.index(escena["id"])], por_id))
     return total / len(pagan)
 
 
-def _con_referencias(plan):
+def _con_referencias(ctx, plan=None):
     """Lo que se le pasa al cotizador, o {} si no se sabe: entonces, la mediana
-    de siempre. Solo sube o baja el precio de un video CON personajes: sin
-    ellos la mediana ya es de videos como el."""
-    if not any(e.get("personajes") for e in (plan or {}).get("escenas") or []):
+    de siempre. Solo con personajes: sin ellos la mediana ya es de videos asi.
+    Nunca tumba un precio: si algo falla, el de siempre."""
+    try:
+        plan = plan if plan is not None else _plan_para_el_precio(ctx)
+        if not any(e.get("personajes") for e in plan.get("escenas") or []):
+            return {}
+        cuantas = _referencias_por_plano(plan, ctx.estado.params("assets") or {}, ctx.proyecto)
+        return {"referencias": cuantas} if cuantas else {}
+    except Exception:                                       # noqa: BLE001
         return {}
-    cuantas = _referencias_por_plano(plan)
-    return {"referencias": cuantas} if cuantas else {}
 
 
 def _planos_cortando_la_voz(ctx):
+    """El recuento del corte de prueba, sin su plan. -> {...} o None"""
+    corte = _corte_de_prueba(ctx)
+    return {k: v for k, v in corte.items() if k != "_plan"} if corte else None
+
+
+def _corte_de_prueba(ctx):
     """Los planos que saldrian cortando la voz que ya existe, sin escribir nada.
 
-    -> {"total", "con_imagen", "origen"} o None si no hay voz o no se puede.
+    -> {"total", "con_imagen", "origen", "_plan"} o None si no hay voz o no se
+    puede. El plan va en la MISMA entrada: guardado aparte, volver a unos ajustes
+    de antes cotizaba con el plan de los otros.
     Solo lee: `p6_assets.planificar` no llama a ningun modelo ni escribe el plan
     (eso es `cortar`). Nunca tumba nada: si algo falla, se vuelve a la cuenta
     por duracion de siempre.
@@ -20473,12 +20491,10 @@ def _planos_cortando_la_voz(ctx):
                           if not cartelas.sin_imagen(e) and not e.get("sigue_a")]
             if len(_CORTES_DE_PRUEBA) > 64:
                 _CORTES_DE_PRUEBA.clear()
-                _PLAN_DE_PRUEBA.clear()
             _CORTES_DE_PRUEBA[clave] = {"total": len(escenas), "con_imagen": len(con_imagen),
-                                        "origen": "cortando la voz de este video"}
-            _PLAN_DE_PRUEBA[str(ctx.proyecto.raiz)] = {"escenas": escenas,
-                                                       "assets": plan.get("assets") or {},
-                                                       "clave": clave}
+                                        "origen": "cortando la voz de este video",
+                                        "_plan": {"escenas": escenas,
+                                                  "assets": plan.get("assets") or {}}}
         return dict(_CORTES_DE_PRUEBA[clave])
     except Exception:                                        # noqa: BLE001
         return None
@@ -20674,7 +20690,7 @@ def _coste_previsto(ctx, pestanas, modo="pendientes"):
     calidad = str(assets.get("calidad") or "low").lower()
     modo_imagen = PASOS_MODULOS.p6_assets.modo_de(assets.get("estilo"))
     plan_precio = _plan_para_el_precio(ctx) if "video" in pestanas else {}
-    precio = AJUSTES.precio_por_imagen(calidad, modo=modo_imagen, **_con_referencias(plan_precio))
+    precio = AJUSTES.precio_por_imagen(calidad, modo=modo_imagen, **_con_referencias(ctx, plan_precio))
     usd_imagen = float(precio["usd"])
     tarifas = COSTE.tarifas()
     usd_caracter = float(((tarifas.get("tts") or {}).get("usd_por_caracter")) or 0.0)

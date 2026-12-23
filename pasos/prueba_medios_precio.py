@@ -29,11 +29,11 @@ def ok(condicion, texto):
         _fallos.append(texto)
 
 
-def cobros(ruta, muestras):
+def cobros(ruta, muestras, sin_desglosar=0):
     """Un registro global con (usd, adjuntas) por imagen, como los del servidor."""
     with open(ruta, "w", encoding="utf-8") as fh:
         for i, (usd, n) in enumerate(muestras):
-            coste = {"via": "tokens"}
+            coste = {"via": "tokens", "sin_desglosar": sin_desglosar}
             if n:
                 coste["entrada_imagen"] = 704 * n
             fh.write(json.dumps({"proveedor": "openai", "operacion": "imagen", "usd": usd,
@@ -50,15 +50,20 @@ def prueba_precio():
         cobros(ruta, [(0.0217, 1)] * 63 + [(0.0282, 2)] * 96)
         aj._MEDIDO.update(sello=None)
         ok(aj.usd_por_imagen("low", modo="foto") == 0.0282, "sin saber cuántas lleva, la mediana de siempre")
-        uno, cuatro = (aj.usd_por_imagen("low", modo="foto", referencias=n) for n in (1, 4))
-        ok(abs(uno - 0.0217) < 0.001 and abs(cuatro - 0.0416) < 0.001,
-           f"con 1 y con 4 adjuntas, lo que se cobró de verdad: 0,0217 y 0,0416 ({uno}, {cuatro})")
+        uno, tres, cuatro = (aj.usd_por_imagen("low", modo="foto", referencias=n) for n in (1, 3, 4))
+        ok(abs(tres - 0.0353) < 0.001 and abs(cuatro - 0.0416) < 0.001,
+           f"con 3 y con 4 adjuntas, lo que se cobró de verdad: 0,0353 y 0,0416 ({tres}, {cuatro})")
+        ok(uno == 0.0282, "y nunca por debajo del precio de antes")
         ok(json.loads(json.dumps(aj.precio_por_imagen("low", modo="foto", referencias=4)))["usd"] == cuatro,
            "y viaja como un número normal")
         cobros(ruta, [(0.03, 0)] * 30)
         aj._MEDIDO.update(sello=None)
         ok(aj.usd_por_imagen("low", modo="foto", referencias=4) == 0.03,
            "una muestra vieja, sin ese dato, no se mueve")
+        cobros(ruta, [(0.0282, 5)] * 30, sin_desglosar=2000)
+        aj._MEDIDO.update(sello=None)
+        ok(aj.usd_por_imagen("low", modo="foto", referencias=4) == 0.0282,
+           "ni una con la entrada sin desglosar, que no dice cuántas llevaba")
     finally:
         aj.COSTE.RUTA_GLOBAL = antes
         aj._MEDIDO.update(sello=None)
@@ -71,9 +76,45 @@ def prueba_adjuntas():
                {"id": "S003", "set": "salon", "personajes": ["padre"], "editar_base": True}]
     refs = servidor._referencias_por_plano({"escenas": escenas})
     ok(abs(refs - (3 + 4 + 3) / 3) < 1e-9, f"la lámina, las hojas y el plano de antes ({refs:.2f})")
-    ok(servidor._con_referencias({"escenas": [{"id": "S001", "set": "salon"}]}) == {},
+    p6 = servidor.PASOS_MODULOS.p6_assets
+    reales = p6.rutas_de_bases
+    p6.rutas_de_bases = lambda *_a: {"salon": "/x/base.png"}
+    try:
+        refs = servidor._referencias_por_plano({"escenas": escenas}, {}, _Proyecto())
+        ok(abs(refs - (4 + 5 + 3) / 3) < 1e-9, f"con la imagen del espacio, una más en los que no la editan ({refs:.2f})")
+    finally:
+        p6.rutas_de_bases = reales
+    ctx = _Ctx({})
+    ok(servidor._con_referencias(ctx, {"escenas": [{"id": "S001", "set": "salon"}]}) == {},
        "sin personajes el precio no cambia")
-    ok(servidor._con_referencias({}) == {} and servidor._con_referencias(None) == {}, "ni sin plan")
+    ok(servidor._con_referencias(ctx, {}) == {}, "ni sin plan")
+    ok(servidor._con_referencias(ctx, {"escenas": [{"id": "S001", "personajes": [{}]}]}) == {},
+       "y un plan roto no tumba el precio")
+
+
+def prueba_corte_de_prueba():
+    print("\n[2b] El plan del corte de prueba es el de los ajustes de ahora")
+    p6, medios = servidor.PASOS_MODULOS.p6_assets, servidor.PASOS_MODULOS.medios
+    meta = os.path.join(CARPETA, "audio_meta.json")
+    with open(meta, "w", encoding="utf-8") as fh:
+        fh.write("{}")
+
+    def planificar(_proyecto, assets):
+        quienes = [] if assets.get("sin_personas") else ["padre", "hijos"]
+        return {"escenas": [{"id": "S001", "personajes": quienes}],
+                "assets": {f"asset:{q}": {"tipo": "reparto", "nombre": q} for q in quienes}}
+
+    guardado = (p6.planificar, p6.plan_actual, medios.salida_de)
+    p6.planificar, p6.plan_actual, medios.salida_de = planificar, lambda *_a, **_k: None, lambda *_a, **_k: meta
+    servidor._CORTES_DE_PRUEBA.clear()
+    try:
+        con, sin = _Ctx({"catalogo": {"a": 1}}), _Ctx({"catalogo": {"a": 1}, "sin_personas": True})
+        hojas = [servidor._hojas_de_reparto(c)[0] for c in (con, sin, con, sin)]
+        ok(hojas == [2, 0, 2, 0], f"marcar y desmarcar «Sin personas» no deja el plan del otro ({hojas})")
+        ok("_plan" not in servidor._planos_cortando_la_voz(con), "y el plan no viaja a la pantalla")
+    finally:
+        p6.planificar, p6.plan_actual, medios.salida_de = guardado
+        servidor._CORTES_DE_PRUEBA.clear()
 
 
 class _Estado:
@@ -82,6 +123,9 @@ class _Estado:
 
     def params(self, paso):
         return self._assets if paso == "assets" else {}
+
+    def firma(self, _paso):
+        return "f"
 
     def estado_de(self, _paso):
         return "listo"
@@ -116,7 +160,8 @@ class _Ctx:
 def prueba_cotizador():
     print("\n[3] Lo que se dice antes de pulsar")
     p6, aj = servidor.PASOS_MODULOS.p6_assets, servidor.AJUSTES
-    dobles = {(servidor, "_planos_cortando_la_voz"): lambda _c: {"total": 10, "con_imagen": 10, "origen": "x"},
+    hay = {}
+    dobles = {(servidor, "_corte_de_prueba"): lambda _c: {"_plan": hay.get("plan")},
               (servidor, "_planos_previstos"): lambda _c: {"total": 10, "con_imagen": 10, "origen": "x"},
               (servidor, "_unidades_que_rehara"): lambda _c, _m="pendientes": frozenset(),
               (servidor, "_imagenes_ya_generadas"): lambda *_a: 0,
@@ -129,9 +174,7 @@ def prueba_cotizador():
         setattr(donde, nombre, doble)
     try:
         def coste(assets, plan=None):
-            servidor._PLAN_DE_PRUEBA.clear()
-            if plan:
-                servidor._PLAN_DE_PRUEBA[CARPETA] = plan
+            hay["plan"] = plan
             return servidor._coste_previsto(_Ctx(assets), ["video"])
 
         gente = {"escenas": [{"id": f"S{i:03d}", "set": "salon", "personajes": ["padre", "hijos"]}
@@ -146,17 +189,17 @@ def prueba_cotizador():
         ok("usd_con_personajes" not in c, "sabiendo quién sale no hace falta un tope")
         c = coste({})
         ok(c["usd_por_generar"] == 0.282 and c.get("usd_con_personajes", 0) >= 0.435,
-           f"sin saber quién sale: 0,28 $, y hasta {c.get('usd_con_personajes')} si salen personajes")
+           f"sin saber quién sale: 0,28 $, y {c.get('usd_con_personajes')} con dos personajes")
         ok("usd_con_personajes" not in coste({"sin_personas": True}), "un vídeo «Sin personas» no lo dice")
     finally:
         for (donde, nombre), real in guardado.items():
             setattr(donde, nombre, real)
-        servidor._PLAN_DE_PRUEBA.clear()
 
 
 def main():
     prueba_precio()
     prueba_adjuntas()
+    prueba_corte_de_prueba()
     prueba_cotizador()
     print()
     if _fallos:

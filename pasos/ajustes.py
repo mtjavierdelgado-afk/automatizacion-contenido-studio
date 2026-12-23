@@ -298,7 +298,10 @@ def _imagenes_registradas():
             continue
         calidad = str(detalle.get("calidad") or "")
         cobrada = Cobrada(r["usd"])
-        cobrada.referencias = round(int((detalle["coste"].get("entrada_imagen") or 0)) / TOKENS_POR_REFERENCIA)
+        # si OpenAI no desglosa la entrada, el texto va apuntado como imagen:
+        # de esa no se sabe cuantas llevaba
+        if not detalle["coste"].get("sin_desglosar"):
+            cobrada.referencias = round((detalle["coste"].get("entrada_imagen") or 0) / TOKENS_POR_REFERENCIA)
         por_calidad.setdefault(calidad, []).append(cobrada)
         if detalle.get("modo") in MODOS:
             por_calidad.setdefault(f"{calidad}|{detalle['modo']}", []).append(cobrada)
@@ -327,10 +330,12 @@ MODOS = ("ilustracion", "foto")
 def _mediana_de(cobradas, referencias=None):
     """La mediana de lo cobrado. Con `referencias` (las que lleva de media un
     plano de ESTE video), la de una imagen con esas adjuntas: cada muestra se
-    lleva a ese numero antes de ordenar. Una sin ese dato no se mueve."""
+    lleva a ese numero antes de ordenar. Una sin ese dato no se mueve. Nunca
+    por debajo de la mediana sin ajustar: prometer de menos es lo que se arregla."""
     if referencias:
-        cobradas = [max(0.0, c + (float(referencias) - c.referencias) * USD_POR_REFERENCIA)
-                    if getattr(c, "referencias", 0) else c for c in cobradas]
+        ajustadas = [max(0.0, c + (float(referencias) - c.referencias) * USD_POR_REFERENCIA)
+                     if getattr(c, "referencias", 0) else c for c in cobradas]
+        return max(_mediana_de(ajustadas), _mediana_de(cobradas))
     ordenadas = sorted(cobradas)
     return float(ordenadas[len(ordenadas) // 2])
 

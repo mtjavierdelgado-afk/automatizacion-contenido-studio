@@ -13903,7 +13903,7 @@ function accionDeLasImagenes() {
     const sinPersonas = (((v.fichas.assets || {}).params) || {}).sin_personas === true;
     if (n && !coste.hojas_reparto && !sinPersonas) {
       const conGente = Number(coste.usd_con_personajes) || 0;
-      plan += ` · +1 imagen por personaje, si sale alguno${conGente ? ` (hasta ${usdCorto(conGente)})` : ''}`;
+      plan += ` · +1 imagen por personaje, si sale alguno${conGente ? ` (≈ ${usdCorto(conGente)} con dos personajes)` : ''}`;
     }
     return { plan, botones: [botonDeBarra(h('button', { onclick:
       () => lanzarTandaLight('video') }, `Generar las imágenes${n ? ` · ${n}` : ''}${precio}`),

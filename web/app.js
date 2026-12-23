@@ -14100,7 +14100,7 @@ function obsoletasEnLaCabecera(escenas) {
   if (!cuantas) return null;
   return h('button', {
     clase: 'pastilla obsoleto',
-    title: 'planos cuyo dibujo se hizo para otra frase — pulsa para ir al primero',
+    title: 'planos cuyo dibujo se hizo para otra frase o con otra línea «Visual:» — pulsa para ir al primero',
     onclick: irAPrimeraObsoleta,
   }, cuantas === 1 ? '1 obsoleta' : `${cuantas} obsoletas`);
 }
@@ -14110,7 +14110,7 @@ function avisoImagenObsoleta(escena) {
   return h('div', { clase: 'aviso-obsoleta' },
     h('div', { clase: 'fila' },
       h('span', { clase: 'pastilla obsoleto' }, 'Obsoleto'),
-      h('span', { clase: 'meta' }, 'este dibujo se hizo para otra frase'),
+      h('span', { clase: 'meta' }, escena.linea_cambiada ? 'este dibujo se hizo con otra línea «Visual:»' : 'este dibujo se hizo para otra frase'),
       h('span', { clase: 'crece' }),
       h('button', {
         clase: 'mini fantasma',
@@ -14119,14 +14119,16 @@ function avisoImagenObsoleta(escena) {
           try {
             await pedir(`${API.proyecto(v.pid)}/escenas/${escena.id}/vale`,
                         { method: 'POST' });
-            delete escena.obsoleta;
+            delete escena.obsoleta; delete escena.linea_cambiada;
             repintarVideo();
           } catch (fallo) { toast(fallo.message, true); }
         },
       }, 'Me vale')),
-    h('div', { clase: 'meta' },
+    escena.linea_cambiada ? h('div', { clase: 'meta' }, `ahora se pide: «${escena.linea_cambiada}». La imagen se `
+      + 'conserva: si la quieres con la línea nueva, pulsa «Rehacer esta imagen» (se paga solo esa).') : null,
+    escena.linea_cambiada ? null : h('div', { clase: 'meta' },
       `se dibujó para: «${escena.dibujada_para || ''}»`),
-    h('div', { clase: 'meta' }, `y aquí ahora se dice: «${legible(escena.narracion)}»`));
+    escena.linea_cambiada ? null : h('div', { clase: 'meta' }, `y aquí ahora se dice: «${legible(escena.narracion)}»`));
 }
 
 
@@ -16611,8 +16613,8 @@ async function refrescarLoDibujado() {
         (PREVIA.ficha.escenas || []).forEach(e => {
           const suya = suyas[e.id];
           e.imagen = suya.imagen;
-          if (suya.obsoleta) { e.obsoleta = true; e.dibujada_para = suya.dibujada_para; }
-          else { delete e.obsoleta; delete e.dibujada_para; }
+          if (suya.obsoleta) { e.obsoleta = true; e.dibujada_para = suya.dibujada_para; e.linea_cambiada = suya.linea_cambiada; }
+          else { delete e.obsoleta; delete e.dibujada_para; delete e.linea_cambiada; }
         });
         PREVIA.ficha.con_cartelas = fresca.con_cartelas;
       }

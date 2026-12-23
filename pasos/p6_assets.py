@@ -613,6 +613,28 @@ def _texto_clave(escena):
                                    or escena.get("narracion") or "")
 
 
+def linea_cambiada(ficha, escena):
+    """¿La imagen que hay se dibujo con OTRA linea «Visual:»? (modo guion)
+
+    La imagen se conserva --es la regla-- pero nadie lo decia: se corregia la
+    linea, la tanda costaba 0 y el plano seguia ensenando lo de antes como si
+    estuviera al dia. Se mira en el prompt con el que se dibujo, que ya esta en
+    su ficha: no hay que guardar nada nuevo ni entra en ninguna firma. Ante la
+    duda, no: si el plan de ahora no lleva la linea tal cual, o la reescribio el
+    corrector al rehacerla con una nota, no se puede comparar.
+    """
+    def llano(texto):
+        return " " + " ".join(re.findall(r"\w+", str(texto or "").lower())) + " "
+
+    linea = llano((escena.get("linea_gv") or {}).get("visual"))
+    con_que = llano(ficha.get("prompt"))
+    if not linea.strip() or not con_que.strip() or ficha.get("corrector") \
+            or linea not in llano(escena.get("prompt")) or linea in con_que:
+        return False
+    return medios.normalizar_texto(ficha.get("vale_linea") or "") \
+        != medios.normalizar_texto((escena.get("linea_gv") or {}).get("visual") or "")
+
+
 def _emparejar_con_previo(escenas, anteriores):
     """Que plano de antes es cada plano de ahora. {id nuevo: escena anterior}.
 
@@ -2030,6 +2052,39 @@ def _cartelas_por_inicio(escenas, por_texto, puestas):
     return salida
 
 
+def _cartelas_de_repetidas(escenas, p):
+    """De quien es cada cartela cuando VARIOS planos dicen la misma frase.
+    -> {id: ficha o None}, solo con los planos que repiten frase
+
+    El indice por texto guarda una sola ficha por frase: con «¿Y sabes por
+    que?» en los planos 1 y 10, la cartela puesta en el 1 salia tambien en el
+    10, y si cada uno tenia la suya los dos ensenaban la segunda (22-12-2026).
+    Cada ficha va UNA vez: primero a su numero, y las que sobren, en orden, a
+    los planos que quedan. No paga nada: la cartela va sobre la imagen del plano
+    (`cartelas.TODAS_SOBRE_IMAGEN`), que esta dibujada igual con ella o sin ella.
+    """
+    planos, fichas = {}, {}
+    for escena in escenas:
+        planos.setdefault(_texto_clave(escena), []).append(escena["id"])
+    for uid in sorted(p.get("unidades") or {}):
+        ficha = ((p["unidades"][uid] or {}).get("cartela"))
+        if isinstance(ficha, dict) and ficha.get("plantilla") and ficha.get("ancla"):
+            fichas.setdefault(_texto_clave({"narracion": ficha["ancla"]}), []).append(
+                (str(uid).split(":", 1)[-1], ficha))
+    salida = {}
+    for texto, sids in planos.items():
+        suyas = fichas.get(texto) or []
+        if not texto or len(sids) < 2 or not suyas:
+            continue
+        reparto = {sid: ficha for sid, ficha in suyas if sid in sids}
+        sobran = [ficha for sid, ficha in suyas if sid not in sids]
+        for sid in sids:
+            if sid not in reparto:
+                reparto[sid] = sobran.pop(0) if sobran else None
+        salida.update(reparto)
+    return salida
+
+
 def _marcar_cartelas(escenas, beats, p):
     """Marca los planos que son CARTELA en vez de imagen. Devuelve el resumen.
 
@@ -2044,6 +2099,7 @@ def _marcar_cartelas(escenas, beats, p):
     Un plano que se hace cartela pierde su prompt y sus assets: no se genera.
     """
     por_texto = _cartelas_por_texto(p)
+    repetidas = _cartelas_de_repetidas(escenas, p)
     plan, apartadas = {}, []
     for indice, escena in enumerate(escenas):
         # POR LO QUE DICE EL PLANO, Y SI NO POR SU NUMERO.
@@ -2058,7 +2114,8 @@ def _marcar_cartelas(escenas, beats, p):
         # Desde ahora la ficha guarda contra que texto se decidio (`ancla`) y
         # se busca por ahi. Las de antes no lo traen y siguen yendo por su
         # numero: sin saber contra que se decidieron, moverlas seria adivinar.
-        ficha = por_texto.get(_texto_clave(escena))
+        ficha = repetidas.get(escena["id"], None if escena["id"] in repetidas
+                              else por_texto.get(_texto_clave(escena)))
         if not isinstance(ficha, dict):
             ficha = _ajustes_unidad(p, f"escena:{escena['id']}").get("cartela")
             # CON ANCLA DE OTRA FRASE NO VA POR SU NUMERO (21-12-2026). Pasó en

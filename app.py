@@ -8491,6 +8491,10 @@ def _obsolescencia(ctx, escena):
     dibujada = p6._texto_clave(ficha)
     dice = p6._texto_clave(escena)
     if not dibujada or not dice or p6._mismo_dicho(dibujada, dice):
+        # la misma frase, pero ¿la misma linea «Visual:»? (medios-motor, C5)
+        if p6.linea_cambiada(ficha, escena):
+            return {"obsoleta": True, "linea_cambiada": str((escena.get("linea_gv") or {}).get("visual") or ""),
+                    "dibujada_para": ficha.get("narracion") or ""}
         return {}
     # EL DESCARTE SE RECUERDA CONTRA UN TEXTO. Quitar la tarjeta es decir «este
     # dibujo me vale para lo que dice AHORA»; guardarlo como un si o un no haria
@@ -8620,6 +8624,8 @@ def aceptar_imagen_obsoleta(pid: str, sid: str):
     if not ficha:
         raise ErrorApi(404, f"{sid} no tiene ficha de imagen")
     ficha["vale_para"] = escena.get("narracion") or ""
+    if (escena.get("linea_gv") or {}).get("visual"):
+        ficha["vale_linea"] = escena["linea_gv"]["visual"]
     ficha["obsoleta"] = False
     PASOS_MODULOS.medios.escribir_json(ruta, ficha)
     return {"ok": True, "id": sid}

@@ -947,7 +947,7 @@ def partir(texto):
             if len(titulo) > C.MAX_TEXTO or any(len(v) > C.MAX_TEXTO for v in vinetas):
                 largos.append(len(salida))
             for k, grupo in enumerate(grupos):
-                t = {"titulo": titulo[:C.MAX_TEXTO - 8] + (" (sigue)" if k else "")}
+                t = {"titulo": titulo[:C.MAX_TEXTO - 8] + (" (sigue)" if k and titulo else "")}
                 t.update({f"v{i + 1}": v[:C.MAX_TEXTO] for i, v in enumerate(grupo)})
                 salida.append(("lista", t))
         elif _es_cifra(lineas[0]) and len(lineas) > 1:
@@ -1079,6 +1079,24 @@ def carrusel_desde_texto(pincel, doc, n, texto, modo="sustituir", kit=None, logo
     return C.limpiar_doc(doc), avisos
 
 
+def _numerar_punto(doc, donde):
+    """El Punto recién puesto en `donde`, con el número que le toca (salían todos
+    con «01»). Los de detrás se corren uno, solo si llevaban el que les tocaba:
+    un número puesto a mano se queda."""
+    def su_numero(lam):
+        return next((c for c in lam["capas"] if c.get("rol") == "numero"), None)
+    puesto = 0
+    for i, lam in enumerate(doc["laminas"]):
+        if lam.get("tipo") != "punto":
+            continue
+        puesto += 1
+        capa = su_numero(lam)
+        if capa is None:
+            continue
+        if i == donde or (i > donde and capa.get("txt") == f"{puesto - 1:02d}"):
+            capa["txt"] = f"{puesto:02d}"
+
+
 def nueva_lamina(pincel, doc, donde, n, tipo, kit=None, logo=None, logo_oscuro=None, marca=""):
     """Una lámina nueva de tipo `tipo` en la posición `donde`, con la familia
     `n` y una copia de cada grupo «en todas» (de la primera lámina que lo
@@ -1107,6 +1125,8 @@ def nueva_lamina(pincel, doc, donde, n, tipo, kit=None, logo=None, logo_oscuro=N
     lam["id"] = "l" + secrets.token_hex(4)
     doc["laminas"].insert(donde, lam)
     _ids_unicos(doc, donde)
+    if tipo == "punto":
+        _numerar_punto(doc, donde)
     return C.limpiar_doc(doc)
 
 

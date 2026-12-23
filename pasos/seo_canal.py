@@ -433,6 +433,7 @@ def como_te_encontraron(raiz_p, video_id):
         inf = _informe({"startDate": desde, "endDate": hasta,
                         "metrics": "views,averageViewDuration,averageViewPercentage",
                         "filters": f"video=={video_id}"})
+        sin_datos = not inf["filas"]             # no es «cero vistas»: no lo dice
         fila = (inf["filas"] or [[0, 0, 0]])[0]
         resumen = {"vistas": int(fila[0] or 0), "duracion_media_s": round(float(fila[1] or 0), 1),
                    "porcentaje_visto": round(float(fila[2] or 0), 1)}
@@ -442,6 +443,8 @@ def como_te_encontraron(raiz_p, video_id):
                         "sort": "-views", "maxResults": 25})
         busquedas = [{"termino": " ".join(str(f[0]).split())[:80], "vistas": int(f[1] or 0)}
                      for f in inf["filas"] if f and f[0]]
+        if sin_datos and not busquedas:
+            resumen["sin_datos"] = True
     return dict(resumen, busquedas=busquedas, video_id=video_id, desde=desde,
                 al=dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"))
 

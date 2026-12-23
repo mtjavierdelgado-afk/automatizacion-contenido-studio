@@ -571,6 +571,15 @@
       s = Math.round((s - 0.05) * 100) / 100;
       nodo.style.setProperty('--e', String(s));
     }
+    // ni con la letra al 60 %: se monta sobre lo de debajo (E17b)
+    if (nodo.offsetHeight > max + tol || nodo.scrollWidth > nodo.clientWidth + tol) nodo.dataset.noCabe = '1';
+    else delete nodo.dataset.noCabe;
+  }
+
+  /** Los textos de la lámina a la vista que no caben en su caja, o ''. */
+  function textosQueNoCaben() {
+    const nombres = [...ED.lienzo.querySelectorAll('[data-no-cabe]')].map(n => capa((n.closest('[data-c]') || n).dataset.c)).filter(Boolean).map(nombreDe);
+    return nombres.length ? `«${nombres.join('», «')}» no cabe${nombres.length > 1 ? 'n' : ''} en su sitio y se monta${nombres.length > 1 ? 'n' : ''} sobre lo de al lado: acorta el texto.` : '';
   }
 
   function pintarTodo() {
@@ -773,6 +782,8 @@
     pintarBarra();
     pintarPaneles();
     pintarTira();
+    // otra vez, con la barra y la tira ya puestas: le quitan alto al escenario y el lienzo salía cortado (E18b)
+    medirLienzo();
   }
 
   /** El lienzo, del tamaño que cabe en el escenario (o con el zoom pedido). */
@@ -1465,6 +1476,8 @@
         }
       }
     }
+    const noCabe = textosQueNoCaben();
+    if (noCabe) avisos.push(noCabe.replace(/^./, x => x.toUpperCase()));
     ED.avisos = avisos;
   }
 
@@ -2081,7 +2094,9 @@
       const n = ED.doc.laminas.length;
       avisoPantalla(comoNueva ? 'Guardada como pieza nueva.'
         : (n > 1 ? `Guardado: las ${n} láminas ya están al día.` : 'Guardado: el PNG y el JPG ya están al día.'));
-      if (n > 1) avisarMuestras(yo);
+      const noCabe = textosQueNoCaben();
+      if (noCabe) avisoPantalla(`Guardado. Ojo: ${noCabe}`, true);
+      else if (n > 1) avisarMuestras(yo);
       const quitar = ED.raiz.querySelector('.ce-conflicto');
       if (quitar) quitar.remove();
     } catch (e) {
@@ -4049,11 +4064,11 @@
 
   function botonEscribir(S, pista) {
     const b = el('button', { type: 'button', clase: 'ce-btn gc-escribir', disabled: S.escribiendo || (S.pid && !S.videoVale),
-      title: 'Claude escribe los textos con la ficha de tu negocio (usa el cupo de tu membresía, no cuesta dinero)',
+      title: 'Claude escribe los textos con la ficha de tu negocio (con tu suscripción no cuesta dinero)',
       onclick: () => escribirPorMi(S) }, S.escribiendo ? 'Escribiendo…' : (S.pid ? '✍️ Escríbelo por mí desde el vídeo' : '✍️ Escríbelo por mí'));
     const avisos = S.avisosIA.length ? el('ul', { clase: 'gc-avisos' }, ...S.avisosIA.map(a => el('li', {}, a))) : null;
     return el('div', { clase: 'gc-escribir-fila' }, b,
-      el('small', { clase: 'ce-pista' }, S.escribiendo ? 'Tarda entre 20 segundos y un minuto. Puedes ir eligiendo la foto.' : (pista || 'Sin dinero: usa el cupo de Claude de tu membresía.')),
+      el('small', { clase: 'ce-pista' }, S.escribiendo ? 'Tarda entre 20 segundos y un minuto. Puedes ir eligiendo la foto.' : (pista || 'Lo escribe Claude: con tu suscripción no cuesta dinero.')),
       avisos);
   }
 
@@ -4472,7 +4487,10 @@
 
 
   window.EditorCapas = {
-    abrir, crear, version: 1, _estado: () => ED, _asistente: () => ASISTENTE,
+    abrir, crear, version: 1,
+    // «Atrás» del navegador: cierra lo de arriba, preguntando si hay algo sin guardar
+    atras: () => { const m = document.querySelector('.ce .ce-modal, .gc .ce-modal'); if (m) m.remove(); else if (ASISTENTE) ASISTENTE.salir(); else if (ED) cerrar(); },
+    _estado: () => ED, _asistente: () => ASISTENTE,
     // para pasos/prueba_graficas_editor.py: que la pantalla haga las mismas cuentas que el servidor
     _cuentas: { fueraDeLamina, textoDeLamina, fondoTapado, avisoFondoATodas, nombrarLaminas, f6, luz, tintaPara, coloresFinales, resolver, cssColor, cssRelleno, cssBorde, cssRadio, cssSombras, cssCaja,
       LIMITES, CAMPOS_DE_MUESTRA },

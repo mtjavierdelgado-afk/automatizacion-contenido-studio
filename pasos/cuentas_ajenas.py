@@ -58,10 +58,12 @@ try:
     from . import claves as CLAVES
     from . import cuentas_metricas as M
     from . import parrilla as P
+    from .ajustes import dinero
 except ImportError:                                   # corriendo desde pasos/
     import claves as CLAVES
     import cuentas_metricas as M
     import parrilla as P
+    from ajustes import dinero
 
 RAIZ_ESTUDIO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 import sys                                            # noqa: E402
@@ -468,12 +470,12 @@ def leer(raiz, red, usuario, cuantos=30, forzar=False, avance=None, pagar=False)
             if not pagar:
                 raise ErrorCuentas(
                     "lo gratis no ha servido" + (":\n- " + "\n- ".join(intentos) if intentos else "")
-                    + f"\nSeguir con {via['nombre']} costará como mucho {coste:.2f} $.", 402,
+                    + f"\nSeguir con {via['nombre']} costará como mucho {dinero(coste)}.", 402,
                     pide_pago={"coste_usd": coste, "via": via["nombre"], "intentos": intentos})
             rid, gastado = _reservar(raiz, red, usuario, coste, pub["tope_usd"])
             if rid is None:
-                intentos.append(f"{via['nombre']}: llegaría al tope del mes ({gastado:.2f} $ de "
-                                f"{pub['tope_usd']:.2f} $ gastados); súbelo en «Conexiones» si quieres seguir")
+                intentos.append(f"{via['nombre']}: llegaría al tope del mes ({dinero(gastado)} de "
+                                f"{dinero(pub['tope_usd'])} gastados); súbelo en «Conexiones» si quieres seguir")
                 continue
             queda = pub["tope_usd"] - gastado
         if avance:
@@ -649,7 +651,7 @@ def plan_duraciones(raiz, red, usuario, datos=None):
     elif not pub["pago"]:
         motivo = "el servicio de pago está apagado (en Configuración)"
     elif gastado + coste > pub["tope_usd"]:
-        motivo = (f"pasaría del tope del mes ({gastado:.2f} $ gastados de {pub['tope_usd']:.2f} $): "
+        motivo = (f"pasaría del tope del mes ({dinero(gastado)} gastados de {dinero(pub['tope_usd'])}): "
                   "súbelo en Configuración si quieres seguir")
     return {"faltan": faltan, "total": len(videos), "se_puede": bool(faltan) and not motivo,
             "coste_usd": coste if faltan else 0.0, "motivo": motivo, "gasto_mes": gastado,
@@ -664,14 +666,14 @@ def completar_duraciones(raiz, red, usuario, pagar=False, avance=None):
     if not plan_d["se_puede"]:
         raise ErrorCuentas(f"no se puede completar la duración: {plan_d['motivo']}", 409)
     if not pagar:
-        raise ErrorCuentas(f"completar la duración con Apify costará unos {plan_d['coste_usd']:.2f} $", 402,
+        raise ErrorCuentas(f"completar la duración con Apify costará unos {dinero(plan_d['coste_usd'])}", 402,
                            pide_pago={"coste_usd": plan_d["coste_usd"], "via": FUENTES["apify"], "intentos": []})
     pub = claves_publicas()
     cuantos = len(datos.get("videos") or [])
     coste = F.coste_apify(red, cuantos)
     rid, gastado = _reservar(raiz, red, usuario, coste, pub["tope_usd"])
     if rid is None:
-        raise ErrorCuentas(f"llegaría al tope del mes ({gastado:.2f} $ de {pub['tope_usd']:.2f} $)", 409)
+        raise ErrorCuentas(f"llegaría al tope del mes ({dinero(gastado)} de {dinero(pub['tope_usd'])})", 409)
     if avance:
         avance(f"pidiendo la duración a {FUENTES['apify']}")
     try:

@@ -312,8 +312,8 @@ class Navegador:
             codigo = self.proceso.poll()
             if codigo is not None:
                 raise RuntimeError(
-                    f"Edge se ha cerrado solo con codigo {codigo} sin abrir el "
-                    f"puerto de depuracion (tardo "
+                    f"Edge se ha cerrado solo con código {codigo} sin abrir el "
+                    f"puerto de depuración (tardó "
                     f"{espera - max(0.0, limite - time.time()):.1f} s). Mira "
                     f"quien es el proceso PADRE: bajo un servicio protegido "
                     f"Edge no llega a arrancar." + self._ultimo_error())
@@ -325,7 +325,7 @@ class Navegador:
                         return ficha["webSocketDebuggerUrl"]
             except Exception:
                 time.sleep(0.25)
-        raise RuntimeError("Edge no abrio el puerto de depuracion en "
+        raise RuntimeError("Edge no abrió el puerto de depuración en "
                            f"{espera} s y sigue vivo (PID {self.proceso.pid})"
                            + self._ultimo_error())
 
@@ -360,7 +360,7 @@ class Navegador:
             if listo:
                 return
             time.sleep(0.1)
-        raise RuntimeError(f"la pagina no acabo de cargar: {ruta_html}")
+        raise RuntimeError(f"la página no acabó de cargar: {ruta_html}")
 
     def evaluar(self, expresion, esperar=False):
         resultado = self.llamar("Runtime.evaluate", expression=expresion,
@@ -750,7 +750,7 @@ def _codificar(dir_frames, destino, fps, calidad, avisar=None, ext="png"):
              "-pix_fmt", "yuv420p", *sin_marca, "-r", str(fps), destino]
     proceso = medios.correr(orden, avisar)
     if proceso.returncode != 0 or not os.path.exists(destino):
-        raise RuntimeError(f"ffmpeg fallo con {destino}: {proceso.stderr[-400:]}")
+        raise RuntimeError(f"ffmpeg falló con {destino}: {proceso.stderr[-400:]}")
     return destino
 
 
@@ -875,7 +875,7 @@ def _concatenar(clips, destino, audio, desfase, trabajo, musica=None,
     """
     faltan = [os.path.basename(c) for c in clips if not os.path.exists(c)]
     if faltan:
-        raise RuntimeError(f"no se puede montar el video, faltan clips: {faltan}. "
+        raise RuntimeError(f"no se puede montar el vídeo, faltan clips: {faltan}. "
                            f"Renderiza el paso entero antes de rehacer planos sueltos")
     # LA COLA DE NEGRO. Se hace aqui y no en el clip de cada plano porque
     # depende del ORDEN: es el final del VIDEO, no el de una escena, y hasta
@@ -903,7 +903,11 @@ def _concatenar(clips, destino, audio, desfase, trabajo, musica=None,
             orden += ["-i", musica]
         if con_efectos:
             orden += ["-i", efectos]
-        if con_musica or con_efectos:
+        # LA VOZ SOLA TAMBIEN PASA POR EL NIVEL DE SALIDA (23-12-2026): sin
+        # musica ni efectos se muxeaba tal cual y ese video sonaba mucho mas
+        # bajo que los demas. Sin `duracion` no hay grafo que valga: se queda
+        # como estaba (solo la llaman asi las herramientas de medir).
+        if con_musica or con_efectos or float(duracion or 0) > 0:
             def mezcla(medida=None):
                 return sonido.filtro_de_mezcla(
                     con_musica, con_efectos, max(0.1, float(duracion)),
@@ -1567,7 +1571,7 @@ def _correr_lotes_en_procesos(lotes, trabajo, avisar, total_planos,
            f"{hechos} de {total_planos} planos renderizados",
            (hechos, total_planos))
     if fallos:
-        raise RuntimeError("fallo el render de un lote de planos: "
+        raise RuntimeError("falló el render de un lote de planos: "
                            + " | ".join(fallos[:2]))
     return salida
 

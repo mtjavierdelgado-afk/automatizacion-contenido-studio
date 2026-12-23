@@ -164,6 +164,18 @@ Lo que hay que leer antes de volver a tocar algo de aquí. Los que empiezan por
   que `p1_ingesta.ejecutar` escriba dentro de la carpeta de versión que ya
   existe.
 
+### De la revisión integral (23-12-2026, rama `medios-22dic`)
+
+| Fallo | Causa |
+|---|---|
+| El piloto se quedaba parado con el cupo de Claude ya libre | un «rechazado» viejo contaba como el 100 % aunque su hora de reinicio hubiera pasado |
+| Con clave de API, lo que cobraba Claude no contaba en el coste ni en el tope | el medidor solo apuntaba tokens; y `cli_claude` se carga DOS veces (`pasos.cli_claude` y `cli_claude`): hay que medir las dos (`_medir_cli_suelta`) |
+| Parar un vídeo del piloto que acababa de arrancar no lo paraba | se leía su estado y se escribía después, sin cerrojo: el arranque caía en medio y pisaba la parada |
+| Cancelar durante la voz salía como un error de Cartesia | el `except` general se tragaba la cancelación |
+| «Montar el vídeo» cobraba imágenes que estaban bien | la tanda `render` llevaba dentro la de imágenes: un rótulo cambiado ensucia la unidad del plano y p6 la redibuja. Ahora se pide `sin_dibujar` |
+| Con una voz regrabada, «Aplicar» montaba las imágenes fuera de sitio | las capas iban sobre el corte de antes; ahora se vuelve a cortar (`_cortar_sin_dibujar`) |
+| Cambiar una imagen y regrabar la voz a la vez: el cambio se perdía o se pagaban de más las de los personajes | la voz ensucia TODAS las unidades y ya no se distingue cuál se cambió. Cada unidad guarda `propia` (la huella de lo suyo, sin lo que escribe `propagar_dependencias`) y «Redibujar» pide esas por su nombre (`redibujar_viejas`) |
+
 ### Del login (§4)
 
 - **`@al_login` perdía el origen**: un `/login` pelado para las dos versiones.

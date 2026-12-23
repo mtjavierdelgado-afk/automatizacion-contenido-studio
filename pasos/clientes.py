@@ -123,7 +123,7 @@ def _ficha(datos, cid):
     for ficha in datos["clientes"]:
         if ficha["id"] == cid:
             return ficha
-    raise ErrorCliente(f"no hay ningun proyecto «{cid}»")
+    raise ErrorCliente(f"no hay ningún proyecto «{cid}»")
 
 
 def crear(raiz, nombre):
@@ -273,7 +273,7 @@ def asignar_video(raiz, video_id, cid):
     al de su estilo."""
     video_id = str(video_id or "").strip()
     if not video_id:
-        raise ErrorCliente("falta el video")
+        raise ErrorCliente("falta el vídeo")
     with _LOCK:
         datos = _leer(raiz)
         if cid:

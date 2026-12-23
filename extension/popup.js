@@ -18,6 +18,7 @@
 const $ = id => document.getElementById(id);
 let leido = null;
 let enviando = false;
+let enviado = false;      // esta página ya se mandó: «Enviar» espera a que cambie algo
 
 function estado(id, texto, tipo) {
   const el = $(id);
@@ -303,7 +304,9 @@ async function enviarYa() {
     if (proyectosCargados) chrome.storage.local.set({ ultimoProyecto: $('proyecto').value }).catch(() => {});
     const nombre = $('proyecto').value ? $('proyecto').selectedOptions[0].textContent : '';
     estado('estado', `✓ Enviado${nombre ? ` a ${nombre}` : ''}. Lo tienes en Automatizar → Recibidos de Chrome.`, 'bien');
-    $('enviar').disabled = false;
+    /* «Enviar» se queda apagado: volver a pulsarlo mandaba el mismo post otra vez.
+       Se enciende al escribir otra nota o elegir otro proyecto (abajo, en DOMContentLoaded) */
+    enviado = true;
     $('nota').value = '';
   } else if (r.status === 400 && /proyecto/i.test(r.error || '')) {
     /* el proyecto se borró mientras tanto: se vuelve a pedir la lista */
@@ -404,6 +407,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('guardar').addEventListener('click', guardar);
   $('probar').addEventListener('click', probar);
   $('enviar').addEventListener('click', enviar);
+  const otraVez = () => { if (enviado && !enviando) { enviado = false; $('enviar').disabled = false; } };
+  $('nota').addEventListener('input', otraVez);
+  $('proyecto').addEventListener('change', otraVez);
   $('enviar').disabled = true;   // hasta que se haya leído la página
   if (await config()) { mostrarConfig(false); leerPestana(); cargarProyectos(); }
   else { await rellenarConfig(); mostrarConfig(true); }

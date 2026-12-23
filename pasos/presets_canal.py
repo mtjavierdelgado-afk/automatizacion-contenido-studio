@@ -372,8 +372,8 @@ def _limpiar_datos(tipo, datos):
                 continue
             limpios[sub] = _limpiar_datos(sub, bloque)
     if not limpios:
-        raise ErrorPreset(f"un preset de {tipo} vacio no fija nada: "
-                          f"pon algun valor antes de guardarlo")
+        raise ErrorPreset(f"un preset de {tipo} vacío no fija nada: "
+                          f"pon algún valor antes de guardarlo")
     return limpios
 
 
@@ -749,7 +749,7 @@ def leer(pid):
         for ficha in datos[grupo]:
             if ficha.get("id") == str(pid):
                 return copy.deepcopy(ficha)
-    raise ErrorPreset(f"no hay ningun preset con id {pid!r}")
+    raise ErrorPreset(f"no hay ningún preset con id {pid!r}")
 
 
 def guardar(tipo, nombre, datos, nota="", miniatura="", pid=None):
@@ -763,7 +763,7 @@ def guardar(tipo, nombre, datos, nota="", miniatura="", pid=None):
     tipo = _validar_tipo(tipo)
     nombre = str(nombre or "").strip()
     if not nombre:
-        raise ErrorPreset("un preset necesita un nombre: es lo unico que se ve "
+        raise ErrorPreset("un preset necesita un nombre: es lo único que se ve "
                           "en el desplegable")
     limpios = _limpiar_datos(tipo, datos)
 
@@ -773,7 +773,7 @@ def guardar(tipo, nombre, datos, nota="", miniatura="", pid=None):
         if pid:
             anterior = next((f for f in guardado["presets"] if f.get("id") == pid), None)
             if anterior is None:
-                raise ErrorPreset(f"no hay ningun preset con id {pid!r} que actualizar")
+                raise ErrorPreset(f"no hay ningún preset con id {pid!r} que actualizar")
             if anterior.get("tipo") != tipo:
                 raise ErrorPreset(
                     f"el preset {pid} es de tipo {anterior.get('tipo')}, no de "
@@ -957,7 +957,7 @@ def _sembrar_ficheros(tipo, pid, datos, miniatura, anterior):
             f"{len(rutas)}: con menos se describe una escena, no un estilo")
     faltan = [r for r in rutas if not os.path.exists(r)]
     if faltan:
-        raise ErrorPreset("estos fotogramas no estan en el disco del servidor: "
+        raise ErrorPreset("estos fotogramas no están en el disco del servidor: "
                           + ", ".join(faltan[:5]))
 
     destino = carpeta_de(pid)
@@ -1043,11 +1043,11 @@ def renombrar(pid, nombre=None, nota=None):
         guardado = _leer()
         ficha = next((f for f in guardado["presets"] if f.get("id") == str(pid)), None)
         if ficha is None:
-            raise ErrorPreset(f"no hay ningun preset con id {pid!r}")
+            raise ErrorPreset(f"no hay ningún preset con id {pid!r}")
         if nombre is not None:
             limpio = str(nombre).strip()
             if not limpio:
-                raise ErrorPreset("un preset necesita un nombre: es lo unico "
+                raise ErrorPreset("un preset necesita un nombre: es lo único "
                                   "que se ve en el desplegable")
             ficha["nombre"] = limpio
         if nota is not None:
@@ -1063,7 +1063,7 @@ def apartar(pid):
         guardado = _leer()
         ficha = next((f for f in guardado["presets"] if f.get("id") == str(pid)), None)
         if ficha is None:
-            raise ErrorPreset(f"no hay ningun preset con id {pid!r}")
+            raise ErrorPreset(f"no hay ningún preset con id {pid!r}")
         guardado["presets"] = [f for f in guardado["presets"] if f.get("id") != str(pid)]
         ficha["apartado"] = ahora()
         guardado["papelera"].insert(0, ficha)
@@ -1077,7 +1077,7 @@ def restaurar(pid):
         guardado = _leer()
         ficha = next((f for f in guardado["papelera"] if f.get("id") == str(pid)), None)
         if ficha is None:
-            raise ErrorPreset(f"no hay ningun preset apartado con id {pid!r}")
+            raise ErrorPreset(f"no hay ningún preset apartado con id {pid!r}")
         guardado["papelera"] = [f for f in guardado["papelera"] if f.get("id") != str(pid)]
         ficha.pop("apartado", None)
         guardado["presets"].append(ficha)
@@ -1118,9 +1118,9 @@ def borrar(pid, confirmar=False):
             vivo = any(f.get("id") == str(pid) for f in guardado["presets"])
             if vivo:
                 raise ErrorPreset(
-                    f"el preset {pid} no esta en la papelera: apartalo primero. "
+                    f"el preset {pid} no está en la papelera: apártalo primero. "
                     f"Borrar de verdad solo se puede hacer desde la papelera")
-            raise ErrorPreset(f"no hay ningun preset apartado con id {pid!r}")
+            raise ErrorPreset(f"no hay ningún preset apartado con id {pid!r}")
         guardado["papelera"] = [f for f in guardado["papelera"] if f.get("id") != str(pid)]
         _escribir(guardado)
     shutil.rmtree(carpeta_de(pid), ignore_errors=True)
@@ -1195,7 +1195,7 @@ def cambios_para(ficha, params_actuales=None):
         faltan = [r for r in rutas if not os.path.exists(r)]
         if faltan:
             raise ErrorPreset(
-                "este preset apunta a fotogramas que ya no estan en el disco: "
+                "este preset apunta a fotogramas que ya no están en el disco: "
                 + ", ".join(os.path.basename(r) for r in faltan[:5])
                 + ". Vuelve a guardarlo desde un proyecto que los tenga.")
         estilo = dict((actuales.get("assets") or {}).get("estilo") or {})

@@ -610,6 +610,14 @@ Tres cosas que ahorran perseguir fallos que no existen:
   sitio de nginx NO está ahí a propósito: lo edita certbot. Lo nuevo de proxy va
   en los snippets; una variable nueva del entorno se añade en
   `plantilla_entorno` y `actualizar` la agrega sin pisar las que hay.
+- **Montar no dibuja** (23-12-2026): la pantalla pide la tanda `render` con
+  `sin_dibujar` y lo viejo se dice aparte (`coste.viejas`). No le quites ese
+  campo ni vuelvas a meter el precio de redibujar en «Montar el vídeo». El
+  piloto sigue lanzando la tanda entera, con sus topes.
+- **`cli_claude` se carga dos veces** (`pasos.cli_claude` y suelto): lo que le
+  enganches a una copia (un medidor) hay que engancharlo a la otra. Y con clave
+  de API, Claude suma dólares de verdad.
+- **Si tocas el login**, corre a mano `node despliegue/login/pruebas/bloqueo.js`.
 - **En `app.py`, nada bloqueante dentro de una ruta `async def`**: va a
   `_en_hilo` (run_in_threadpool). El bucle de eventos es uno para todo el
   servicio.

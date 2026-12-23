@@ -10,6 +10,5 @@
 
 **Rótulos, revisor, piloto y 2.5D**
 - Un rótulo grande nuevo sale en la frase para la que se decidió aunque el vídeo haya cambiado de corte y aún no se haya vuelto a dibujar. Y corregir una palabra de la voz ya no quita el rótulo de ese plano.
-- «Volver a cortar sin dibujar» desde la API no llama al revisor automático, que podía rehacer imágenes ya pagadas.
 - Si un guion del piloto por calendario pide un «Estilo:» que no existe, el piloto se para y lo dice en vez de hacer el vídeo con otro estilo.
 - En los vídeos «sin personas» el efecto 2.5D vuelve a funcionar. Y se quita también cuando salen manos, bebés o padres, que antes se le escapaban.

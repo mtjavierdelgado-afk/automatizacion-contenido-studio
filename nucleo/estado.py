@@ -61,6 +61,36 @@ NOMBRE_ESTADO = "estado.json"
 NOMBRE_ANTERIOR = NOMBRE_ESTADO + ".anterior"
 
 
+#: Lo que `propagar_dependencias` escribe en una unidad: lleva dentro la firma
+#: de la voz y la de los ajustes del paso, asi que no dice si ELLA ha cambiado.
+_PROPAGADAS = ("assets", "huella_assets")
+
+#: Ver `Estado._lo_suyo_de_antes`.
+_LO_SUYO_DE_ANTES = {}
+
+
+def _datos_solos(params, unidad):
+    datos = ((params or {}).get(CLAVE_UNIDADES) or {}).get(unidad)
+    if isinstance(datos, dict):
+        datos = {k: v for k, v in datos.items() if k not in _PROPAGADAS}
+    return _huella(datos or None)
+
+
+def _lo_suyo(params, unidad):
+    """{"d": huella de sus datos, "usa": {pieza: huella de los de esa pieza}}"""
+    datos = ((params or {}).get(CLAVE_UNIDADES) or {}).get(unidad)
+    usa = datos.get("assets") if isinstance(datos, dict) else None
+    ficha = {"d": _datos_solos(params, unidad)}
+    if isinstance(usa, (list, tuple)) and usa:
+        ficha["usa"] = {str(u): _datos_solos(params, str(u)) for u in usa}
+    return ficha
+
+
+def _ha_cambiado(antes, params, unidad):
+    return (antes.get("d") != _datos_solos(params, unidad)
+            or any(h != _datos_solos(params, pieza) for pieza, h in (antes.get("usa") or {}).items()))
+
+
 class EstadoIlegible(ValueError):
     """estado.json no se puede leer y no hay copia buena de la que volver.
 
@@ -531,6 +561,18 @@ class Estado:
             return False
         return not self._unidades_obsoletas(paso_id)
 
+    def entradas_movidas(self, paso_id):
+        """Si lo que este paso leyo ha cambiado desde su ultima pasada, sin
+        contar que unidades quedan por rehacer. -> bool
+
+        Es la mitad de `al_dia`, y hace falta suelta: «hay imagenes viejas» y
+        «hay que volver a cortar con la voz nueva» son cosas distintas, y solo
+        la segunda la necesita quien monta con las imagenes que hay."""
+        self._validar(paso_id)
+        self._sincronizar()
+        datos = self._doc["pasos"][paso_id]
+        return datos.get("activa") is not None and datos.get("firma") != self._firma(paso_id)
+
     def params(self, paso_id):
         """Copia de los parametros editables del paso."""
         return copy.deepcopy(self._datos(paso_id).get("params", {}))
@@ -731,6 +773,59 @@ class Estado:
             if not registro or registro.get("firma") != self._firma_unidad(paso_id, unidad):
                 sucias.append(unidad)
         return sucias
+
+    def unidades_cambiadas(self, paso_id):
+        """Las unidades en las que ha cambiado algo SUYO desde que se hicieron,
+        o algo de las piezas que usan (la hoja de un personaje).
+
+        Una voz regrabada mueve la firma global y ensucia todas: entre ellas,
+        `unidades_obsoletas` ya no distingue la imagen que alguien habia pedido
+        cambiar. `propia` guarda la huella de los datos de la unidad sola (no
+        entra en ninguna firma): ver `_lo_suyo`."""
+        self._validar(paso_id)
+        self._sincronizar()
+        datos = self._doc["pasos"][paso_id]
+        params = datos.get("params") or {}
+        invalidadas = set(datos.get("invalidadas", []))
+        registros = {u: r for u, r in (datos.get("unidades") or {}).items() if isinstance(r, dict)}
+        de_antes = self._lo_suyo_de_antes(paso_id, {u: r.get("firma") for u, r in registros.items()
+                                                    if not isinstance(r.get("propia"), dict)})
+        cambiadas = []
+        for unidad, registro in sorted(registros.items()):
+            antes = registro.get("propia") if isinstance(registro.get("propia"), dict) else de_antes.get(unidad)
+            if unidad in invalidadas or (antes and _ha_cambiado(antes, params, unidad)):
+                cambiadas.append(unidad)
+        return cambiadas
+
+    def _lo_suyo_de_antes(self, paso_id, firmas):
+        """`propia` de lo sellado antes de que existiera: sale de los params de
+        la version en que se hizo, que es la primera cuyo manifiesto trae esa
+        misma firma. Sin encontrarla, los de la activa. Con memoria: un
+        manifiesto son megas y lo sellado ya no cambia."""
+        if not firmas:
+            return {}
+        datos = self._doc["pasos"][paso_id]
+        clave = (str(self.proyecto.raiz), paso_id, _huella(firmas))
+        if clave not in _LO_SUYO_DE_ANTES:
+            salida, quedan = {}, dict(firmas)
+            for version in sorted(datos.get("versiones", []), key=lambda v: v.get("n") or 0):
+                if not quedan:
+                    break
+                try:
+                    manifiesto = self.manifiesto_version(paso_id, version)
+                except Exception:                           # noqa: BLE001
+                    continue
+                for unidad in [u for u, f in quedan.items()
+                               if isinstance(manifiesto.get(u), dict) and manifiesto[u].get("firma") == f]:
+                    salida[unidad] = _lo_suyo(version.get("params"), unidad)
+                    quedan.pop(unidad)
+            activa = next((v for v in datos.get("versiones", []) if v.get("n") == datos.get("activa")), {})
+            for unidad in quedan:
+                salida[unidad] = _lo_suyo(activa.get("params"), unidad)
+            if len(_LO_SUYO_DE_ANTES) > 64:
+                _LO_SUYO_DE_ANTES.clear()
+            _LO_SUYO_DE_ANTES[clave] = salida
+        return _LO_SUYO_DE_ANTES[clave]
 
     def unidades_producidas(self, paso_id):
         """Ids de unidad de las que el paso guarda algo producido.
@@ -1151,7 +1246,7 @@ class Estado:
                 self._guardar()
 
     def adoptar(self, paso_id, unidades=None, motivo="", quien="analisis",
-                rehacer=()):
+                rehacer=(), sellar_paso=True):
         """Acepta las entradas nuevas SIN rehacer: lo que hay sigue valiendo.
 
         POR QUE EXISTE
@@ -1179,6 +1274,9 @@ class Estado:
             justo la degradacion silenciosa que este sistema no se permite.
 
         unidades=None conserva todas las declaradas. Con una lista, solo esas.
+
+        `sellar_paso=False` acepta SOLO esas unidades: si al paso le falta otra
+        cosa (volver a cortar con la voz nueva, montar), le sigue faltando.
         """
         self._validar(paso_id)
         with self._lock:
@@ -1203,22 +1301,28 @@ class Estado:
                     # firma nueva la daria por hecha sin haberla hecho
                     continue
                 registro["firma"] = self._firma_unidad(paso_id, unidad)
+                registro["propia"] = _lo_suyo(datos.get("params"), unidad)
                 registro["conservada"] = ahora()
                 mapa[unidad] = registro
                 conservadas.append(unidad)
             datos["unidades"] = mapa
+            # aceptada quiere decir que ya no hay que rehacerla, tampoco si
+            # alguien la habia invalidado a mano
+            datos["invalidadas"] = sorted(set(datos.get("invalidadas", []))
+                                          - set(conservadas))
             if a_rehacer:
                 pendientes = set(datos.get("invalidadas", [])) | a_rehacer
                 datos["invalidadas"] = sorted(pendientes)
             # La firma del PASO se refresca siempre: el paso acepta las entradas
             # nuevas. Que siga o no obsoleto lo decide _unidades_obsoletas, que
             # es lo que mira las unidades que quedan por rehacer.
-            datos["firma"] = self._firma(paso_id)
-            datos["firma_propia"] = self._firma(paso_id, propias=False)
+            if sellar_paso:
+                datos["firma"] = self._firma(paso_id)
+                datos["firma_propia"] = self._firma(paso_id, propias=False)
             historico = datos.setdefault("conservado", [])
             historico.append({
                 "fecha": ahora(), "motivo": str(motivo or ""), "quien": str(quien),
-                "firma_antes": antes, "firma_despues": datos["firma"],
+                "firma_antes": antes, "firma_despues": datos.get("firma"),
                 "version": datos.get("activa"),
                 "unidades": conservadas, "rehacer": sorted(a_rehacer),
             })
@@ -1382,6 +1486,8 @@ class Estado:
                     salidas_unidad = copy.deepcopy(previo.get("salidas", {}))
                 mapa[unidad] = {
                     "firma": firmas_arranque.get(unidad) or self._firma_unidad(paso_id, unidad),
+                    # solo lo SUYO, sin lo del paso entero (`unidades_cambiadas`)
+                    "propia": _lo_suyo(params_version, unidad),
                     "fecha": ahora(),
                     "salidas": salidas_unidad,
                 }

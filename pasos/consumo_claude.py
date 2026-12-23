@@ -52,6 +52,12 @@ UMBRAL_OJO = 0.70
 UMBRAL_MALO = 0.90
 #: Cada cuánto, como mucho, se mide sola (si ha habido consumo).
 CADA_S = 15 * 60
+#: Cada cuánto se mide mientras el piloto ESPERA cupo: ahí no hay llamadas que
+#: lo pidan, y sin medir no se enteraría de que ha vuelto (A1 del 22-12-2026).
+CADA_ESPERANDO_S = 30 * 60
+#: Lo más que vale un «agotado» del que no se sabe cuándo se renueva: la
+#: ventana corta del cupo dura 5 horas.
+AGOTADO_VALE_S = 5 * 3600
 #: Hasta cuándo se mira atrás para el resumen.
 DIAS_RESUMEN = 7
 
@@ -126,6 +132,50 @@ def etiqueta_de(cuenta):
     if isinstance(cuenta, dict):
         return str(cuenta.get("etiqueta") or "").strip() or "principal"
     return "principal"
+
+
+def pago_por_uso(cuenta=None):
+    """¿Esa cuenta va con una CLAVE DE API, que cobra cada llamada? -> bool
+
+    El Studio borra las claves del entorno del CLI, así que el único camino es
+    la configuración del propio CLI: `claude-modo` pone `apiKeyHelper` en el
+    settings.json de cada cuenta. Aquí solo se mira SI ESTÁ puesto: ni se lee ni
+    se devuelve la clave (22-12-2026). Ante la duda, suscripción, que es lo de
+    siempre."""
+    carpeta_cuenta = (cuenta or {}).get("config_dir") if isinstance(cuenta, dict) else ""
+    carpeta_cuenta = (str(carpeta_cuenta or "").strip() or os.environ.get("CLAUDE_CONFIG_DIR")
+                      or os.path.join(os.path.expanduser("~"), ".claude"))
+    try:
+        with open(os.path.join(carpeta_cuenta, "settings.json"), "r", encoding="utf-8") as fh:
+            ajustes = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(ajustes, dict):
+        return False
+    entorno = ajustes.get("env") if isinstance(ajustes.get("env"), dict) else {}
+    return bool(ajustes.get("apiKeyHelper") or entorno.get("ANTHROPIC_API_KEY")
+                or entorno.get("ANTHROPIC_AUTH_TOKEN"))
+
+
+def agotado(ficha, ahora=None):
+    """¿Ese «agotado» sigue valiendo? -> bool
+
+    Se guardaba para siempre: con la ventana ya renovada y nadie llamando a
+    Claude, el piloto esperaba sin fin (A1 del 22-12-2026). Vale mientras la
+    ventana llena no se haya reiniciado y, si no se sabe cuál era, 5 horas."""
+    if not isinstance(ficha, dict) or ficha.get("estado") != "rejected":
+        return False
+    ahora = ahora or time.time()
+    desde = max(float(ficha.get("agotado_en") or 0), float(ficha.get("medido_en") or 0))
+    llenas = [float(v.get("reinicia") or 0) for v in (ficha.get("ventanas") or {}).values()
+              if isinstance(v, dict) and float(v.get("uso") or 0) >= UMBRAL_MALO]
+    if any(r > ahora for r in llenas):
+        return True
+    if not desde:
+        return True                                       # sin fecha no se sabe: como siempre
+    if llenas and all(llenas) and desde < max(llenas):
+        return False                                      # las que se llenaron ya se reiniciaron
+    return ahora - desde < AGOTADO_VALE_S
 
 
 def _contexto():
@@ -236,7 +286,9 @@ def anotar_fallo(cuenta, fallo, para=""):
             cupos = leer_cupo()
             ficha = dict(cupos.get(clave_de(cuenta)) or {})
             ficha.update(cuenta=etiqueta_de(cuenta), estado="rejected",
-                         mensaje=str(mensaje or "")[:300], agotado_en=round(time.time(), 3))
+                         mensaje=str(mensaje or "")[:300], agotado_en=round(time.time(), 3),
+                         # con clave de API no es el cupo: es que no queda saldo
+                         sin_saldo=bool(getattr(fallo, "sin_saldo", False)))
             cupos[clave_de(cuenta)] = ficha
             _escribir_cupo(cupos)
     except Exception:                                     # noqa: BLE001
@@ -420,6 +472,11 @@ def _medir(cuenta, clave):
         if not ventanas and anterior.get("ventanas"):
             ficha = dict(anterior, ultimo_intento=ficha["medido_en"],
                          error=ficha.get("error") or "el CLI no dio el cupo esta vez")
+            # CONTESTA, AUNQUE NO DÉ EL CUPO (con clave de API no lo da): ya no
+            # está agotada. Antes conservaba el «agotado» y «Medir ahora» no lo
+            # quitaba nunca (A7 del 22-12-2026)
+            if isinstance(sobre, dict) and not sobre.get("is_error") and ficha.get("estado") == "rejected":
+                ficha.update(estado="sin_dato", mensaje="", agotado_en=None, sin_saldo=False)
         cupos[clave] = ficha
         _escribir_cupo(cupos)
     return ficha
@@ -439,9 +496,11 @@ def midiendo():
         return bool(_MIDIENDO)
 
 
-def toca_medir(cuenta=None, ahora=None):
+def toca_medir(cuenta=None, ahora=None, esperando=False):
     """Si hace más de CADA_S de la última medida y desde entonces ha habido
-    llamadas de esa cuenta. Con ESTUDIO_SIMULAR, nunca sola."""
+    llamadas de esa cuenta. Con ESTUDIO_SIMULAR, nunca sola. Con `esperando`
+    (el piloto tiene vídeos parados por el cupo), también sin llamadas, cada
+    CADA_ESPERANDO_S: si no, nadie se entera de que el cupo ha vuelto."""
     if simulado():
         return False
     ahora = ahora or time.time()
@@ -449,6 +508,8 @@ def toca_medir(cuenta=None, ahora=None):
     ultima = float(ficha.get("ultimo_intento") or ficha.get("medido_en") or 0)
     if ahora - ultima < CADA_S:
         return False
+    if esperando and ahora - ultima >= CADA_ESPERANDO_S:
+        return True
     clave = clave_de(cuenta)
     if clave in _ULTIMA:
         return _ULTIMA[clave] > ultima
@@ -565,7 +626,7 @@ def avisos(cupos, ahora=None):
                                "cuenta": ficha.get("cuenta") or "principal", "ventana": nombre,
                                "nombre": NOMBRES_VENTANA.get(nombre, nombre),
                                "uso": round(uso, 4), "reinicia": reinicia})
-        if ficha.get("estado") == "rejected" and not any(
+        if agotado(ficha, ahora) and not any(
                 a["cuenta"] == (ficha.get("cuenta") or "principal") and a["nivel"] == "malo" for a in salida):
             salida.append({"nivel": "malo", "cuenta": ficha.get("cuenta") or "principal",
                            "ventana": "", "nombre": "Cupo agotado", "uso": 1.0,

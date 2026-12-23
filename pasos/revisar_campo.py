@@ -232,12 +232,12 @@ def _anterior_como_texto(anterior):
 
 def revisar(gid, texto, cwd=None, anterior=None, contexto=None):
     if gid not in guias.GUIAS:
-        raise ErrorRevision(f"no hay ninguna guia «{gid}»")
+        raise ErrorRevision(f"no hay ninguna guía «{gid}»")
     texto = str(texto or "").strip()
     if not texto:
-        raise ErrorRevision("el campo esta vacio: escribe algo y vuelve a revisar")
+        raise ErrorRevision("el campo está vacío: escribe algo y vuelve a revisar")
     if len(texto) > MAX_TEXTO:
-        raise ErrorRevision(f"el texto pasa de {MAX_TEXTO} caracteres: revisalo por partes")
+        raise ErrorRevision(f"el texto pasa de {MAX_TEXTO} caracteres: revísalo por partes")
     instruccion = INSTRUCCION.format(titulo=guias.GUIAS[gid]["titulo"],
                                      guia=guias.como_texto(gid), texto=texto,
                                      anterior=_anterior_como_texto(anterior),

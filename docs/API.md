@@ -228,6 +228,7 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `POST` | `/api/proyectos/{pid}/imagenes/calidad` | REHACE LAS IMAGENES QUE SIGUEN EN OTRA CALIDAD, y solo esas. |
 | `GET` | `/api/proyectos/{pid}/imagenes/cola` | La cola de notas de imagenes: cual se dibuja, cuanto lleva y que espera. |
 | `DELETE` | `/api/proyectos/{pid}/imagenes/cola/{nid}` | Saca una nota de la cola (la que ya se esta dibujando no se para). |
+| `POST` | `/api/proyectos/{pid}/imagenes/dar-por-buenas` | {planos?: ["S001", ..]} -> {ok, planos, con_nota}. Ni una imagen. |
 | `POST` | `/api/proyectos/{pid}/imagenes/rehacer` | Pone en la cola las notas de imagenes: {notas?: [ids], desde_cero?} (sin ids, todas). |
 | `POST` | `/api/proyectos/{pid}/imagenes/revisar` | Revisa las imagenes: {planos?: [ids], forzar?}. Sin planos, las que no se |
 | `GET` | `/api/proyectos/{pid}/imagenes/revision` | La ultima revision, las notas del revisor sin aplicar, lo que falta por |
@@ -491,10 +492,10 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `PUT` | `/api/parrilla/proyectos/{cid}/cuentas-propias` | {cuentas: ["red:usuario"]} -> las cuentas propias (solo ya leídas; [] las quita). |
 | `POST` | `/api/parrilla/proyectos/{cid}/desde-cuenta` | Guiones para ESTE proyecto con lo que le funciona a una cuenta ajena: |
 | `POST` | `/api/parrilla/proyectos/{cid}/desde-resultados` | Claude escribe guiones a partir de lo que mejor funcionó: {claves?, dias?, |
-| `POST` | `/api/parrilla/proyectos/{cid}/guiones` | Sin Claude: {texto (ya en el formato), matriz?, nombre?} -> {matriz, guiones} |
+| `POST` | `/api/parrilla/proyectos/{cid}/guiones` | Sin Claude: {texto (ya en el formato), matriz?, nombre?, avisar_repetidos?} |
 | `DELETE` | `/api/parrilla/proyectos/{cid}/guiones/{gid}` | — |
 | `GET` | `/api/parrilla/proyectos/{cid}/guiones/{gid}` | Un guion entero: el texto, lo leído y lo que iría al Encargo. |
-| `PUT` | `/api/parrilla/proyectos/{cid}/guiones/{gid}` | {texto?, uso?, formato?, duracion_s?, estado?} -> el guion. |
+| `PUT` | `/api/parrilla/proyectos/{cid}/guiones/{gid}` | {texto?, uso?, formato?, duracion_s?, estado?, texto_antes?} -> el guion. |
 | `POST` | `/api/parrilla/proyectos/{cid}/guiones/{gid}/encargo` | {indice?, estilo?} -> lo que la pantalla pone en «Un vídeo nuevo». El |
 | `POST` | `/api/parrilla/proyectos/{cid}/guiones/{gid}/marca` | «Usar su marca para el proyecto»: {pisar?} -> {marca, cambiados}. |
 | `GET` | `/api/parrilla/proyectos/{cid}/marca` | La marca del cliente guardada en el proyecto, con sus campos. |
@@ -558,7 +559,7 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `PUT` | `/api/publicar/videos/{pid}` | {redes?, textos?: {red: {titulo, descripcion, cta, hashtags}}, capitulos?, |
 | `POST` | `/api/publicar/videos/{pid}/a-mano` | «Lo he subido yo»: {red, url?}. Queda en el historial. |
 | `GET` | `/api/publicar/videos/{pid}/aprobacion` | El último enlace de aprobación del vídeo (sin el token: no se guarda). |
-| `POST` | `/api/publicar/videos/{pid}/aprobacion` | {dias?, nota?} -> {token (SOLO ahora), enlace, …}. Anula los anteriores. |
+| `POST` | `/api/publicar/videos/{pid}/aprobacion` | {dias?, nota?, fecha?} -> {token (SOLO ahora), enlace, …}. Anula los anteriores. |
 | `DELETE` | `/api/publicar/videos/{pid}/aprobacion/{ident}` | — |
 | `POST` | `/api/publicar/videos/{pid}/copiado` | {red}: se copiaron los textos de esa red para publicar a mano. Solo lo |
 | `POST` | `/api/publicar/videos/{pid}/emojis` | «✨ Más emojis» (rama `textos-emojis`): {red, campo: titulo|descripcion, |
@@ -644,4 +645,4 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 
 ---
 
-**530 endpoints.** Escrito por `generar_api.py` desde `app.py`.
+**531 endpoints.** Escrito por `generar_api.py` desde `app.py`.

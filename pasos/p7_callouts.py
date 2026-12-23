@@ -1384,7 +1384,7 @@ def previsualizar(ruta_png, ruta_svg, destino, ruta_fija=None, mov=None,
             os.replace(ruta_html, guardado)
         except OSError:
             guardado = ruta_html
-        raise RuntimeError(f"{fallo} (pagina: {guardado}; imagen: "
+        raise RuntimeError(f"{fallo} (página: {guardado}; imagen: "
                            f"{medios.url_de_fichero(ruta_png)})") from None
     os.remove(ruta_html)
     return destino
@@ -1446,8 +1446,8 @@ def _comprobar_previa(destino):
         return
     if min(esquina) > 200:
         raise RuntimeError(
-            f"la previa salio en blanco ({esquina}): Edge ha fotografiado una "
-            f"pagina de error en vez del cuadro")
+            f"la previa salió en blanco ({esquina}): Edge ha fotografiado una "
+            f"página de error en vez del cuadro")
 
 
 def _es_senal(color):
@@ -1786,6 +1786,7 @@ def _capa_de_cartela(escena, paleta, diseno, dirs, trabajo, svg_ruta, mov_ruta,
              "centro": entrada["centro"], "origen_centro": "cartela",
              "ventana_ini": entrada["ventana_ini"],
              "ventana_fin": entrada["ventana_fin"]}
+    ficha = cartelas.con_dibujo(ficha)
     medios.escribir_json(ficha_ruta, ficha)
     return ficha
 
@@ -2102,6 +2103,7 @@ def ejecutar(proyecto, params, avisar=None, unidades=None):
                  "origen_centro": entrada["origen_centro"],
                  "ventana_ini": entrada["ventana_ini"],
                  "ventana_fin": entrada["ventana_fin"]}
+        ficha = cartelas.con_dibujo(ficha)
         # LA PREVIA NO PUEDE TUMBAR EL PASO. Es una comodidad --el cuadro ya
         # compuesto para mirarlo antes de montar-- y el render no la necesita
         # para nada: se rasteriza con Edge, y un Edge que se cae en un plano se

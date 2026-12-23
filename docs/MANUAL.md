@@ -19,8 +19,9 @@ está cada uno. Con el vídeo montado, **Publicar** lo lleva a las redes.
 Los **módulos** están en el menú de la izquierda (en el móvil y la tableta, en
 la fila de debajo del nombre): **Inicio** (tu panel: lo que pasa hoy y lo que
 te necesita), **Crear** (estilos y vídeos: todo lo de esta guía hasta
-«Vídeo»), **Publicar** (las redes), **Automatizar** (la Parrilla de guiones y
-Analizar cuentas) y **Configuración**. Al abrir el Studio estás en el
+«Vídeo»), **Publicar** (las redes), **Automatizar** (la Parrilla, los guiones, las
+cuentas que te gustan y la marca del cliente) y **Configuración**. En la misma
+barra, **⏳ Cola** dice qué está trabajando ahora (ver «La cola del Studio»). Al abrir el Studio estás en el
 **Inicio**; Crear (y el logo) te llevan a **Tus proyectos**. Cada pantalla trae
 su salida (en Crear, la del proyecto en el que estás, «‹ Estado Play», y desde
 él «‹ Tus proyectos»; en los módulos, «‹ Volver», «‹ La
@@ -61,9 +62,28 @@ nada.
   y ~4 $ en calidad baja; en foto, que empieza en calidad media, ~7 $.
 - **No cuesta** (va con tu suscripción de Claude): escribir el guion, la guía
   del estilo, los rótulos y el asistente.
+- **Salvo que el servidor use una clave de API de Claude** (un modo de
+  emergencia, para cuando la suscripción falla): entonces Claude **cobra por
+  uso**. El recuadro de Claude del menú lo avisa con «⚠ Claude está cobrando por
+  uso» y las pantallas dejan de decir «gratis». Lo que gasta sale en el coste de
+  cada vídeo y cuenta para el tope del piloto, pero el precio que ves ANTES de
+  empezar no lo incluye. Para volver a tu suscripción, entra con tu cuenta en
+  Configuración → Claude; si sigue cobrando, escribe en la consola del servidor
+  `claude-modo suscripcion`.
 - **Es gratis**: montar el vídeo, cambiar la música, los subtítulos o los
   efectos. Rehace el montaje, no las imágenes.
 - Antes de cada botón que gasta se enseña cuánto va a costar.
+
+## La cola del Studio
+
+**⏳ Cola**, en la barra de módulos, con cuántos vídeos están trabajando. Abre un
+panel con lo que se está dibujando, lo que se está montando, quién espera y en
+qué orden, y lo demás que está en marcha (guion, voz…). Cada línea tiene
+**Abrir** y **Cancelar**. Mirarla es gratis.
+
+Las imágenes y el montaje van **de uno en uno** en todo el Studio, por orden de
+llegada: puedes lanzar varios vídeos seguidos y cada uno espera su turno solo. El
+guion y la voz no esperan.
 
 ## Proyectos (clientes)
 
@@ -82,7 +102,7 @@ ve en la página.
   papelera).
 - **Sigue donde lo dejaste**: los cinco últimos vídeos en tarjetas, con su
   proyecto (📁), su estilo (🎨), la fecha («hoy 17:31», «ayer», «lun 19/10») y
-  **cómo van**: en Crear («✓ Montado», «⚠ 1 imagen obsoleta», «● En el Guion»,
+  **cómo van**: en Crear («✓ Montado», «⚠ 1 imagen por actualizar», «● En el Guion»,
   «⟳ 42 % · Dibujando los planos») y en Publicar («○ Listo para publicar»,
   «◷ jue 22/10 12:00 · 4 redes», «✓ Publicado en 2 redes», «⚠ Un envío
   falló»). Pulsar la tarjeta abre el vídeo; **Publicar ›** (si está montado)
@@ -109,6 +129,12 @@ móvil) con:
   entrar en cada pestaña nueva),
 - **Publicar** (el perfil de Upload-Post, el tono y el SEO del proyecto viven en
   Publicar: el botón te lleva),
+- **Ficha del negocio** (solo la usan los estilos de foto): qué hace el cliente,
+  sus **reglas de foto** (con «Solo si el plano habla de…» y «Afinar con
+  Claude») y qué vigila el revisor. La reciben solos todos los estilos de foto
+  del proyecto y llega a los vídeos nuevos; a los hechos, con «Traer el estilo».
+  Sin ficha, las fotos no llevan reglas de ningún negocio. Ojo: cambiar sus
+  reglas deja por rehacer las imágenes de foto que las usan, y rehacerlas se paga,
 - y abajo, en la zona de peligro, **Borrar el proyecto** (sus estilos y vídeos
   NO se borran: quedan en «Sin proyecto»; antes te dice qué dejará de verse,
   como sus guiones o su marca, y se devuelve entero desde la **Papelera**).
@@ -258,8 +284,8 @@ desliza) está **el recorrido**, seis pasos en orden: **Estilo · Encargo ·
 Guion · Voz · Imágenes · Vídeo**. Cada paso dice cómo está, con forma y color:
 
 - **✓** hecho y al día · **●** estás aquí · **⟳ 42 %** generándose ·
-  **!** algo por hacer («Guion obsoleto», «2 tramos sin grabar», «1 imagen
-  obsoleta», «1 nota sin aplicar», «Vídeo obsoleto», «1 cambio por traer») ·
+  **!** algo por hacer («Guion por actualizar», «2 tramos sin grabar», «1 imagen
+  por actualizar», «1 nota sin aplicar», «Vídeo por actualizar», «1 cambio por traer») ·
   **○** pendiente · **·** aún no (con el porqué: «todavía no hay guion»).
 - Debajo de cada nombre, una línea con lo suyo («6 bloques · 115 palabras»,
   «0:53 · Gonzalo», «11 planos»…), y al final, **lo gastado en este vídeo**.
@@ -291,7 +317,7 @@ pestañas. **Guardar**, en la barra, adelanta el guardado y sigue al Encargo.
 Lo que se le pide a este vídeo, en el mismo orden en un vídeo nuevo y en uno
 hecho. En uno **nuevo** no se guarda nada hasta **Generar el guion** (la
 cabecera dice «borrador»); en uno **hecho** se guarda solo mientras escribes y
-lo que cambies deja el guion obsoleto: la barra ofrece **Regenerar el guion**.
+lo que cambies deja el guion por actualizar: la barra ofrece **Regenerar el guion**.
 
 - **El vídeo**: nombre, **duración objetivo** y **formato** (horizontal 16:9 o
   vertical 9:16). Cambiar el formato rehace todas las imágenes.
@@ -416,6 +442,24 @@ lo que cambies deja el guion obsoleto: la barra ofrece **Regenerar el guion**.
   verde arriba a la derecha, que salta con la primera palabra; en «✨ Elementos
   de esta imagen» se mueve, se cambia de tamaño o se quita (y quitada no
   vuelve). No toca ninguna imagen.
+  **«Entra con» (una imagen justo cuando la voz lo dice):** con «Imágenes:
+  guion», escribe la línea así: `Visual (entra con «abre el menú»): el menú de
+  ajustes abierto`. Son de 2 a 8 palabras SEGUIDAS copiadas de la voz de esa
+  escena; mejor con «Uso: exacto», porque con «adaptar» Claude puede cambiarlas.
+  También está en el guion visual, campo **«Entra con (opcional)»** de cada
+  plano. Si las palabras no están en la voz, avisa y la imagen entra repartida
+  como siempre. No paga imágenes: solo cambia cuándo entran.
+  **Cada escena con su voz:** en los vídeos nuevos de la Parrilla con «Imágenes:
+  guion», cada imagen se ve mientras se oye la voz de SU escena. Se hace solo y
+  no cuesta. Los vídeos hechos antes no cambian.
+- **Sin personas**: en un vídeo nuevo, la casilla «Sin personas: que en las
+  imágenes no salga nadie» (en «Qué dibujan las imágenes»), o la línea
+  **«Personas: no»** en la cabecera del guion de la Parrilla. Ni gente, ni
+  manos, ni siluetas. Se elige antes de dibujar y no cuesta más.
+- **«Estilo: <nombre>»** en la cabecera del guion de la Parrilla: ese estilo
+  sale ya elegido al pasarlo al Encargo y lo usa el piloto. Da igual mayúsculas
+  o tildes. Si no existe, o hay dos con ese nombre, lo avisa: el piloto se para
+  y no hace el vídeo con otro.
 - **El reparto y los sitios** (en un vídeo hecho): «Pedido para el reparto de
   sitios» es una frase para Claude al repartir; «Volver a repartir con este
   pedido» no paga imágenes.
@@ -463,7 +507,7 @@ cada palabra se ilumina al sonar y pulsar una salta ahí.
 
 ## Imágenes
 
-Un plano por cada trozo del guion. Arriba, **la tira de planos** (⚠ obsoleta,
+Un plano por cada trozo del guion. Arriba, **la tira de planos** (⚠ por actualizar,
 📝 con nota, ✓ revisada): pulsa uno para ir a él. Debajo de la imagen, **Lo
 que dice la voz** y **⬇ Descargar** / **⬇ Descargar todas**; **🎬 Esta imagen**
 (su movimiento y su 2.5D, gratis) y la nota: escribe qué le cambiarías y pulsa
@@ -522,6 +566,13 @@ del guion**.
 **Una imagen rehecha no entra en el MP4 hasta volver a montarlo**: el carril
 marca el Vídeo y la barra ofrece **Montar el vídeo · gratis**.
 
+**Imágenes que salieron antes de tus cambios.** Si después de dibujar cambias la
+voz, un rótulo o una línea «Visual:», sale un aviso con cuáles son y por qué.
+**No tienes que hacer nada**: el vídeo se monta gratis con ellas. **Darlas por
+buenas** cierra el aviso sin pagar ni volver a montar (las que tienen una nota
+tuya sin aplicar se quedan en la lista). **Redibujarlas** se paga, cambia esas
+imágenes por otras y pregunta antes con el precio.
+
 **Si OpenAI la rechaza** (su filtro no dibuja marcas, logos ni personajes con
 derechos):
 
@@ -544,15 +595,17 @@ redibujarla con el texto dentro, y se paga al aplicarla.
 ## Vídeo
 
 - **Montar el vídeo** (barra) junta imágenes, voz, subtítulos, música y
-  efectos en el MP4, sin pagar imágenes ya hechas.
+  efectos en el MP4. **Es gratis siempre que todas las imágenes estén hechas**,
+  aunque alguna sea de antes de un cambio. Solo se paga, y te pregunta antes,
+  si falta alguna por dibujar.
 - **Ajustes del montaje**: 🎵 Música, 💬 Subtítulos, 🏷️ Logo, ✨ Efectos y
   🎬 Movimiento y efectos. **Es el mismo panel que en el Encargo, y se comporta
   igual en los dos sitios: tocar un ajuste lo guarda pero NO monta nada.** La
   fila dice «· sin aplicar todavía», sale la franja **Hay N cambios del montaje
   sin aplicar**, y solo el botón de la barra **Montar el vídeo con N cambios ·
   gratis** los monta, todos de una vez (si solo cambió la mezcla, en segundos).
-  Ese botón no dibuja ninguna imagen: si hay imágenes viejas, al lado sale
-  **Montar el vídeo · ≈ X**, que las dibuja y pregunta antes. Lo cambiado y sin
+  Ese botón no dibuja ninguna imagen: las viejas tienen su propio aviso (ver
+  «Imágenes que salieron antes de tus cambios»). Lo cambiado y sin
   montar se queda apuntado aunque salgas o recargues la página.
   En un vídeo nuevo, lo que elijas va al borrador y entra en el primer montaje.
   - **Música**: cuánto se oye (Suave, Normal, Alta) y su ajuste fino, elegir un
@@ -577,6 +630,13 @@ redibujarla con el texto dentro, y se paga al aplicarla.
   **Arreglar los subtítulos**: los vuelve a dibujar y monta, sin pagar nada.
 - **Descargar** baja el MP4. **Por partes…** baja el vídeo con lo que elijas,
   cada audio suelto en WAV o un ZIP con todo. No cuesta nada.
+- **🌐 Hacer este vídeo en otro idioma** (debajo del vídeo montado): inglés,
+  portugués, francés, italiano o alemán. Crea un vídeo NUEVO con el guion
+  traducido, la voz en ese idioma, los subtítulos traducidos y **las mismas
+  imágenes**. Se paga la voz; las imágenes no se vuelven a pagar. Antes de
+  empezar dice lo que cuesta. El vídeo original no cambia. No se ofrece con
+  cambios sin generar ni con imágenes insertadas o quitadas a mano, y el texto
+  dibujado DENTRO de una imagen no se traduce.
 - **Publicar**: con el vídeo al día, la barra dice **Enviar a Publicar ›**.
 
 ## Publicar
@@ -936,8 +996,8 @@ Lo que prepara los vídeos antes de crearlos. Arriba, el **proyecto** (el
 cliente) como un chip que se cambia al pulsarlo, y **«+ Añadir guiones»**, que
 está siempre a mano. La **«i»** junto al título recuerda que la Parrilla es
 opcional: el Encargo de un vídeo se sigue pudiendo llenar a mano en Crear.
-Debajo, cinco pestañas: **Parrilla · Añadir guiones · Conversar con Claude ·
-Cuentas que te gustan · Marca del cliente**.
+Debajo, seis pestañas: **Parrilla · Añadir guiones · Conversar con Claude ·
+Cuentas que te gustan · Marca del cliente · Recibidos de Chrome**.
 
 ### Parrilla
 
@@ -998,14 +1058,17 @@ tres grupos:
   **Reintentar** (sigue donde iba; lo hecho no se paga otra vez), **Abrir el
   vídeo**, **Publicar ›** y **Quitar de la lista** (el vídeo se queda en Tus
   proyectos).
-- **En marcha y en cola**, con su etapa, su barra y **Parar**.
+- **En marcha y en cola**, con su etapa, su barra y **Parar**. Si el vídeo es del
+  piloto por calendario y ese sigue encendido, al pararlo empieza el guion
+  siguiente, que también se paga (te lo avisa): para parar el gasto, apágalo.
 - **Listos para publicar**, con sus **portadas**: «✓ puesta» y «Usar esta» para
   cambiar a la otra.
 
 **⚙ Ajustes del piloto**: lo mismo del diálogo como los de siempre, cuántos
 vídeos trabajan **a la vez** (2 de fábrica; dibujar y montar van igual de uno
 en uno) y el **cupo de Claude** por encima del cual no arranca un vídeo nuevo
-(90 %: espera solo a que se libere). Con el servidor reiniciado a mitad, el
+(90 %: espera solo a que se libere). Si el cupo se agota a mitad de un vídeo, el
+vídeo se queda esperando y sigue solo cuando vuelve, sin pagar otra vez lo hecho. Con el servidor reiniciado a mitad, el
 vídeo queda **interrumpido** y no sigue hasta que pulses «Reintentar».
 
 ### Piloto automático por calendario (niveles 2 y 3)
@@ -1063,7 +1126,25 @@ gustan») o **conversando con Claude** (te lleva al chat). Debajo, su
 formulario, «Cómo se usa» y «Dónde se guardan», y abajo la **barra** con el
 botón («Subir y convertir», «Pedir a Claude», «Escribir desde mis resultados»,
 «Convertir con Claude» o «Guardar en la Parrilla») y lo que gasta. Escribir
-guiones va con tu suscripción de Claude: no cuesta dinero aparte.
+guiones va con tu suscripción de Claude: no cuesta dinero aparte (salvo con clave
+de API de Claude, ver «Lo que cuesta dinero y lo que no»).
+
+**Lo que el Studio entiende en un guion:**
+
+- **La voz de cada escena**: «Voz:», «- Voz:», «Voz en off:» o «Locución:». Y las
+  escenas como «ESCENA 2», «ESC. 2», «Escena #2» o «ESCENA DOS».
+- **Lo que no se lee en voz alta**: «Música: …», «Nota: …» y «(pausa de 1
+  segundo)». Te dice qué líneas no ha usado; si alguna es locución, ponla dentro
+  de las comillas de «Voz:».
+- **«Diagramas:»** en la cabecera: ninguna, solo_si_lo_pide, equilibrada o
+  didactica. Sin la línea, manda el estilo.
+- **«Texto en pantalla:»** es una indicación, no se pone solo: los rótulos se
+  eligen en el vídeo.
+- **«Uso: exacto»** no cambia ni una palabra. Si el texto no cabe en la duración
+  que pides, te lo dice antes de empezar y te propone otra.
+- **Precios y medidas**: «S/ 1,200», «US$ 350» o «5 °C» se dicen con palabras en
+  la voz; en los subtítulos sale lo que escribiste.
+- **Si añades un guion con un código que ya existe**, te pregunta antes.
 
 ### Conversar con Claude
 
@@ -1216,7 +1297,7 @@ En la tarjeta de una gráfica, **Guardar como plantilla**: ponle nombre y marca 
   **tope al mes** y lo gastado. **Probar todas las claves** las prueba también.
 - **vidIQ (ideas, palabras clave y títulos)**: la clave MCP de la cuenta de
   vidIQ del Studio (app.vidiq.com → Account settings → MCP). **Probar** dice
-  cuántos créditos quedan. Va por el Claude de tu membresía, sin API de pago,
+  cuántos créditos quedan. Va por la misma cuenta de Claude del Studio
   y no hace falta conectar ningún canal. Sin ella, nada de vidIQ se enseña.
 - **Enviar al Studio — la extensión de Chrome**: (1) **Descargar la
   extensión** y descomprimirla con «Extraer todo»; (2) en `chrome://extensions`,
@@ -1228,6 +1309,17 @@ En la tarjeta de una gráfica, **Guardar como plantilla**: ponle nombre y marca 
   primer campo y «Probar». Se hace
   una vez por Chrome; lo que se pega se guarda solo aunque la ventanita se cierre.
 - **Calidad de las imágenes**: el punto de partida de los vídeos nuevos.
+- **Revisor de imágenes**: mira cada imagen con su trozo de guion y deja una nota
+  en las que no cuadran. **Manual** (solo cuando pulsas «Revisar imágenes»),
+  **Autónomo** (tras cada tanda rehace solo lo grave, una vez) o **Automático**
+  (rehace todo lo marcado y vuelve a mirar). Mirar usa Claude; **rehacer se
+  paga**, con sus topes: imágenes por tanda, gasto por vídeo y vueltas.
+- **Cómo se pronuncia**: una lista de palabras con cómo deben sonar, con letras
+  del español («Just Dance» → «Yast Dans»). El guion y los subtítulos no
+  cambian. Vale para las voces en español que grabes a partir de ahora.
+- **Consumo de Claude**: cuánto llevas de tu cupo (la ventana de 5 horas y la
+  semanal), a qué hora se reinicia y en qué se ha gastado, por día, tarea y
+  vídeo. Avisa al 70 % y al 90 %. **Medir ahora** hace una llamada mínima.
 - **Dictado al asistente**: con OpenAI o con el del navegador.
 - **Hora de tu región**: para que el chat y los vídeos enseñen tu hora.
 - **Novedades**: lo que ha cambiado en el sistema.

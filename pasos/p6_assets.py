@@ -61,6 +61,7 @@ import unicodedata
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -611,6 +612,28 @@ def _texto_clave(escena):
     # reconoce: su PNG no se mueve ni sale «obsoleto» por llevar mas voz.
     return medios.normalizar_texto(escena.get("narracion_imagen")
                                    or escena.get("narracion") or "")
+
+
+def linea_cambiada(ficha, escena):
+    """¿La imagen que hay se dibujo con OTRA linea «Visual:»? (modo guion)
+
+    La imagen se conserva --es la regla-- pero nadie lo decia: se corregia la
+    linea, la tanda costaba 0 y el plano seguia ensenando lo de antes como si
+    estuviera al dia. Se mira en el prompt con el que se dibujo, que ya esta en
+    su ficha: no hay que guardar nada nuevo ni entra en ninguna firma. Ante la
+    duda, no: si el plan de ahora no lleva la linea tal cual, o la reescribio el
+    corrector al rehacerla con una nota, no se puede comparar.
+    """
+    def llano(texto):
+        return " " + " ".join(re.findall(r"\w+", str(texto or "").lower())) + " "
+
+    linea = llano((escena.get("linea_gv") or {}).get("visual"))
+    con_que = llano(ficha.get("prompt"))
+    if not linea.strip() or not con_que.strip() or ficha.get("corrector") \
+            or linea not in llano(escena.get("prompt")) or linea in con_que:
+        return False
+    return medios.normalizar_texto(ficha.get("vale_linea") or "") \
+        != medios.normalizar_texto((escena.get("linea_gv") or {}).get("visual") or "")
 
 
 def _emparejar_con_previo(escenas, anteriores):
@@ -2030,6 +2053,39 @@ def _cartelas_por_inicio(escenas, por_texto, puestas):
     return salida
 
 
+def _cartelas_de_repetidas(escenas, p):
+    """De quien es cada cartela cuando VARIOS planos dicen la misma frase.
+    -> {id: ficha o None}, solo con los planos que repiten frase
+
+    El indice por texto guarda una sola ficha por frase: con «¿Y sabes por
+    que?» en los planos 1 y 10, la cartela puesta en el 1 salia tambien en el
+    10, y si cada uno tenia la suya los dos ensenaban la segunda (22-12-2026).
+    Cada ficha va UNA vez: primero a su numero, y las que sobren, en orden, a
+    los planos que quedan. No paga nada: la cartela va sobre la imagen del plano
+    (`cartelas.TODAS_SOBRE_IMAGEN`), que esta dibujada igual con ella o sin ella.
+    """
+    planos, fichas = {}, {}
+    for escena in escenas:
+        planos.setdefault(_texto_clave(escena), []).append(escena["id"])
+    for uid in sorted(p.get("unidades") or {}):
+        ficha = ((p["unidades"][uid] or {}).get("cartela"))
+        if isinstance(ficha, dict) and ficha.get("plantilla") and ficha.get("ancla"):
+            fichas.setdefault(_texto_clave({"narracion": ficha["ancla"]}), []).append(
+                (str(uid).split(":", 1)[-1], ficha))
+    salida = {}
+    for texto, sids in planos.items():
+        suyas = fichas.get(texto) or []
+        if not texto or len(sids) < 2 or not suyas:
+            continue
+        reparto = {sid: ficha for sid, ficha in suyas if sid in sids}
+        sobran = [ficha for sid, ficha in suyas if sid not in sids]
+        for sid in sids:
+            if sid not in reparto:
+                reparto[sid] = sobran.pop(0) if sobran else None
+        salida.update(reparto)
+    return salida
+
+
 def _marcar_cartelas(escenas, beats, p):
     """Marca los planos que son CARTELA en vez de imagen. Devuelve el resumen.
 
@@ -2044,6 +2100,7 @@ def _marcar_cartelas(escenas, beats, p):
     Un plano que se hace cartela pierde su prompt y sus assets: no se genera.
     """
     por_texto = _cartelas_por_texto(p)
+    repetidas = _cartelas_de_repetidas(escenas, p)
     plan, apartadas = {}, []
     for indice, escena in enumerate(escenas):
         # POR LO QUE DICE EL PLANO, Y SI NO POR SU NUMERO.
@@ -2058,7 +2115,8 @@ def _marcar_cartelas(escenas, beats, p):
         # Desde ahora la ficha guarda contra que texto se decidio (`ancla`) y
         # se busca por ahi. Las de antes no lo traen y siguen yendo por su
         # numero: sin saber contra que se decidieron, moverlas seria adivinar.
-        ficha = por_texto.get(_texto_clave(escena))
+        ficha = repetidas.get(escena["id"], None if escena["id"] in repetidas
+                              else por_texto.get(_texto_clave(escena)))
         if not isinstance(ficha, dict):
             ficha = _ajustes_unidad(p, f"escena:{escena['id']}").get("cartela")
             # CON ANCLA DE OTRA FRASE NO VA POR SU NUMERO (21-12-2026). Pasó en
@@ -4539,6 +4597,83 @@ def _recolocar_escenas(carpeta, escenas):
     informe["movidas"] = len(mueve)
     return informe
 
+
+class SinImagenes(RuntimeError):
+    """El corte nuevo deja planos sin imagen. `planos`: cuales."""
+    def __init__(self, planos):
+        self.planos = list(planos)
+        super().__init__("el corte nuevo deja sin imagen " + ", ".join(self.planos[:8]))
+
+
+def ensayar_recolocado(plan, *carpetas):
+    """Que dibujo se llevaria cada plano de `plan`. No toca nada. Con varias
+    carpetas manda la ultima (como `sembrar_trabajo`: la version sobre `trabajo/`).
+
+    -> {"sin_imagen": [ids], "de": {plano: de que numero viene su dibujo},
+        "otra_frase": [ids con un dibujo hecho para otra frase],
+        "otra_linea": [ids con un dibujo hecho con otra linea «Visual:»]}
+
+    Se ensaya en una carpeta aparte con ficheros vacios en lugar de los PNG: la
+    regla que decide que dibujo va a que plano es UNA (`_recolocar_escenas`), y
+    copiarla aqui seria tener dos."""
+    escenas = plan.get("escenas") or []
+    ensayo = tempfile.mkdtemp(prefix="corte_en_seco_")
+    try:
+        for carpeta in carpetas:
+            for nombre in (os.listdir(carpeta) if os.path.isdir(carpeta) else ()):
+                if nombre.endswith(".json"):
+                    medios.copiar(os.path.join(carpeta, nombre), os.path.join(ensayo, nombre))
+                elif nombre.endswith(".png"):
+                    # dentro va su numero: es lo que dice despues de donde vino
+                    medios.escribir_texto(os.path.join(ensayo, nombre), nombre[:-4])
+        _recolocar_escenas(ensayo, escenas)
+        de, otra, linea = {}, [], []
+        for escena in escenas:
+            sid = str(escena["id"])
+            ruta = os.path.join(ensayo, f"{sid}.png")
+            if not os.path.exists(ruta):
+                continue
+            with open(ruta, encoding="utf-8") as fh:
+                de[sid] = fh.read()
+            ficha = medios.leer_json(os.path.join(ensayo, f"{sid}.json"), {}) or {}
+            if _dibujo_de_otra_frase(ficha, escena):
+                otra.append(sid)
+            elif linea_cambiada(ficha, escena):
+                linea.append(sid)
+    finally:
+        shutil.rmtree(ensayo, ignore_errors=True)
+    # la segunda mitad de un plano largo copia la primera: no le falta
+    return {"sin_imagen": [str(e["id"]) for e in escenas
+                           if not cartelas.sin_imagen(e) and str(e["id"]) not in de
+                           and str(e.get("sigue_a") or "") not in de],
+            "de": de, "otra_frase": otra, "otra_linea": linea}
+
+
+def _sin_lo_viejo(resultados, viejas, de_que_dibujo=None, pagan=(), heredadas=False):
+    """De lo que ha salido de una pasada, lo que se puede sellar: todo menos lo
+    CONSERVADO que ya estaba viejo (por el dibujo que lleva, no por su numero ni
+    por su frase, que el corte cambia) o que se dibujo para otra frase (de los
+    que `pagan`: una cartela o una continuacion no tienen dibujo que cambiar).
+    `heredadas`: las piezas vienen tal cual de la pasada anterior (al volver a
+    cortar) y su `origen` es el de cuando se dibujaron, no «conservado»."""
+    viejas, de = set(viejas), de_que_dibujo or {}
+
+    def vieja(uid, ficha):
+        clase, _, nombre = uid.partition(":")
+        if heredadas and clase != "escena":
+            return uid in viejas
+        return (ficha or {}).get("origen") == "conservado" and (
+            (f"{clase}:{de.get(nombre, nombre)}" if clase == "escena" else uid) in viejas
+            or (uid in pagan and bool(ficha.get("obsoleta"))))
+    return {uid: ficha for uid, ficha in resultados.items() if not vieja(uid, ficha)}
+
+
+def _dibujo_de_otra_frase(ficha, escena):
+    """Si lo dibujado no es de lo que se dice aqui y nadie lo dio por bueno."""
+    return (not _mismo_dicho(_texto_clave(ficha), _texto_clave(escena))
+            and (medios.normalizar_texto(ficha.get("vale_para") or "") != _texto_clave(escena)))
+
+
 def _generar_escenas(plan, dirs, p, trabajo, toca, unidades, resultados, avisar,
                      forzar=False, notas_repaso=None, proyecto=None,
                      solo_conservar=False, solo_pedidas=None):
@@ -4670,10 +4805,7 @@ def _generar_escenas(plan, dirs, p, trabajo, toca, unidades, resultados, avisar,
                 # lo que dice AHORA»; guardarlo como un booleano haria que la
                 # proxima vez que cambiara la frase la imagen siguiera
                 # aprobada, que es justo lo que no se quiere.
-                ficha["obsoleta"] = (
-                    not _mismo_dicho(_texto_clave(ficha), _texto_clave(escena))
-                    and (medios.normalizar_texto(ficha.get("vale_para") or "")
-                         != _texto_clave(escena)))
+                ficha["obsoleta"] = _dibujo_de_otra_frase(ficha, escena)
                 with cerrojo:
                     resultados[uid] = ficha
                 continue
@@ -4716,7 +4848,7 @@ def _generar_escenas(plan, dirs, p, trabajo, toca, unidades, resultados, avisar,
                                       f"{escena['sigue_a']}.png")
                 if not os.path.exists(fuente):
                     raise RuntimeError(f"{sid}: sigue a {escena['sigue_a']} y esa "
-                                       f"imagen no esta generada todavia")
+                                       f"imagen no está generada todavía")
                 medios.copiar(fuente, destino)
                 meta = {"origen": "sigue", "coste": 0.0,
                         "sigue_a": escena["sigue_a"]}
@@ -5008,6 +5140,55 @@ def _copiados_del_plan(escenas):
             if e.get("sigue_a") or e.get("componente")}
 
 
+def _saldrian_iguales(plan, dirs, p, unidades=None, forzar=False, notas=None, solo_pedidas=None):
+    """Planos que van a acabar con la MISMA imagen, ANTES de dibujar. -> [[id, id]]
+
+    `_planos_repetidos` lo ve al final, con todos los demas ya pagados, y al
+    reintentar volvia a caerse igual (revision del 22-12-2026: un video que
+    cierra con la misma linea «Visual:» con la que abre). Un plano sin otro de
+    su sitio delante no lleva nada que dependa de lo que se dibuje hoy, asi que
+    su firma ya se sabe: si dos coinciden, el segundo saldria del banco con el
+    fichero del primero. Es el MISMO criterio que el del final, no otra
+    excepcion.
+    """
+    if p.get("motor_imagen") == "adoptar":
+        return []
+    escenas = plan["escenas"]
+    por_id = {e["id"]: e for e in escenas}
+    tamano = p2_brief.comun.ficha_formato(plan.get("formato"))["tamano_imagen"]
+    copiados, firmas, dibujar, antes = _copiados_del_plan(escenas), {}, set(), []
+    for escena in escenas:
+        sid = escena["id"]
+        if sid in copiados or _sin_imagen(escena):
+            continue
+        uid, destino = f"escena:{sid}", os.path.join(dirs["escenas"], f"{sid}.png")
+        anteriores, antes = antes, antes + [sid]
+        existe = os.path.exists(destino)
+        pedida = uid in set(unidades) if unidades is not None else bool(forzar)
+        if existe and not pedida:
+            firma = (medios.leer_json(destino[:-4] + ".json", {}) or {}).get("firma")
+            if firma:
+                firmas.setdefault(firma, []).append(sid)
+            continue
+        if solo_pedidas is not None and uid not in solo_pedidas:
+            continue
+        nota = _texto_feedback(_ajustes_unidad(p, uid).get("feedback"))
+        # el rehecho a mano se salta el banco, y el que lleva nota lo reescribe
+        # el corrector: ninguno de los dos puede salir de otro plano
+        if pedida and (nota or (forzar and existe)):
+            continue
+        if continuidad_de(escena, anteriores, por_id) and not _referencia_base(escena, p, dirs, dirs["cache"]):
+            continue
+        refs = _referencias_escena(escena, plan, dirs, p, dirs["cache"], {}, anteriores=[], notas=notas)
+        prompt = _prompt_completo(escena, refs, p["estilo"], feedback=nota,
+                                  idioma=plan.get("idioma") or "", formato=plan.get("formato") or "",
+                                  fichas_reparto=plan.get("assets"))
+        firma = _firma_imagen(prompt, p["calidad"], tamano, [medios.huella_fichero(r["ruta"]) for r in refs])
+        firmas.setdefault(firma, []).append(sid)
+        dibujar.add(sid)
+    return [sids for sids in firmas.values() if len(sids) > 1 and dibujar & set(sids)]
+
+
 def _planos_repetidos(resultados, trabajo, copiados=()):
     """Grupos de escenas que han acabado con un fichero identico.
 
@@ -5135,12 +5316,12 @@ def _exigir_catalogo(catalogo):
     if (catalogo.get("sets") or catalogo.get("reparto")):
         return
     raise RuntimeError(
-        "este paso necesita el catalogo visual y esta vacio. El catalogo dice "
-        "QUIEN sale (con nombre y descripcion fija, que es lo unico que impide "
+        "este paso necesita el catálogo visual y está vacío. El catálogo dice "
+        "QUIÉN sale (con nombre y descripción fija, que es lo único que impide "
         "que un personaje cambie de cara entre planos), DONDE ocurre cada tramo "
-        "y con que TONO. Sin el, los planos salen sin sitio y sin encuadre "
+        "y con qué TONO. Sin él, los planos salen sin sitio y sin encuadre "
         "asignado, y cada imagen acaba siendo la anterior con un retoque. "
-        "Pulsa «Construir escenarios» en Video: de ahi salen, leyendo el guion, "
+        "Pulsa «Construir escenarios» en Vídeo: de ahí salen, leyendo el guion, "
         "los sitios y el reparto que necesita este paso.")
 
 
@@ -5174,22 +5355,22 @@ def _exigir_estilo(p):
         tiene = bool(guia.get("guia")) if isinstance(guia, dict) else bool(guia)
         if not tiene and not (p.get("estilo") or {}).get("prompt"):
             raise RuntimeError(
-                "hay imagenes de estilo pero no hay guia escrita, y sin ella las "
+                "hay imágenes de estilo pero no hay guía escrita, y sin ella las "
                 "hojas de personaje y los planos se piden sin decir con palabras "
-                "como se dibuja este video. Escribela en la pestana de Video, en "
-                "«Estilo grafico»: se saca de las mismas imagenes que ya has "
+                "cómo se dibuja este vídeo. Escríbela en el estilo, en "
+                "«Cómo se ve»: se saca de las mismas imágenes que ya has "
                 "elegido y no cuesta ninguna imagen.")
         return
     if rutas:
         raise RuntimeError(
-            "ninguna de las imagenes de estilo existe en el disco del servidor: "
+            "ninguna de las imágenes de estilo existe en el disco del servidor: "
             + ", ".join(str(r) for r in rutas[:5])
-            + ". Vuelve a elegirlas en la pestana de Video.")
+            + ". Vuelve a elegirlas en el estilo, en «Cómo se ve».")
     raise RuntimeError(
         "este paso necesita al menos una imagen de estilo y no hay ninguna. "
         "Son las que le dicen al generador COMO dibujar (trazo, paleta, forma de "
-        "los personajes); el prompt de estilo solo no basta. Sacalas de un video "
-        "con el boton de extraer estilo, o apunta a fotogramas que ya tengas.")
+        "los personajes); el prompt de estilo solo no basta. Sácalas de un vídeo "
+        "con el botón de extraer estilo, o apunta a fotogramas que ya tengas.")
 
 
 #: Lado de la lamina de estilo. La misma proporcion en la que se generan los
@@ -5778,7 +5959,8 @@ MOTOR_CAMBIOS = {
 }
 
 OPCIONES_EJECUCION = ("solo_assets", "replantear", "rehacer", "tipos",
-                      "conservar_piezas", "solo_cortar", "restaurar", "solo_pedidas")
+                      "conservar_piezas", "solo_cortar", "restaurar", "solo_pedidas",
+                      "sin_huecos", "dejar_viejas")
 
 
 def _anotar_tiempo(paso, arranque, hechas, detalle=None, proyecto=None):
@@ -5814,7 +5996,8 @@ def _anotar_tiempo(paso, arranque, hechas, detalle=None, proyecto=None):
 
 def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
              replantear=False, rehacer=False, tipos=None, previo=None,
-             conservar_piezas=False, solo_cortar=False, restaurar=None, solo_pedidas=False):
+             conservar_piezas=False, solo_cortar=False, restaurar=None, solo_pedidas=False,
+             sin_huecos=False, dejar_viejas=None):
     """Construye assets y escenas. Si unidades no es None, solo esas.
 
     Con solo_assets se para despues de los assets (sets, reparto, mapas y
@@ -5836,6 +6019,12 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
     fuerte que hay-- era la unica que no forzaba nada, y quien cambiaba la guia
     de estilo y le daba a «Rehacer todo» se llevaba de vuelta las mismas
     imagenes de antes, sacadas de la cache, con el estilo viejo.
+
+    MONTAR CON LO QUE HAY (23-12-2026) usa dos opciones. `sin_huecos`, con
+    `solo_cortar`: si el corte nuevo deja un plano sin imagen, se para ANTES de
+    escribir nada. `dejar_viejas`: las unidades que ya estaban viejas (con
+    los numeros de ANTES de cortar): todo lo demas que se conserva se sella, y
+    esas --y los dibujos hechos para otra frase-- siguen diciendose viejas. Con `solo_cortar` y sin esta opcion no se sella nada, como siempre.
     """
     arranque_paso = time.time()
     p = _con_defectos(params)
@@ -5865,6 +6054,10 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
     avisar(0.03, "cortando la narracion en planos")
     plan = planificar(proyecto, p, replantear=replantear, previo=previo)
     necesarios = plan["assets"]
+    if solo_cortar and sin_huecos:
+        huecos = ensayar_recolocado(plan, dirs["escenas"])["sin_imagen"]
+        if huecos:
+            raise SinImagenes(huecos)
     _avisar_conservacion(plan, avisar)
 
     # El plan se escribe YA, antes de generar nada. Se escribia solo al final, y
@@ -6081,7 +6274,25 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
         # y tocar un set dejaba de ensuciar los planos rodados en el
         medios.escribir_json(os.path.join(trabajo, "dependencias.json"),
                              plan["dependencias"])
-        return _salidas_parciales(plan, resultados, inventario, necesarios, avisar)
+        parcial = _salidas_parciales(plan, resultados, inventario, necesarios, avisar)
+        if dejar_viejas is not None:
+            parcial["unidades"] = _sin_lo_viejo(resultados, dejar_viejas)
+        return parcial
+    if not solo_cortar:
+        iguales = _saldrian_iguales(plan, dirs, p, unidades=unidades, forzar=rehacer,
+                                    notas=_notas_del_repaso(proyecto),
+                                    solo_pedidas=set(unidades or []) if solo_pedidas else None)
+        if iguales:
+            linea = next((str((e.get("linea_gv") or {}).get("visual") or "") for e in escenas
+                          if e["id"] == iguales[0][-1]), "")
+            raise RuntimeError(
+                "no se ha dibujado ningún plano: " + "; ".join(" y ".join(g) for g in iguales[:4])
+                + " saldrían con la misma imagen, porque se describen igual"
+                + (f" («{linea[:80]}»). Cambia una de esas líneas en «Guion visual» (paso Imágenes), por "
+                   f"ejemplo con otro encuadre" if linea else
+                   ". Escribe una nota en uno de ellos (paso Imágenes) o cambia su frase en el guion")
+                + ", y vuelve a generar")
+    de_que_dibujo = ensayar_recolocado(plan, dirs["escenas"])["de"] if dejar_viejas else {}
     coste = _generar_escenas(plan, dirs, p, trabajo, toca, unidades,
                              resultados, avisar, forzar=rehacer,
                              notas_repaso=_notas_del_repaso(proyecto),
@@ -6106,9 +6317,11 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
             plan.setdefault("informe", {})["planos_repetidos"] = repetidos
         else:
             raise RuntimeError(
-                f"dos o mas planos han acabado con la MISMA imagen: {detalle}. "
-                f"Sus prompts salieron identicos y la cache devolvio el mismo "
-                f"fichero. Revisa que la narracion de cada plano entre en su prompt.")
+                f"dos o más planos han acabado con la MISMA imagen: {detalle}. "
+                f"Lo demás ya está dibujado y no se vuelve a pagar. Para seguir, cambia la "
+                f"descripción de {repetidos[0][-1]} si es igual que la de {repetidos[0][0]} y pulsa "
+                f"«Rehacer esta imagen» solo en ese plano: corregir la línea no basta, porque la "
+                f"imagen que ya existe se conserva.")
 
     avisar(0.97, "escribiendo el plan")
     medios.escribir_json(os.path.join(trabajo, "plan.json"), plan)
@@ -6123,6 +6336,20 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
         rehechas = dict(resultados)
     else:
         rehechas = {uid: ficha for uid, ficha in resultados.items() if uid in pedidas}
+    # LO QUE SE CONSERVA, SELLADO, menos lo que ya estaba viejo (`dejar_viejas`).
+    # Sin sellarlo, tras una voz regrabada quedaba TODO por actualizar: gratis
+    # mientras fuera todo, pero la primera nota en un plano lo volvia «parcial»
+    # y la tanda siguiente repagaba las demas (arbitro, 23-12-2026).
+    if dejar_viejas is not None:
+        rehechas = _sin_lo_viejo(
+            resultados, dejar_viejas, de_que_dibujo,
+            {f"escena:{e['id']}" for e in escenas if not cartelas.sin_imagen(e) and not e.get("sigue_a")},
+            heredadas=solo_cortar)
+        # ni la que cambio su linea «Visual:» y nadie ha dibujado con la nueva
+        por_uid = {f"escena:{e['id']}": e for e in escenas}
+        rehechas = {u: r for u, r in rehechas.items()
+                    if (r or {}).get("origen") != "conservado" or u not in por_uid
+                    or not linea_cambiada(r, por_uid[u])}
     # LO QUE SE DEVUELVE TRAS «QUITAR» (unir-planos): su imagen ya estaba
     # dibujada para ESA frase y se conserva, pero al retirarla el estado
     # olvido su registro. Se sella aqui --por su frase, nunca por su numero--
@@ -6194,7 +6421,7 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
         antes = set((plan_actual(proyecto) or {}).get("assets") or {})
         ahora_pide = set(plan.get("assets") or {})
         retirados += sorted(antes - ahora_pide)
-    _anotar_tiempo("assets", arranque_paso, len(rehechas),
+    _anotar_tiempo("assets", arranque_paso, 0 if solo_cortar else len(rehechas),
                    {"generadas": len(rehechas), "solo_assets": bool(solo_assets),
                     "unidades_pedidas": len(pedidas) if pedidas is not None else 0},
                    proyecto)

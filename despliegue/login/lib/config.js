@@ -38,9 +38,13 @@ const config = {
   secureCookies: bool(process.env.SECURE_COOKIES, true),
   trustProxy: Number(process.env.TRUST_PROXY || 1),
 
-  // Politica de bloqueo. Desde el 10-09-2026 el login no lleva usuario, asi
-  // que el bloqueo es DEL ACCESO ENTERO (una sola cuenta de fallos para la
-  // instalacion) y no por cuenta: sin nombre no hay a quien apuntar el fallo.
+  // Politica de bloqueo. Desde el 10-09-2026 el login no lleva usuario: sin
+  // nombre no hay cuenta a la que apuntar el fallo. Entonces se bloqueaba el
+  // ACCESO ENTERO, y eso dejaba a cualquiera desde internet cerrarle la puerta
+  // al dueno. Desde el 23-12-2026 el bloqueo es POR DIRECCION DE ORIGEN, y los
+  // fallos del conjunto solo hacen esperar (`frenoMs` en lib/db.js). Contra la
+  // fuerza bruta sigue estando lo de siempre: el limite por minuto de nginx,
+  // el de 20 cada cuarto de hora por direccion y las contrasenas de 24 letras.
   maxFailedAttempts: Number(process.env.MAX_FAILED_ATTEMPTS || 8),
   lockoutMinutes: Number(process.env.LOCKOUT_MINUTES || 15),
 

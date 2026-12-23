@@ -271,7 +271,7 @@ def _normalizar(params, estricto=True):
         opciones["duracion_objetivo_s"] = int(round(float(opciones["duracion_objetivo_s"])))
     except (TypeError, ValueError):
         if estricto:
-            raise ValueError("duracion_objetivo_s tiene que ser un numero de segundos")
+            raise ValueError("duracion_objetivo_s tiene que ser un número de segundos")
         opciones["duracion_objetivo_s"] = PARAMS_POR_DEFECTO["duracion_objetivo_s"]
 
     # el minimo se sube aqui y no en ejecutar() para que lo que describe el paso
@@ -314,11 +314,11 @@ def _normalizar(params, estricto=True):
         return opciones
 
     if not opciones["instrucciones"]:
-        raise ValueError("el brief esta vacio: escribe que quieres de este video")
+        raise ValueError("el brief está vacío: escribe qué quieres de este vídeo")
     if opciones["duracion_objetivo_s"] > DURACION_MAXIMA_S:
         raise ValueError(
             f"duracion_objetivo_s fuera de rango: {opciones['duracion_objetivo_s']}s "
-            f"(el maximo son {DURACION_MAXIMA_S}s)")
+            f"(el máximo son {DURACION_MAXIMA_S}s)")
     if opciones["palabras_por_bloque"] < 5:
         raise ValueError("palabras_por_bloque tiene que ser al menos 5")
     return opciones

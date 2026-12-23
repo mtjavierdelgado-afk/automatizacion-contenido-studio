@@ -350,7 +350,7 @@ def buscar_musica(animo="sobrio", duracion_s=0, cuantas=12, velocidad="low",
     """
     claves = _claves()
     if not claves.get("JAMENDO_CLIENT_ID"):
-        raise RuntimeError("falta la clave de Jamendo: ponla en Configuracion "
+        raise RuntimeError("falta la clave de Jamendo: ponla en Configuración "
                            "(el engranaje de arriba a la derecha)")
     etiquetas = ANIMOS.get(animo, animo) if animo else ""
     if extra:
@@ -810,7 +810,7 @@ def montar_banda(escenas, duracion_s, avisar=None, tramos=None):
         elegido = elegir_tema(candidatos, evitar=usados)
         if elegido is None:
             raise RuntimeError(f"tramo {tramo['i'] + 1}: Jamendo no ha devuelto "
-                               f"ningun tema «{tramo['animo']}» que se pueda bajar")
+                               f"ningún tema «{tramo['animo']}» que se pueda bajar")
         usados.append(str(elegido["id"]))
         puestos.append({**{k: elegido.get(k) for k in
                            ("fuente", "id", "titulo", "artista", "licencia",
@@ -842,6 +842,13 @@ def construir_cama(ficha, duracion_s, destino, avisar=None):
         return None, []
     cruce = float((ficha or {}).get("cruce_s") or CRUCE_S)
     total = float(duracion_s)
+    # EL CRUCE NO PUEDE DURAR MAS QUE EL TEMA QUE ENTRA (23-12-2026). En un
+    # video de menos de unos veinte segundos cada tema dura cinco o seis, el
+    # cruce de seis se comia el segundo entero y la musica callaba antes del
+    # final. En los largos no cambia nada.
+    if len(tramos) > 1:
+        cruce = max(0.1, min([cruce] + [total * float(t.get("fraccion") or 0) - 0.05
+                                        for t in tramos[1:]]))
     carpeta = os.path.dirname(os.path.abspath(destino))
     os.makedirs(carpeta, exist_ok=True)
 
@@ -921,7 +928,7 @@ def buscar_efectos(consulta, dur_min=0.2, dur_max=8.0, cuantos=15):
     """
     claves = _claves()
     if not claves.get("FREESOUND_API_KEY"):
-        raise RuntimeError("falta la clave de FreeSound: ponla en Configuracion "
+        raise RuntimeError("falta la clave de FreeSound: ponla en Configuración "
                            "(el engranaje de arriba a la derecha)")
     respuesta = requests.get(
         "https://freesound.org/apiv2/search/text/", timeout=45,
@@ -1659,9 +1666,15 @@ def filtro_de_mezcla(con_musica, con_efectos, duracion_s, lufs=MUSICA_LUFS,
                  if ya_normalizada
                  else f"loudnorm=I={lufs:.1f}:TP=-1.5:LRA=11,"
                       f"volume={subida:g}dB")
+        # EL FUNDIDO DEL FINAL. La cama lo trae puesto de `construir_cama`; el
+        # tema suelto va en bucle y se cortaba en seco a todo volumen con el
+        # ultimo fotograma (23-12-2026). Los mismos segundos que en la cama.
+        fundido = float(min(CRUCE_S, max(1.0, duracion_s * 0.05), duracion_s))
+        salida = ("" if ya_normalizada else
+                  f",afade=t=out:st={duracion_s - fundido:.3f}:d={fundido:g}")
         partes.append("[2:a]aresample=%d,aformat=channel_layouts=stereo,"
-                      "atrim=0:%.3f,%s[mus]"
-                      % (FRECUENCIA, duracion_s, nivel))
+                      "atrim=0:%.3f,%s%s[mus]"
+                      % (FRECUENCIA, duracion_s, nivel, salida))
         # EL DUCKING, con la llave APLANADA. Ver el bloque de constantes: con
         # la voz tal cual de llave, la musica subia 11,7 dB en el remate de cada
         # frase y se llevaba por delante la ultima palabra, que es donde suele

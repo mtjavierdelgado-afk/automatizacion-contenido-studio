@@ -9,10 +9,10 @@ ingesta → brief → guion → voz → revision_audio → assets → callouts �
 ```
 
 Esos son los ids del grafo y **no cambian**: renombrarlos invalidaría los
-proyectos guardados. En pantalla son **cinco paradas**, en la barra de abajo:
-los estilos, el encargo (con el material y las llamadas a la acción; se vuelve a
-él y se corrige también después de generar el guion), el guion, las imágenes y
-el vídeo, con el coste delante en todas.
+proyectos guardados. En pantalla son **seis pasos**, en el carril de la
+izquierda (en el móvil, arriba): Estilo, Encargo (con el material y las llamadas
+a la acción; se vuelve a él y se corrige también después de generar el guion),
+Guion, Voz, Imágenes y Vídeo, con el coste delante en todos.
 
 **No es un asistente: es un sistema de build.** Cada paso es una función de sus
 entradas, con hash de contenido. Cambiar algo no regenera todo — deja obsoleto
@@ -116,7 +116,7 @@ pasos/            los ocho pasos y lo que deciden (prompts, params, presets)
 motores/          el trabajo pesado: voz, imagen, mapas, movimiento, montaje
 web/              la interfaz: index.html + app.js + estilo.css, sin dependencias
 herramientas/     análisis estático propio (ver más abajo)
-docs/API.md       los 147 endpoints, generados del código
+docs/API.md       todas las rutas de la API, generadas del código
 ```
 
 **`nucleo/` no sabe de vídeo.** Es un grafo de pasos con versiones y firmas: se
@@ -149,7 +149,7 @@ powershell -NoProfile -File pruebas.ps1      # en Windows
 bash pruebas.sh                              # en Linux (el VPS, un clon)
 ```
 
-Veinticuatro suites. En Windows, **por PowerShell y no por el bash de Git**: Edge
+La lista de suites está en `pruebas.sh`. En Windows, **por PowerShell y no por el bash de Git**: Edge
 headless devuelve código 0 y no escribe el PNG cuando se lanza desde un shell
 sandboxeado, así que `prueba_pasos_visuales` falla con «Edge no generó ...png»
 sin que nada esté roto. En Linux, `pruebas.sh` hace lo mismo con el intérprete
@@ -158,11 +158,11 @@ el navegador de `ESTUDIO_EDGE`; `--solo <suite>` corre una suelta.
 
 Lo que se comprueba de verdad, y no es humo:
 
-- `prueba_api.py` (743) levanta el servicio y recorre la API entera.
-- `prueba_pasos_visuales.py` (229) monta un proyecto de verdad sobre el núcleo y
+- `prueba_api.py` levanta el servicio y recorre la API entera.
+- `prueba_pasos_visuales.py` monta un proyecto de verdad sobre el núcleo y
   ejecuta la cadena de imágenes, rótulos y montaje **hasta el MP4**. Se fabrica
   su propio material: no depende de ningún proyecto.
-- `prueba_piezas.py` (1035) las piezas una a una. **No puede pagar una imagen**:
+- `prueba_piezas.py` las piezas una a una. **No puede pagar una imagen**:
   deja el motor sin `generar` antes de empezar, así que una firma de cache que
   deje de acertar sale como un fallo con su traza y no como una factura.
 - `nucleo/prueba_adversarial.py` mata el proceso a mitad de una escritura, cruza

@@ -633,6 +633,11 @@ async function publicar() {
   if (Object.keys(AP.editando).some(r => AP.editando[r])) {
     if (!confirm('Tienes textos sin guardar. Si sigues, se publica con lo que estaba guardado. ¿Seguir?')) return;
   }
+  /* las redes marcadas y sin guardar tampoco viajan: que se sepa ANTES, como con los textos */
+  const guardadas = AP.datos.redes || [];
+  if (AP.redesBorrador && [...AP.redesBorrador].sort().join() !== [...guardadas].sort().join()) {
+    if (!confirm(`Has cambiado las redes y no las has guardado. Si sigues, sale en las de antes: ${guardadas.map(nombreRed).join(', ')}. ¿Seguir?`)) return;
+  }
   if (!confirm(`Se publicará el ${AP.datos.hueco_texto} en ${AP.datos.redes.map(nombreRed).join(', ')}. ¿Publicar así?`)) return;
   await accion(async () => {
     AP.datos = await pedir(`/api/aprobar/${encodeURIComponent(VIDEO)}/publicar`,

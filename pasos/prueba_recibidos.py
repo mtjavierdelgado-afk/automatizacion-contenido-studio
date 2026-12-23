@@ -1058,6 +1058,9 @@ def prueba_boton():
                and enviado["cifras"] == {"me_gusta": "12K"}, "con la nota, la captura y las cifras")
             ok(R.guardar(os.path.join(CARPETA, "proyectos"), enviado)["cifras"] == {"me_gusta": 12000},
                "y eso es justo lo que el Studio sabe guardar")
+            ok(pagina.is_disabled("#enviar"), "ya enviado, «Enviar» se apaga: no se manda dos veces lo mismo")
+            pagina.fill("#nota", "otra nota")
+            ok(not pagina.is_disabled("#enviar"), "y se enciende al cambiar la nota")
             pagina.close()
 
             # sin sesión (el login redirige) y SIN pestaña del Studio: lo dice

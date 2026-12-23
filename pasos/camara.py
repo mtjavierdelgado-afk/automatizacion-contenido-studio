@@ -212,19 +212,34 @@ def profundidad_de(montaje, indice=0):
 _NEGACION_DE_PERSONAS = re.compile(
     r"\b(?:no|without|nor|zero)\s+(?:\w+\s+){0,2}?"
     r"(?:people|persons?|humans?|figures?|faces?|hands?|one|guests?|visitors?)\b"
-    r"|\bnobody\b|\bno-one\b|\bsin\s+(?:gente|personas?)\b", re.I)
+    r"|\bnobody\b|\bno-one\b|\bsin\s+(?:gente|personas?)\b"
+    r"|\b(?:people|person)[- ]free\b", re.I)
 _PALABRAS_DE_PERSONA = re.compile(
     r"\b(?:people|persons?|humans?|man|men|woman|women|girl|boys?|girls|child|"
     r"children|kids?|friends?|couple|family|human faces?|portrait of a|"
     r"teachers?|students?|crowd|customers?|workers?|audience|"
     r"mothers?|fathers?|parents?|bab(?:y|ies)|toddlers?|baristas?|chefs?|hands?|"
     r"personas?|gente|hombres?|mujer(?:es)?|ni[nñ][oa]s?|amig[oa]s?|familia|"
-    r"madres?|padres?|beb[eé]s?|manos?)\b", re.I)
+    r"madres?|padres?|beb[eé]s?|manos?|"
+    # las que faltaban (23-12-2026): con ellas la 2.5D seguia torciendo caras.
+    # «cara», «face» y «designer» solo acompanadas: sueltas son «la mas cara»,
+    # «clock faces» o «a designer chair»
+    r"parejas?(?!\s+de\b)|client[ea]s?|arquitect[oa]s?|cociner[oa]s?|abuel[oa]s?|"
+    r"vecin[oa]s?|se[nñ]or(?:as?|es)?|j[oó]ven(?:es)?|estudiantes?|profesor(?:as?|es)?|"
+    r"dise[nñ]ador(?:as?|es)?|rostros?|caras?\s+(?:sonrientes?|felices|preocupadas?|de\s+sorpresa)|"
+    r"architects?(?!['’])|interior\s+designers?|"
+    r"designers?\s+(?:holding|standing|pointing|sitting|working|looking|smiling)|"
+    r"lady|ladies|gentlem[ae]n|grand(?:mothers?|fathers?|parents?)|"
+    r"teenagers?|neighbou?rs?|elderly|"
+    r"(?:her|his|their|smiling|happy|worried|tired|surprised)\s+faces?)\b", re.I)
 #: «family room», «kids' room»: el nombre de un sitio, no gente.
 _SITIO_CON_NOMBRE = re.compile(
     r"\b(?:family|kids?|children|baby|boys?|girls?|parents?|chefs?)(?:['’]s?)?\s+"
     r"(?:room|bedroom|bathroom|playroom|kitchen|area|corner|crib)s?\b"
     r"|\bhands?-free\b"
+    # para quien es el sitio, no quien sale en el
+    r"|\bpara\s+(?:toda\s+)?(?:la|tu|su|una)\s+familia\b"
+    r"|\bfor\s+(?:the|your|a)\s+(?:whole\s+|entire\s+)?family\b"
     r"|\b(?:clock|minute|hour)\s+hands?\b|\bsecond[- ]hand\b|\b(?:left|right)[- ]hand\s+(?:side|corner|wall)\b", re.I)
 #: La frase narrada viaja DENTRO del prompt (`p6_assets._con_narracion`) y en
 #: espanol dice «personas», «familia»... sin que salga nadie: se quita antes.

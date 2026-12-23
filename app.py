@@ -591,11 +591,24 @@ def _correr_paso(avisar, ctx, paso_id, unidades, opciones=None):
         raise
 
 
+def _sin_ensuciar_las_demas(ctx, unidades, opciones):
+    """REHACER UNA CON TODO SUCIO (una voz nueva): lo demas se conserva y se
+    sella, menos lo que alguien cambio. Sellando solo la pedida, las otras
+    quedaban como «unas pocas sucias» y la tanda siguiente las PAGABA enteras."""
+    opciones = dict(opciones or {})
+    if (unidades and "dejar_viejas" not in opciones
+            and len(ctx.estado.unidades_obsoletas("assets")) >= len(ctx.estado.unidades_declaradas("assets"))):
+        opciones["dejar_viejas"] = [u for u in _unidades_viejas(ctx) if u not in set(unidades)]
+    return opciones
+
+
 def _correr_paso_marcado(avisar, ctx, paso_id, modulo, unidades, opciones):
     """El cuerpo de `_correr_paso`, con el paso ya marcado."""
     params = ctx.estado.params(paso_id)
     admitidas = getattr(modulo, "OPCIONES_EJECUCION", ())
     extra = {k: v for k, v in (opciones or {}).items() if k in admitidas}
+    if paso_id == "assets":
+        extra = _sin_ensuciar_las_demas(ctx, unidades, extra)
     # Los motores de `motores/` se recargan solos cuando cambian, pero NO a
     # media tanda: dentro de esto quedan congelados (ver medios.trabajo_en_curso)
     def correr():
@@ -8740,6 +8753,13 @@ def _sellar_como_buenas(ctx, planos):
     unidades = {f"escena:{s}" for s in planos}
     plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
     unidades |= set(_con_sus_continuaciones(sorted(unidades), plan))
+    # CON TODO SUCIO (una voz nueva) no se sellan solo esas: las demas pasarian
+    # a ser «unas pocas sucias», que es lo que la tanda pide y PAGA una a una
+    sucias_a, declaradas = ctx.estado.unidades_obsoletas("assets"), ctx.estado.unidades_declaradas("assets")
+    todo_sucio = len(sucias_a) >= len(declaradas)
+    if todo_sucio:
+        siguen = {f"escena:{v['id']}" for v in _viejas_con_motivo(ctx)} | set(_unidades_viejas(ctx))
+        unidades |= set(declaradas) - siguen
     abajo = {}
     for paso in ("callouts", "render"):
         if ctx.proyecto.version_activa(paso):
@@ -8751,7 +8771,7 @@ def _sellar_como_buenas(ctx, planos):
                        quien="pantalla", sellar_paso=False)
     # NO QUEDA NADA MAS PENDIENTE: el paso tambien se da por hecho, o la barra
     # seguiria en «Poner al día» justo despues de cerrar el aviso
-    if not ctx.estado.unidades_obsoletas("assets") and ctx.estado.al_dia("voz") and not _voz_movida(ctx):
+    if not todo_sucio and not ctx.estado.unidades_obsoletas("assets") and ctx.estado.al_dia("voz") and not _voz_movida(ctx):
         ctx.estado.adoptar("assets", unidades=[], motivo=motivo, quien="pantalla")
     for paso, (al_dia, frescas) in abajo.items():
         ctx.estado.adoptar(paso, unidades=frescas, motivo=motivo,
@@ -14313,10 +14333,20 @@ def _correr_assets_de_tanda(avisar, ctx, unidades, opciones):
 def _sin_las_viejas(ctx, args, receta):
     """Los argumentos de una pasada de imagenes que dibuja SOLO lo que falta
     (`conservar_viejas`, 23-12-2026): sin pedir ninguna unidad, p6 conserva todo
-    lo que existe. Las viejas se quedan como estan y siguen diciendose viejas."""
+    lo que existe. Las viejas se quedan como estan y siguen diciendose viejas.
+
+    Con `redibujar_viejas` se piden esas y solo esas, por su nombre, y lo demas
+    se sella: la tanda de siempre no pide ninguna cuando una voz nueva las ha
+    ensuciado todas, y daba por buenas sin dibujarlas las que se habia
+    preguntado redibujar."""
+    _ctx, _unidades, opciones = args
+    viejas = (receta or {}).get("redibujar_viejas")
+    if viejas is not None:
+        clase = "asset:" if opciones.get("tipos") else "escena:"
+        # las hojas van en su tarea: en la de los planos ya estan hechas
+        return _ctx, [u for u in viejas if u.startswith(clase)], dict(opciones, dejar_viejas=[])
     if not (receta or {}).get("conservar_viejas"):
         return args
-    _ctx, _unidades, opciones = args
     return _ctx, None, dict(opciones, dejar_viejas=_unidades_viejas(ctx))
 
 
@@ -20515,6 +20545,16 @@ def _coste_previsto(ctx, pestanas, modo="pendientes"):
     hechas = (_imagenes_ya_generadas(ctx, planos, rehara) + hojas_hechas) if imagenes else 0
     hechas = min(hechas, imagenes)
     por_generar = max(0, imagenes - hechas)
+    if ("video" in pestanas and modo == "pendientes" and ctx.proyecto.version_activa("assets")
+            and planos.get("origen") == "el plan de este video"
+            and ctx.estado.entradas_movidas("assets") and ctx.estado.al_dia("voz")):
+        # LA TANDA VUELVE A CORTAR: con otro ritmo o una voz mas larga salen
+        # planos que el corte de ahora no tiene, y se pagaban sin decirlo
+        seco = _corte_en_seco(ctx)
+        huecos = len(seco["sin_imagen"]) + len(seco["sin_hoja"])
+        if huecos > por_generar:
+            por_generar, imagenes = huecos, max(imagenes, hechas + huecos)
+            usd_imagenes = round(imagenes * usd_imagen, 3)
     precio = AJUSTES.precio_por_imagen(calidad, modo=modo_imagen)
     ficha = {"imagenes": imagenes, "calidad": calidad,
              "usd_por_imagen": usd_imagen, "usd_imagenes": usd_imagenes,
@@ -20710,6 +20750,10 @@ def _plan_de_generacion(ctx, pestanas, modo="pendientes", datos=None):
     coste = _coste_previsto(ctx, pestanas, modo)
     if (datos or {}).get("sin_dibujar") or (datos or {}).get("conservar_viejas"):
         coste = _coste_sin_dibujar(ctx, coste)
+    elif (datos or {}).get("redibujar_viejas"):
+        coste = _coste_sin_dibujar(ctx, coste)
+        coste["imagenes_por_generar"] += coste["viejas"]["imagenes"]
+        coste["usd_por_generar"] = coste["usd_total"] = round(coste["usd_por_generar"] + coste["viejas"]["usd"], 3)
     return {
         "pestanas": list(pestanas), "modo": modo,
         "fases": fases,
@@ -20745,16 +20789,21 @@ def _viejas_con_motivo(ctx):
     Se dice el motivo porque casi siempre la imagen vale: lo mas corriente es
     que haya cambiado el rotulo que va encima (C6M01, 23-12-2026: diez imagenes
     buenas «viejas» solo por eso)."""
-    rehara = _unidades_que_rehara(ctx)
+    rehara = set(_unidades_viejas(ctx))
+    sucias = set(ctx.estado.unidades_obsoletas("assets"))
     plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
     sin_imagen = set(_planos_sin_su_imagen(ctx)[0])
     con_nota = {str(n["plano"]) for n in _notas_de_imagenes(ctx)}
     salida = []
     for escena in _escenas_que_pagan(plan):
         sid = str(escena["id"])
-        if f"escena:{sid}" not in rehara or sid in sin_imagen:
+        if f"escena:{sid}" not in sucias or sid in sin_imagen:
             continue
+        # la de otra frase cuenta aunque este TODO sucio, que es cuando la
+        # tanda de siempre no la pide y la daba por buena sin decirlo
         vieja = _obsolescencia(ctx, escena)
+        if f"escena:{sid}" not in rehara and not vieja:
+            continue
         if sid in con_nota:
             motivo = "tiene una nota sin aplicar"
         elif vieja.get("linea_cambiada"):
@@ -20771,8 +20820,16 @@ def _viejas_con_motivo(ctx):
 def _unidades_viejas(ctx):
     """Las unidades de `assets` que alguien ha cambiado y no se han vuelto a
     dibujar, TAMBIEN cuando la voz nueva las ha ensuciado todas (ahi la tanda no
-    pide ninguna y `_viejas_con_motivo` sale vacio). -> [uid]"""
+    pide ninguna y `_unidades_que_rehara` sale vacio). -> [uid]"""
     return sorted(set(_unidades_que_rehara(ctx) or ()) | set(ctx.estado.unidades_cambiadas("assets")))
+
+
+def _que_se_redibuja(ctx):
+    """Las unidades de «redibujar las viejas»: esos planos, sus continuaciones y
+    las hojas de personaje que hayan cambiado. -> [uid]"""
+    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    planos = _con_sus_continuaciones([f"escena:{v['id']}" for v in _viejas_con_motivo(ctx)], plan)
+    return planos + [u for u in _unidades_viejas(ctx) if u in (plan.get("assets") or {})]
 
 
 def _marcas_de(ruta):
@@ -20818,20 +20875,27 @@ def _corte_en_seco(ctx):
     try:
         p6 = PASOS_MODULOS.p6_assets
         version = ctx.proyecto.version_activa("assets")
-        carpeta = os.path.join(ctx.proyecto.ruta_paso("assets", version), "escenas")
+        # `trabajo/` tambien: lo pagado en una tanda cortada no se vuelve a pagar
+        sitios = [ctx.proyecto.ruta_trabajo("assets", crear=False), ctx.proyecto.ruta_paso("assets", version)]
+        escenas = [os.path.join(c, "escenas") for c in sitios]
+        hojas = [os.path.join(c, "assets", "reparto") for c in sitios]
         sueltos = [os.path.join(str(ctx.proyecto.raiz), n)
                    for n in ("planos_insertados.json", "planos_quitados.json")]
         clave = (str(ctx.proyecto.raiz), version, ctx.proyecto.version_activa("voz"),
                  ctx.estado.firma("assets"),
-                 tuple(os.path.getmtime(r) if os.path.exists(r) else 0 for r in [carpeta] + sueltos))
+                 tuple(os.path.getmtime(r) if os.path.exists(r) else 0 for r in escenas + hojas + sueltos))
         if clave not in _CORTES_EN_SECO:
             if len(_CORTES_EN_SECO) > 64:
                 _CORTES_EN_SECO.clear()
             plan = p6.planificar(ctx.proyecto, ctx.estado.params("assets") or {}) or {}
-            _CORTES_EN_SECO[clave] = p6.ensayar_recolocado(plan, carpeta)
+            _CORTES_EN_SECO[clave] = dict(p6.ensayar_recolocado(plan, *escenas), sin_hoja=[
+                uid for uid, f in (plan.get("assets") or {}).items()
+                if isinstance(f, dict) and f.get("tipo") == "reparto"
+                and not any(os.path.exists(os.path.join(c, f"{f.get('nombre') or uid.split(':', 1)[-1]}.png"))
+                            for c in hojas)])
         return _CORTES_EN_SECO[clave]
     except Exception:                                       # noqa: BLE001
-        return {"sin_imagen": [], "de": {}, "otra_frase": []}
+        return {"sin_imagen": [], "de": {}, "otra_frase": [], "sin_hoja": []}
 
 
 _CORTES_EN_SECO = {}
@@ -20849,35 +20913,40 @@ def _coste_sin_dibujar(ctx, coste):
     pagan = _planos_sin_su_imagen(ctx)[0]
     viejas = _viejas_con_motivo(ctx)
     usd_imagen = float(coste.get("usd_por_imagen") or 0)
-    rehara = _unidades_que_rehara(ctx)
-    hojas, al_dia = _hojas_de_reparto(ctx, rehara)
-    sin_hoja = hojas - _hojas_de_reparto(ctx)[1]
+    rehara = set(_unidades_viejas(ctx))
+    total, al_dia = _hojas_de_reparto(ctx, rehara)
+    con_hoja = _hojas_de_reparto(ctx)[1]
+    sin_hoja, hojas_viejas = total - con_hoja, con_hoja - al_dia
     faltan = len(pagan)
     movidas = ctx.estado.entradas_movidas("assets")
     voz = _voz_movida(ctx)
+    # dibujar una sola vuelve a cortar con lo de ahora (otro ritmo tambien):
+    # entonces cuentan los huecos del corte NUEVO, no los del viejo
+    seco = _corte_en_seco(ctx) if movidas or voz else None
     if voz:
-        faltan = max(faltan, len(_corte_en_seco(ctx)["sin_imagen"]))
+        faltan = max(faltan, len(seco["sin_imagen"]))
     elif movidas and (coste.get("planos") or {}).get("origen") == "el guion visual aprobado":
         # lineas «Visual:» nuevas: planos que el corte de ahora no tiene
-        faltan = max(faltan, (coste.get("imagenes_por_generar") or 0) - len(viejas) - (hojas - al_dia))
-    if faltan and movidas:
-        # DIBUJAR UNA VUELVE A CORTAR con lo de ahora (otro ritmo tambien): se
-        # dice lo que se va a pagar de verdad, no los huecos del corte viejo
-        faltan = max(faltan, len(_corte_en_seco(ctx)["sin_imagen"]))
+        faltan = max(faltan, (coste.get("planos") or {}).get("con_imagen", 0) - len(_escenas_que_pagan(
+            PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {})))
+    if seco:
+        sin_hoja = max(sin_hoja, len(seco["sin_hoja"]))
+        faltan = max(faltan, len(seco["sin_imagen"])) if faltan else 0
     # la hoja de un personaje solo hace falta si hay un plano que dibujar
     a_pagar = faltan + (sin_hoja if faltan else 0)
     usd = round(a_pagar * usd_imagen, 3)
     ficha = dict({k: v for k, v in coste.items() if k != "otra_calidad"},
                  faltan=faltan, imagenes=a_pagar, imagenes_hechas=0, imagenes_por_generar=a_pagar,
                  usd_por_generar=usd, usd_total=usd, usd_imagenes=usd)
-    # REDIBUJAR LAS VIEJAS TAMBIEN REHACE LA HOJA que haya cambiado: su precio
-    # va dentro, para que lo que se pregunta sea lo que se paga
-    ficha["viejas"] = {"imagenes": len(viejas), "planos": viejas,
-                       "usd": round((len(viejas) + (hojas - al_dia if viejas else 0)
-                                     - (sin_hoja if viejas and faltan else 0)) * usd_imagen, 3)}
+    # REDIBUJAR LAS VIEJAS rehace tambien la hoja que haya cambiado y, con otro
+    # ritmo pendiente, dibuja los planos nuevos del corte: va en su precio
+    nuevas = len(seco["sin_imagen"]) if seco and not faltan else 0
+    mas = nuevas + hojas_viejas + (0 if faltan else sin_hoja)
+    ficha["viejas"] = {"imagenes": len(viejas), "planos": viejas, "ademas": mas if viejas else 0,
+                       "usd": round((len(viejas) + mas) * usd_imagen, 3) if viejas else 0.0}
     # con la voz de ahora, los planos cuyo dibujo se hizo para otra frase: se
     # monta con ellos, pero se dice antes
-    ficha["otra_frase"] = _corte_en_seco(ctx)["otra_frase"] if voz else []
+    ficha["otra_frase"] = seco["otra_frase"] if voz else []
     return ficha
 
 
@@ -20973,8 +21042,15 @@ def _correr_cadena(avisar, ctx, pestanas, modo, datos, plan):
     # dentro de cada pestana, que es lo que impide un «9 de 8».
     total_publico = sum(len(f["pendientes"]) for f in plan["fases"])
     hechas_antes = 0
-    if (datos or {}).get("sin_dibujar"):
+    datos = dict(datos or {})
+    if datos.get("sin_dibujar"):
         _cortar_sin_dibujar(avisar, ctx)
+    if datos.get("redibujar_viejas"):
+        # primero se corta (gratis): con los numeros de ahora se sabe cuales son
+        if ctx.estado.entradas_movidas("assets"):
+            _correr_paso(_avisar_del_corte(avisar), ctx, "assets", [],
+                         {"solo_cortar": True, "dejar_viejas": _unidades_viejas(ctx)})
+        datos["redibujar_viejas"] = _que_se_redibuja(ctx)
     for ficha in plan["fases"]:
         pestana = ficha["pestana"]
         desde = float(ficha["desde"]) / total
@@ -20990,8 +21066,9 @@ def _correr_cadena(avisar, ctx, pestanas, modo, datos, plan):
         avisar_fase.al_cancelar = getattr(avisar, "al_cancelar", None)
 
         receta = _receta_de_video(ctx, pestana, datos)
-        if (datos or {}).get("conservar_viejas"):
-            receta = dict(receta, conservar_viejas=True)
+        for clave in ("conservar_viejas", "redibujar_viejas"):
+            if datos.get(clave):
+                receta = dict(receta, **{clave: datos[clave]})
         sin = _sin_de_la_tanda(datos)
         puestas = [t for t in recetas.puestas_de(pestana, receta)
                    if t not in sin]
@@ -21181,11 +21258,16 @@ def generar_video(pid: str, cuerpo: dict = Body(default=None)):
         raise ErrorApi(400, f"modo desconocido: {modo!r}. Usa 'todo' o 'pendientes'")
     if datos.get("sin_dibujar"):
         datos["sin_dibujar"] = _solo_en_la_del_mp4(datos.get("tanda"))
-    if datos.get("conservar_viejas") and str(datos.get("tanda") or "").strip().lower() \
+    for clave in ("conservar_viejas", "redibujar_viejas"):
+        if datos.get(clave):
+            datos[clave] = True
+    if (datos.get("conservar_viejas") or datos.get("redibujar_viejas")) and str(datos.get("tanda") or "").strip().lower() \
             not in ("render", "video"):
-        raise ErrorApi(400, "'conservar_viejas' es solo para las tandas 'video' y 'render'")
-    if modo == "todo" and (datos.get("sin_dibujar") or datos.get("conservar_viejas")):
-        raise ErrorApi(400, "'sin_dibujar' y 'conservar_viejas' montan lo pendiente: no van con modo 'todo'")
+        raise ErrorApi(400, "'conservar_viejas' y 'redibujar_viejas' son solo para las tandas 'video' y 'render'")
+    como = [c for c in ("sin_dibujar", "conservar_viejas", "redibujar_viejas") if datos.get(c)]
+    if len(como) > 1 or (como and modo == "todo"):
+        raise ErrorApi(400, "'sin_dibujar', 'conservar_viejas' y 'redibujar_viejas' van de uno en uno "
+                            "y con lo pendiente (no con modo 'todo')")
     elegidas = _con_origen(ctx, _pestanas_pedidas(datos))
 
     # MIRAR-Y-LANZAR, DENTRO DEL CERROJO. Comprobar fuera no vale: entre la

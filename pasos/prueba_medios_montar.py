@@ -7,11 +7,13 @@ Sin pagar ni salir a la red, con el motor de imágenes de mentira:
   3] con la voz regrabada (y solo con ella) se vuelve a cortar gratis antes de
      montar; si a un plano le falta su imagen se para sin tocar la versión de
      ahora; y con una vieja y una que falta se dibuja solo la que falta;
-  4] `sin_dibujar` solo vale en la tanda del MP4 y quita todo lo que dibuja.
+  4] `sin_dibujar` solo vale en la tanda del MP4 y quita todo lo que dibuja;
+  5 a 7] lo mismo con personajes, con todo sucio y con una tanda cortada a medias.
 
     python pasos/prueba_medios_montar.py
 """
 import contextlib
+import copy
 import glob
 import hashlib
 import os
@@ -140,6 +142,7 @@ def _con_motor(pr, es):
 
     def correr(_avisar, _ctx, paso, unidades, opciones=None):
         visto["pasadas"].append(sorted(opciones or {}))
+        opciones = servidor._sin_ensuciar_las_demas(_ctx, unidades, opciones)
         es.marcar_ejecutando(paso)
         r = P6.ejecutar(pr, es.params(paso), lambda *a, **k: None, unidades=unidades, **(opciones or {}))
         P6.propagar_dependencias(es, r["dependencias"])
@@ -312,6 +315,163 @@ def prueba_hoja():
         es.unidades_cambiadas = guardado
 
 
+MARINEROS = ("B001", "La tripulacion navega de noche hacia el puerto. Los marineros miran el muelle con calma antes de llegar.")
+CUARTA = ("B003", "La cuarta luz es la natural y entra por la ventana del fondo cada mañana de verano. "
+                  "Colócate siempre a su lado para cocinar y verás todos los colores como son de verdad.")
+
+
+def _con_reparto(bloque=MARINEROS):
+    """El vídeo de `_dibujado` con personajes, cada plano atado a su hoja como en la app."""
+    guardado = BLOQUES[0]
+    BLOQUES[0] = bloque
+    try:
+        pr, es, _p, uids = _dibujado()
+    finally:
+        BLOQUES[0] = guardado
+    P6.propagar_dependencias(es, P6.plan_actual(pr, "assets", estado=es)["dependencias"])
+    es.adoptar("assets")
+    return pr, es, uids, Ctx(pr, es)
+
+
+def _cambiar(es, uid, **datos):
+    p = copy.deepcopy(es.params("assets"))
+    p.setdefault("unidades", {}).setdefault(uid, {}).update(datos)
+    es.set_params("assets", p)
+    P6.propagar_dependencias(es, del_propio_paso=False)      # lo que hace PUT /params
+
+
+def _pasada(ctx, receta):
+    """Personajes y planos, como los corre la tanda."""
+    for tarea in ("piezas", "assets"):
+        _f, args = servidor._que_hace(tarea, ctx, receta)
+        servidor._correr_paso(_nada, ctx, "assets", args[1], args[2])
+
+
+def _redibujar(ctx):
+    """«Redibujar» del aviso, como `_correr_cadena`: corta gratis y pide esas."""
+    if ctx.estado.entradas_movidas("assets"):
+        servidor._correr_paso(_nada, ctx, "assets", [], {"solo_cortar": True, "dejar_viejas": servidor._unidades_viejas(ctx)})
+    _pasada(ctx, {"redibujar_viejas": servidor._que_se_redibuja(ctx)})
+
+
+def prueba_personajes():
+    print("\n[5] con personajes y la voz regrabada a la vez")
+    pr, es, uids, ctx = _con_reparto()
+    usa = {u: es.params("assets")["unidades"][u].get("assets") or [] for u in uids}
+    hoja, voz = "asset:estibadores", [MARINEROS, BLOQUES[1]]
+    with _con_motor(pr, es) as visto:
+        _otra_voz(pr, es, voz)
+        igual(es.unidades_cambiadas("assets"), [], "la voz sola no hace vieja a ninguna")
+        servidor._cortar_sin_dibujar(_nada, ctx)
+        ok(es.al_dia("assets"), "montar gratis las deja al día")
+        _pasada(ctx, {})
+        igual(visto["pagadas"], [], "y la tanda siguiente no paga nada")
+
+        _otra_voz(pr, es, voz, cada=1.09)
+        _cambiar(es, uids[2], direccion="otra cosa")
+        igual(es.unidades_cambiadas("assets"), [uids[2]], "tocar un plano tras la voz no hace viejos los de los personajes")
+        servidor._sellar_como_buenas(ctx, [uids[2].split(":")[1]])
+
+        _cambiar(es, hoja, feedback="con gorra roja")
+        suyos = [u for u in uids if hoja in usa[u]]
+        _otra_voz(pr, es, voz, cada=1.12)
+        igual(es.unidades_cambiadas("assets"), sorted([hoja] + suyos), "cambiar un personaje hace viejos sus planos, y nada más")
+        servidor._cortar_sin_dibujar(_nada, ctx)
+        igual(es.unidades_obsoletas("assets"), sorted([hoja] + suyos), "montar gratis no da por hecho ese cambio")
+        coste = _coste(ctx)
+        _redibujar(ctx)
+        igual((round(coste["viejas"]["usd"] / coste["usd_por_imagen"]), sorted(visto["pagadas"])),
+              (len(suyos) + 1, sorted([hoja.split(":")[1]] + [u.split(":")[1] for u in suyos])),
+              "redibujar paga lo que decía: el personaje y sus planos")
+        ok(es.al_dia("assets"), "y no queda nada viejo")
+
+
+def prueba_todo_sucio():
+    print("\n[6] con la voz nueva sin montar todavía (todo sucio)")
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es) as visto:
+        _cambiar(es, uids[1], direccion="otra cosa")
+        _otra_voz(pr, es)
+        coste = _coste(ctx)
+        igual([v["id"] for v in coste["viejas"]["planos"]], [uids[1].split(":")[1]], "el aviso sigue diciendo cuál es la vieja")
+        _redibujar(ctx)
+        igual(visto["pagadas"], [uids[1].split(":")[1]], "redibujar paga esa y solo esa")
+        ok(es.al_dia("assets"), "y las demás no quedan pendientes de pago")
+
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es) as visto:
+        _cambiar(es, uids[1], direccion="otra cosa")
+        _otra_voz(pr, es)
+        servidor._sellar_como_buenas(ctx, [uids[1].split(":")[1]])
+        servidor._cortar_sin_dibujar(_nada, ctx)
+        _pasada(ctx, {})
+        igual((visto["pagadas"], es.al_dia("assets")), ([], True), "darla por buena tampoco deja nada de pago detrás")
+
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es) as visto:
+        _cambiar(es, uids[1], direccion="otra cosa")
+        _otra_voz(pr, es, [BLOQUES[0], BLOQUES[1], CUARTA])
+        coste = _coste(ctx)
+        servidor._correr_paso(_nada, ctx, "assets", [], {"solo_cortar": True, "dejar_viejas": servidor._unidades_viejas(ctx)})
+        _pasada(ctx, {"redibujar_viejas": servidor._que_se_redibuja(ctx)})
+        igual((len(visto["pagadas"]), es.al_dia("assets")), (coste["imagenes_por_generar"] + coste["viejas"]["imagenes"], True),
+              "redibujar con planos que faltan paga las dos cosas que decía")
+
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es) as visto:
+        _cambiar(es, uids[0], direccion="otra cosa")
+        _otra_voz(pr, es)
+        servidor._correr_paso(_nada, ctx, "assets", [uids[2]], {})
+        igual(es.unidades_obsoletas("assets"), [uids[0]], "rehacer UNA a mano no deja las demás por pagar, ni tapa la vieja")
+        igual(visto["pagadas"], [uids[2].split(":")[1]], "y paga una")
+
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es):
+        servidor._correr_paso(_nada, ctx, "assets", None, {"solo_cortar": True})
+        for registro in es._doc["pasos"]["assets"]["unidades"].values():
+            registro.pop("propia", None)                     # un vídeo hecho antes de esta versión
+        es._guardar()
+        _cambiar(es, uids[1], direccion="otra cosa")
+        servidor._correr_paso(_nada, ctx, "assets", [uids[2]], {})
+        for registro in es._doc["pasos"]["assets"]["unidades"].values():
+            registro.pop("propia", None)
+        es._guardar()
+        _otra_voz(pr, es)
+        igual(es.unidades_cambiadas("assets"), [uids[1]], "en un vídeo de antes también se sabe cuál se había cambiado")
+
+
+def prueba_lo_que_falta():
+    print("\n[7] lo que falta, contado entero")
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es) as visto:
+        _otra_voz(pr, es, [BLOQUES[0], BLOQUES[1],
+                           ("B003", MARINEROS[1] + " La tripulacion saluda a los estibadores del muelle y amarra el barco despacio.")])
+        dice = _coste(ctx)["imagenes_por_generar"]
+        _pasada(ctx, {"conservar_viejas": True})
+        igual(dice, len(visto["pagadas"]), "un personaje nuevo entra en el precio")
+
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es) as visto:
+        _otra_voz(pr, es, [BLOQUES[0], BLOQUES[1], CUARTA])
+        ok(_coste(ctx)["faltan"] > 0, "la voz más larga pide planos nuevos")
+        reales = P6._planos_repetidos
+
+        def corte(*_a, **_k):
+            raise RuntimeError("corte de luz")
+        P6._planos_repetidos = corte
+        try:
+            _pasada(ctx, {"conservar_viejas": True})
+        except RuntimeError:
+            es.limpiar_marca("assets")
+        finally:
+            P6._planos_repetidos = reales
+        pagadas = len(visto["pagadas"])
+        coste = _coste(ctx)
+        _pasada(ctx, {"conservar_viejas": True})
+        igual((pagadas > 0, coste["faltan"], len(visto["pagadas"])), (True, 0, pagadas),
+              "lo pagado en una tanda cortada ni se cobra ni se anuncia otra vez")
+
+
 def prueba_nada_de_mas():
     print("\n[3f] lo que no es un plano viejo no sale en el aviso")
     pr, es, p, uids = _dibujado()
@@ -347,7 +507,8 @@ def prueba_tanda():
 
 
 def main():
-    for prueba in (prueba_viejas_y_buenas, prueba_cortar, prueba_hoja, prueba_nada_de_mas, prueba_tanda):
+    for prueba in (prueba_viejas_y_buenas, prueba_cortar, prueba_hoja, prueba_personajes, prueba_todo_sucio,
+                   prueba_lo_que_falta, prueba_nada_de_mas, prueba_tanda):
         prueba()
     M.shutil.rmtree(CARPETA, ignore_errors=True)
     print(f"\n{_cuenta[0]} comprobaciones, {len(_fallos)} fallos")

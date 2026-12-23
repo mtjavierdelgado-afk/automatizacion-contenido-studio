@@ -11638,7 +11638,8 @@ async function rehacerSubtitulosLight() {
 }
 
 /* `como` (23-12-2026): 'sin_dibujar' monta con las imágenes que hay, gratis;
-   'conservar_viejas' dibuja solo las que faltan y no toca las viejas. */
+   'conservar_viejas' dibuja solo las que faltan y no toca las viejas;
+   'redibujar_viejas' dibuja las viejas (y las que falten). */
 async function lanzarTandaLight(tanda, modo, avisado, como) {
   const v = APP.light.video;
   if (!v.pid) return;
@@ -13866,22 +13867,27 @@ function accionDeLaVoz() {
    generarlas, ponerlas al día o, si ya lo están, ir a mirarlas. */
 /* CAMBIAR IMÁGENES QUE YA ESTÁN SE PREGUNTA (23-12-2026): el botón es lo
    primero que se ve y se pulsaba sin saber que no hacía falta. */
-function seguirRedibujando(n, usd) {
+async function ponerAlDiaLasImagenes() {
+  const pid = videoAbierto().pid;
+  await refrescarPlanLight('render', true);   // el de la pantalla puede tener unos segundos
+  if (videoAbierto().pid !== pid) return;
   const v = viejasDelVideo();
-  if (!n || !v.n) return true;
-  return window.confirm(`${preguntaDeRedibujar(v.n, usd)} ¿Redibujar?`);
+  if (!v.n) { lanzarTandaLight('video'); return; }
+  if (window.confirm(`${preguntaDeRedibujar(v.n, v.usd)} ¿Redibujar?`)) lanzarTandaLight('video', 'pendientes', false, 'redibujar_viejas');
 }
 
 /* Lo que pasa si se redibuja, dicho igual en los dos sitios que lo preguntan. */
 function preguntaDeRedibujar(n, usd) {
   return (n === 1 ? 'Se vuelve a dibujar 1 imagen' : `Se vuelven a dibujar ${n} imágenes`)
     + ` (≈ ${usdCorto(usd)}): ${n === 1 ? 'la de ahora se cambia por otra' : 'las de ahora se cambian por otras'}. `
-    + 'No hace falta para montar: con las que ya tienes, el vídeo se monta gratis.';
+    + (viejasDelVideo().ademas ? `En ese precio van también ${plural(viejasDelVideo().ademas, 'imagen nueva', 'imágenes nuevas')} (personajes o planos que cambian). ` : '')
+    + (viejasDelVideo().faltan ? '' : 'No hace falta para montar: con las que ya tienes, el vídeo se monta gratis.');
 }
 
 function accionDeLasImagenes() {
   const v = APP.light.video;
   refrescarPlanLight('video');
+  refrescarPlanLight('render');   // las viejas y las que faltan salen de ahí
   const hayPlanos = !!versionDe(v.fichas.assets || {});
   const quedaVideo = quedaTandaLight('video');
   let plan = textoDelPlan('video');
@@ -13911,14 +13917,15 @@ function accionDeLasImagenes() {
       { disabled: dibujando, ayuda: 'Dibuja solo las que faltan. Las que ya tienes no se tocan.' })] };
   }
   if (quedaVideo === true) {
-    const etiqueta = n ? `Poner al día ${n} ${n === 1 ? 'imagen' : 'imágenes'}` : 'Poner al día las imágenes';
+    const cuantas = viejas.n || n;
+    const etiqueta = cuantas ? `Poner al día ${plural(cuantas, 'imagen', 'imágenes')}` : 'Poner al día las imágenes';
     /* CON LA COLA DE NOTAS DIBUJANDO NO SE OFRECE: el servidor la frena (409),
        pero un botón encendido que contesta «no» es un botón que miente. Sale
        apagado y con el motivo. */
     const dibujando = COLA_IMG.pid === v.pid && (!!COLA_IMG.actual || COLA_IMG.cola.length > 0);
     return { plan, botones: [botonDeBarra(h('button', { onclick:
-      () => { if (seguirRedibujando(n, usd)) lanzarTandaLight('video'); } }, etiqueta + precio),
-      { disabled: dibujando, secundario: viejasDelVideo().n > 0,
+      () => ponerAlDiaLasImagenes() }, etiqueta + (viejas.n ? ` · ≈ ${usdCorto(viejas.usd)}` : precio)),
+      { disabled: dibujando, secundario: viejas.n > 0,
         ayuda: dibujando ? 'Se están dibujando las imágenes de tus notas, una detrás de otra. '
           + 'Cuando acaben, se pueden poner al día las demás.'
           : unirAyuda(ayudaDiapositivas(hayMp4Light(), true, quedaVideo), plan) })] };
@@ -16330,7 +16337,7 @@ function viejasDelVideo() {
   const v = videoAbierto();
   const coste = (((v.planes || {}).render || {}).coste) || {};
   const viejas = coste.viejas || {};
-  return { n: Number(viejas.imagenes) || 0, usd: Number(viejas.usd) || 0, planos: viejas.planos || [],
+  return { n: Number(viejas.imagenes) || 0, usd: Number(viejas.usd) || 0, planos: viejas.planos || [], ademas: Number(viejas.ademas) || 0,
     faltan: Number(coste.faltan) || 0, usdFaltan: Number(coste.usd_por_generar) || 0 };
 }
 
@@ -22852,7 +22859,7 @@ async function montarElVideoLight(conAnimo, conViejas) {
     if (faltan && !window.confirm(`Para montar el vídeo hay que dibujar antes ${plural(faltan, 'imagen', 'imágenes')}: `
       + `≈ ${usdCorto(Number(coste.usd_por_generar) || 0)}. ¿Seguir?`)) return;
     if (conViejas && viejas.n && !window.confirm(`${preguntaDeRedibujar(viejas.n, viejas.usd)} ¿Redibujar y montar?`)) return;
-    const como = conViejas ? '' : (faltan ? 'conservar_viejas' : 'sin_dibujar');
+    const como = conViejas ? 'redibujar_viejas' : (faltan ? 'conservar_viejas' : 'sin_dibujar');
     const otra = (coste.otra_frase || []).length;
     if (otra) toast(textoOtraFrase(otra));
     const lanzar = () => lanzarTandaLight('render', 'pendientes', false, como);

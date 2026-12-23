@@ -4605,8 +4605,9 @@ class SinImagenes(RuntimeError):
         super().__init__("el corte nuevo deja sin imagen " + ", ".join(self.planos[:8]))
 
 
-def ensayar_recolocado(plan, carpeta):
-    """Que dibujo de `carpeta` se llevaria cada plano de `plan`. No toca nada.
+def ensayar_recolocado(plan, *carpetas):
+    """Que dibujo se llevaria cada plano de `plan`. No toca nada. Con varias
+    carpetas manda la ultima (como `sembrar_trabajo`: la version sobre `trabajo/`).
 
     -> {"sin_imagen": [ids], "de": {plano: de que numero viene su dibujo},
         "otra_frase": [ids con un dibujo hecho para otra frase]}
@@ -4617,12 +4618,13 @@ def ensayar_recolocado(plan, carpeta):
     escenas = plan.get("escenas") or []
     ensayo = tempfile.mkdtemp(prefix="corte_en_seco_")
     try:
-        for nombre in (os.listdir(carpeta) if os.path.isdir(carpeta) else ()):
-            if nombre.endswith(".json"):
-                medios.copiar(os.path.join(carpeta, nombre), os.path.join(ensayo, nombre))
-            elif nombre.endswith(".png"):
-                # dentro va su numero: es lo que dice despues de donde vino
-                medios.escribir_texto(os.path.join(ensayo, nombre), nombre[:-4])
+        for carpeta in carpetas:
+            for nombre in (os.listdir(carpeta) if os.path.isdir(carpeta) else ()):
+                if nombre.endswith(".json"):
+                    medios.copiar(os.path.join(carpeta, nombre), os.path.join(ensayo, nombre))
+                elif nombre.endswith(".png"):
+                    # dentro va su numero: es lo que dice despues de donde vino
+                    medios.escribir_texto(os.path.join(ensayo, nombre), nombre[:-4])
         _recolocar_escenas(ensayo, escenas)
         de, otra = {}, []
         for escena in escenas:
@@ -4643,15 +4645,19 @@ def ensayar_recolocado(plan, carpeta):
             "de": de, "otra_frase": otra}
 
 
-def _sin_lo_viejo(resultados, viejas, de_que_dibujo=None, pagan=()):
+def _sin_lo_viejo(resultados, viejas, de_que_dibujo=None, pagan=(), heredadas=False):
     """De lo que ha salido de una pasada, lo que se puede sellar: todo menos lo
     CONSERVADO que ya estaba viejo (por el dibujo que lleva, no por su numero ni
     por su frase, que el corte cambia) o que se dibujo para otra frase (de los
-    que `pagan`: una cartela o una continuacion no tienen dibujo que cambiar)."""
+    que `pagan`: una cartela o una continuacion no tienen dibujo que cambiar).
+    `heredadas`: las piezas vienen tal cual de la pasada anterior (al volver a
+    cortar) y su `origen` es el de cuando se dibujaron, no «conservado»."""
     viejas, de = set(viejas), de_que_dibujo or {}
 
     def vieja(uid, ficha):
         clase, _, nombre = uid.partition(":")
+        if heredadas and clase != "escena":
+            return uid in viejas
         return (ficha or {}).get("origen") == "conservado" and (
             (f"{clase}:{de.get(nombre, nombre)}" if clase == "escena" else uid) in viejas
             or (uid in pagan and bool(ficha.get("obsoleta"))))
@@ -6330,10 +6336,11 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
     # Sin sellarlo, tras una voz regrabada quedaba TODO por actualizar: gratis
     # mientras fuera todo, pero la primera nota en un plano lo volvia «parcial»
     # y la tanda siguiente repagaba las demas (arbitro, 23-12-2026).
-    if dejar_viejas is not None and (solo_cortar or pedidas is None):
+    if dejar_viejas is not None:
         rehechas = _sin_lo_viejo(
             resultados, dejar_viejas, de_que_dibujo,
-            {f"escena:{e['id']}" for e in escenas if not cartelas.sin_imagen(e) and not e.get("sigue_a")})
+            {f"escena:{e['id']}" for e in escenas if not cartelas.sin_imagen(e) and not e.get("sigue_a")},
+            heredadas=solo_cortar)
     # LO QUE SE DEVUELVE TRAS «QUITAR» (unir-planos): su imagen ya estaba
     # dibujada para ESA frase y se conserva, pero al retirarla el estado
     # olvido su registro. Se sella aqui --por su frase, nunca por su numero--

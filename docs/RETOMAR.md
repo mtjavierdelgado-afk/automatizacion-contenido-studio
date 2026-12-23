@@ -174,6 +174,7 @@ Lo que hay que leer antes de volver a tocar algo de aquí. Los que empiezan por
 | Cancelar durante la voz salía como un error de Cartesia | el `except` general se tragaba la cancelación |
 | «Montar el vídeo» cobraba imágenes que estaban bien | la tanda `render` llevaba dentro la de imágenes: un rótulo cambiado ensucia la unidad del plano y p6 la redibuja. Ahora se pide `sin_dibujar` |
 | Con una voz regrabada, «Aplicar» montaba las imágenes fuera de sitio | las capas iban sobre el corte de antes; ahora se vuelve a cortar (`_cortar_sin_dibujar`) |
+| Cambiar una imagen y regrabar la voz a la vez: el cambio se perdía o se pagaban de más las de los personajes | la voz ensucia TODAS las unidades y ya no se distingue cuál se cambió. Cada unidad guarda `propia` (la huella de lo suyo, sin lo que escribe `propagar_dependencias`) y «Redibujar» pide esas por su nombre (`redibujar_viejas`) |
 
 ### Del login (§4)
 

@@ -1382,8 +1382,11 @@ def encargo_de(guion, indice=0):
     exacto = uso == "exacto"
     avisos.extend(_avisos_de_lectura(g))
     duracion = enc.get("duracion_s") or g.get("duracion_s")
-    if exacto and _no_cabe(material, duracion):
-        avisos.append(_no_cabe(material, duracion))
+    # recortar pierde palabras tuyas: aviso (el piloto lo deja «a revisar»).
+    # Alargar no pierde nada: una nota, y el piloto termina como siempre
+    no_cabe = _no_cabe(material, duracion) if exacto else ""
+    if "recortará" in no_cabe:
+        avisos.append(no_cabe)
     if not duracion:
         avisos.append("sin duración: elígela en el Encargo")
     formato = enc.get("formato") or g.get("formato") or ""
@@ -1490,7 +1493,7 @@ def encargo_de(guion, indice=0):
     # NOTAS, no avisos: lo que siempre se dice y no es ningún problema. El
     # formato obliga a escribir «Visual:», así que como aviso salía en todos los
     # guiones y enseñaba a no leer ninguno (medios-motor, 23-12-2026)
-    notas = []
+    notas = [no_cabe] if no_cabe and "recortará" not in no_cabe else []
     if g.get("escenas"):
         n, con_voz = len(g["escenas"]), sum(not _es_hueco(e.get("voz")) for e in g["escenas"])
         notas.append(f"He leído {n} escena{'s' if n != 1 else ''}: {con_voz} con «Voz:» y "

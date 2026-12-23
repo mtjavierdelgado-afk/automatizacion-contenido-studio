@@ -159,7 +159,11 @@ def prueba_parrilla():
 def prueba_exacto():
     print("\n[2] un guion exacto que no cabe (C4)")
     _g, e = _leer("Duración: 10 s", "Duración: 60 s")
-    ok(any("alargará" in a and "Duración:" in a for a in e["avisos"]), "si no cuadra con la duración se dice antes")
+    ok(any("alargará" in a and "Duración:" in a for a in e["notas"]), "si le sobra tiempo se dice antes, como nota")
+    ok(not any("alargará" in a for a in e["avisos"]), "y no deja «a revisar» el vídeo del piloto")
+    voz = " ".join(["palabra"] * 120)
+    e = PA.encargo_de({"uso": "exacto", "encargos": [{"material": voz, "duracion_s": 15, "formato": "vertical"}]})
+    ok(any("recortará" in a and "Duración:" in a for a in e["avisos"]), "si no cabe, es un aviso: se perderían palabras")
     largo = " ".join(f"palabra{chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(100))
     igual(P3._cambios_en_el_propio(largo, largo), "", "el guion respetado no avisa")
     ok("100 palabras y ahora 60" in P3._cambios_en_el_propio(largo, " ".join(largo.split()[:60])),

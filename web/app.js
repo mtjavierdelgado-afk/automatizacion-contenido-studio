@@ -27094,7 +27094,7 @@ function plural(n, uno, varios) { return `${n} ${n === 1 ? uno : varios}`; }
 function tarjetaInicioSaludo() {
   const c = PUB.cola || {};
   const salen = programadosDeLaSemana().length;
-  const listos = (c.listos || []).filter(quedaPorPublicar).length;
+  const listos = (c.listos || []).length;
   const necesitan = (c.esperan_ok || []).length + (c.fallidos || []).length;
   const nombre = INI.usuario ? `, ${INI.usuario}` : '';
   return h('div', { clase: 'saludo-inicio' },

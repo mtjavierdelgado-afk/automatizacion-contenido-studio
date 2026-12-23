@@ -12441,7 +12441,8 @@ function bloquesLight() {
       h('span', { clase: 'crece' }),
       pausasDeBloqueLight(bloque.id).length ? h('button', {
         clase: 'mini fantasma', disabled: !!trabajoVideoLight(),
-        title: 'Quita la pausa larga de este bloque; el resto queda igual',
+        title: 'Quita la pausa larga de este bloque; el resto queda igual'
+          + (hayAudio ? '. La voz ya grabada la lleva puesta: para dejar de oírla hay que regrabar ese tramo, y se paga' : ''),
         onclick: () => quitarPausasLight({ bloques: [bloque.id] }),
       }, 'Quitar pausa') : null,
       h('button', {
@@ -12733,7 +12734,8 @@ function barraPausasLight() {
       + `${finales.length === 1 ? 'bloque' : 'bloques'} (${finales.join(', ')}) `
       // B8: con una sola, «se hace» y «no corta» (decía «La pausa... se hacen»)
       + `${finales.length === 1 ? 'se hace' : 'se hacen'} al montar el vídeo y `
-      + `${finales.length === 1 ? 'no corta' : 'no cortan'} la voz. `
+      + `${finales.length === 1 ? 'no corta' : 'no cortan'} la voz: puedes dejar`
+      + `${finales.length === 1 ? 'la' : 'las'}. `
     : '';
   if (!sobra) {
     return h('div', { clase: 'caja-info barra-pausas' },
@@ -12763,7 +12765,7 @@ async function quitarPausasLight(cuerpo) {
       method: 'POST', cuerpo,
     });
     toast((r.quitadas || []).length
-      ? `pausa quitada en ${r.quitadas.join(', ')}${v.audio ? ': regraba el audio para oírlo' : ''}`
+      ? `pausa quitada en ${r.quitadas.join(', ')}${v.audio ? '. En la voz ya grabada se sigue oyendo hasta que regrabes ese tramo (el precio, en Voz)' : ''}`
       : 'no había pausas que quitar');
     await cargarVideoLight(v.pid);
   } catch (e) { toast(`no se ha podido: ${e.message}`, true); }
@@ -14531,6 +14533,7 @@ function vistaPreviaLight() {
   const elementos = elementosDelPlano(e); if (elementos) caja.appendChild(elementos);
   const sinAplicar = quitadosSinAplicar(); if (sinAplicar) caja.appendChild(sinAplicar);
   const sinDibujar = insertadosSinAplicar(); if (sinDibujar) caja.appendChild(sinDibujar); // insertar-imagen
+  const deAntes = rotulosDeAntes(); if (deAntes) caja.appendChild(deAntes);
   const ajustar = ajustarImagenDelPlano(e, escenas); if (ajustar) caja.appendChild(ajustar);
   caja.appendChild(cuadroFeedbackEscena(e));
   /* EL REVISOR: pedir que mire las imágenes y ver lo que dejó (ver
@@ -15417,6 +15420,38 @@ function insertadosSinAplicar() {
       onclick: () => deshacerImagenInsertada({ id: a.id, insertada: { en: a.id, texto: a.texto, n: a.n,
         palabra: a.palabra } }, true) }, 'Deshacer'))));
   return caja;
+}
+
+/* RÓTULOS CON EL DISEÑO DE ANTES: al mejorar una plantilla, los vídeos hechos
+   siguen con la vieja (cambiarlos solos los dejaría todos obsoletos). Se dice y
+   se rehacen esos planos si se quiere: sus capas, ninguna imagen. */
+function rotulosDeAntes() {
+  const lista = (PREVIA.ficha || {}).rotulos_de_antes || [];
+  if (!lista.length) return null;
+  const uno = lista.length === 1;
+  return h('div', { clase: 'ajustar-imagen caja-info' },
+    h('span', { clase: 'ajustar-imagen-titulo' },
+      `${lista.length} ${uno ? 'rótulo' : 'rótulos'} con el diseño anterior`),
+    h('div', { clase: 'fila ajustar-absorbe' },
+      h('span', { clase: 'meta crece' }, `En ${lista.join(', ')}. ${uno ? 'Rehacerlo' : 'Rehacerlos'} no paga ninguna imagen; `
+        + 'después monta el vídeo para verlo.'),
+      h('button', { clase: 'mini', disabled: PREVIA.guardando || !!trabajoVideoLight(),
+        onclick: () => rehacerRotulosDeAntes(lista) }, `Rehacer ${uno ? 'el rótulo' : 'los rótulos'} · gratis`)));
+}
+
+async function rehacerRotulosDeAntes(lista) {
+  const v = videoAbierto();
+  PREVIA.guardando = true;
+  repintarVideo();
+  try {
+    const d = await pedir(API.ejecutar(v.pid, 'callouts'),
+      { method: 'POST', cuerpo: { unidades: lista.map(id => `escena:${id}`) } });
+    seguirPasadaDeCorte(v.pid, d.trabajo_id, lista[0], 'Rótulos con el diseño de ahora. Monta el vídeo para verlos (gratis)');
+  } catch (err) {
+    toast(err.message, true);
+  }
+  PREVIA.guardando = false;
+  repintarVideo();
 }
 
 function imagenInsertadaDelPlano(e) {

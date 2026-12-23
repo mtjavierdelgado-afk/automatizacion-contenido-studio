@@ -1770,6 +1770,7 @@ def _capa_de_cartela(escena, paleta, diseno, dirs, trabajo, svg_ruta, mov_ruta,
              "centro": entrada["centro"], "origen_centro": "cartela",
              "ventana_ini": entrada["ventana_ini"],
              "ventana_fin": entrada["ventana_fin"]}
+    ficha = cartelas.con_dibujo(ficha)
     medios.escribir_json(ficha_ruta, ficha)
     return ficha
 
@@ -2076,6 +2077,7 @@ def ejecutar(proyecto, params, avisar=None, unidades=None):
                  "origen_centro": entrada["origen_centro"],
                  "ventana_ini": entrada["ventana_ini"],
                  "ventana_fin": entrada["ventana_fin"]}
+        ficha = cartelas.con_dibujo(ficha)
         # LA PREVIA NO PUEDE TUMBAR EL PASO. Es una comodidad --el cuadro ya
         # compuesto para mirarlo antes de montar-- y el render no la necesita
         # para nada: se rasteriza con Edge, y un Edge que se cae en un plano se

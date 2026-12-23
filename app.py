@@ -8889,6 +8889,27 @@ def _insertar_en_la_previa(plan, escena):
     return salida
 
 
+def _rotulos_de_antes(ctx, plan):
+    """Los planos con el diseno ANTERIOR de su rotulo. -> [sid]
+
+    Solo un aviso (`cartelas.VERSION_DIBUJO`): no mueve ninguna firma, y
+    rehacerlos son sus capas y su trozo del montaje, ni una imagen. Con las
+    capas ya obsoletas no se dice: el proximo montaje las rehace igual."""
+    if not ctx.estado.al_dia("callouts"):
+        return []
+    cartelas = PASOS_MODULOS.cartelas
+    salida = []
+    for escena in plan.get("escenas") or []:
+        if not cartelas.es_cartela(escena):
+            continue
+        ruta = _ruta_de_version(ctx, "callouts", "movimiento", f"{escena.get('id')}.ficha.json")
+        ficha = PASOS_MODULOS.medios.leer_json(
+            os.path.join(ctx.proyecto.raiz, *ruta.split("/")), {}) if ruta else {}
+        if ficha and cartelas.dibujo_anterior(ficha):
+            salida.append(str(escena["id"]))
+    return salida
+
+
 def _insertados_sin_aplicar(ctx, plan):
     """Lo apuntado como insertado que el corte de ahora NO tiene (la tanda
     falló o se canceló, o se volvió a una versión anterior): se enseña con su
@@ -9276,6 +9297,8 @@ def leer_previsualizacion(pid: str):
         "quitados_sin_aplicar": _quitados_sin_aplicar(ctx, plan),
         # y lo insertado que no llegó a dibujarse (insertar-imagen)
         "insertados_sin_aplicar": _insertados_sin_aplicar(ctx, plan),
+        # los planos cuyo rotulo se dibujo con un diseno ya superado
+        "rotulos_de_antes": _rotulos_de_antes(ctx, plan),
         "audio": _audio_de_la_toma(ctx),
         # LA MUSICA Y LOS EFECTOS SOLO PARA EL PLAY SEGUIDO. Escena a escena se
         # oye la VOZ y nada mas: lo que se esta juzgando ahi es si la imagen
@@ -10441,9 +10464,9 @@ def _revisar_y_apuntar(avisar, ctx, planos=None, forzar=False):
     if planos is not None:
         pedidos = {str(p) for p in planos}
         imagenes_pedidas = {p: r for p, r in imagenes.items() if p in pedidos}
-        mirar = revisor.sin_revisar(ctx.proyecto, imagenes_pedidas, forzar=forzar)
+        mirar = revisor.sin_revisar(ctx.proyecto, imagenes_pedidas, forzar=forzar, plan=plan)
     else:
-        mirar = revisor.sin_revisar(ctx.proyecto, imagenes, forzar=forzar)
+        mirar = revisor.sin_revisar(ctx.proyecto, imagenes, forzar=forzar, plan=plan)
     if not mirar:
         return {"revisados": 0, "bien": 0, "marcadas": [], "fallos": []}
     assets = ctx.estado.params("assets") or {}
@@ -13874,17 +13897,37 @@ def _esta_al_dia(ctx, tarea):
         return bool(plan.get("escenas"))
     if tid == "plan_cartelas":
         unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
-        return any((u or {}).get("cartela") for u in unidades.values())
+        if any((u or {}).get("cartela") for u in unidades.values()):
+            return True
+        # HECHO Y SALIO SIN NINGUNA (23-12-2026): con las imagenes al dia y el
+        # plan ya corrido, no falta nada. Sin esto un video recien hecho ponia
+        # «Imágenes por poner al día» y pulsar no lo quitaba nunca. Se lee de la
+        # bitacora y no de un param: nada de esto entra en ninguna firma.
+        return ctx.estado.al_dia("assets") and any(
+            r.get("evento") == "plan_cartelas" and (r.get("datos") or {}).get("aplicar")
+            for r in ctx.bitacora.leer(paso="assets"))
     if tid == "direccion":
         return _direccion_al_dia(ctx)
     if tid == "piezas":
         # las piezas viven dentro de assets: si assets esta al dia, estan
         return ctx.estado.al_dia("assets")
     if tid == "banda_sonora":
-        return bool((ctx.estado.params("render") or {}).get("musica"))
+        return bool((ctx.estado.params("render") or {}).get("musica")) \
+            or _montado_y_sin_clave(ctx, "JAMENDO_CLIENT_ID")
     if tid == "efectos":
-        return bool((ctx.estado.params("render") or {}).get("efectos"))
+        return bool((ctx.estado.params("render") or {}).get("efectos")) \
+            or _montado_y_sin_clave(ctx, "FREESOUND_API_KEY")
     return False
+
+
+def _montado_y_sin_clave(ctx, clave):
+    """El video esta montado y al dia, y falta la clave para lo que le falta.
+
+    Sin la clave de Jamendo o de FreeSound la tanda monta el video sin musica o
+    sin efectos y lo avisa. Despues la pantalla decia «Vídeo obsoleto» para
+    siempre: pulsar no podia arreglarlo. Con el video POR montar sigue sin estar
+    al dia, para que la tanda lo intente y lo diga (`_sonido_que_no_tumba`)."""
+    return ctx.estado.al_dia("render") and not (_sonido()._claves() or {}).get(clave)
 
 
 def _direccion_al_dia(ctx):

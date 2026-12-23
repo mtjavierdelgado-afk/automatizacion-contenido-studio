@@ -58,13 +58,25 @@ PAPELES = {"alerta": "#ff3b30", "bien": "#22c55e", "texto": "#ffffff", "negro": 
 TIPOS = ("texto", "insignia", "flecha", "circulo", "rayo", "icono", "etiqueta",
          "banda", "subrayado", "estrellas", "cinta")
 
+#: Los trazos de la foto explicada (rama foto-explicada, 22-12): se aceptan al
+#: guardar y se dibujan, pero NO se ofrecen en «añadir» (la API sigue dando
+#: `TIPOS`): sus coordenadas son de la foto y los pone «📐 Medidas».
+TIPOS_EXPLICA = ("cota", "arco", "zona")
+
 MAX_POR_PLANO = 6
 DURA_DEFECTO = 1.6
 
 
+def es_explica(el):
+    """Un trazo de la foto explicada: se queda hasta el final del plano, no
+    acorta a los demas ni le acortan, y entra apareciendo."""
+    return isinstance(el, dict) and el.get("rol") == "explica"
+
+
 def limpiar(lista):
     """Los elementos de un plano, validados. -> list (nunca lanza)."""
-    crudos = [e for e in (lista or []) if isinstance(e, dict) and e.get("tipo") in TIPOS][:MAX_POR_PLANO]
+    crudos = [e for e in (lista or []) if isinstance(e, dict)
+              and e.get("tipo") in TIPOS + TIPOS_EXPLICA][:MAX_POR_PLANO]
     salida = []
     for crudo, limpio in zip(crudos, grafismo.limpiar_elementos(crudos)):
         # los colores por papel («acento») no son #rrggbb: grafismo los quitaria
@@ -173,7 +185,7 @@ def _colores(el, paleta):
 
 
 def _centro(el, W, H):
-    if el.get("tipo") in ("flecha", "rayo"):
+    if el.get("tipo") in ("flecha", "rayo", "cota", "arco", "zona"):
         x = (float(el.get("x", 0.3)) + float(el.get("x2", 0.6))) / 2
         y = (float(el.get("y", 0.3)) + float(el.get("y2", 0.6))) / 2
         return x * W, y * H
@@ -222,7 +234,11 @@ def momentos(elementos, escena, duracion):
     un elemento se va cuando salta el siguiente (si no, dos en pantalla a la
     vez se pisan y ninguno se lee). Nunca menos de 0,6 s a la vista."""
     tiempos = [list(momento(el, escena, duracion)) for el in elementos]
-    orden = sorted(range(len(tiempos)), key=lambda i: tiempos[i][0])
+    for i, el in enumerate(elementos):
+        if es_explica(el):
+            tiempos[i][1] = round(max(tiempos[i][0] + 0.25, duracion - 0.04), 3)
+    orden = sorted((i for i in range(len(tiempos)) if not es_explica(elementos[i])),
+                   key=lambda i: tiempos[i][0])
     for a, b in zip(orden, orden[1:]):
         siguiente = tiempos[b][0]
         if tiempos[a][1] > siguiente - 0.05:
@@ -246,7 +262,8 @@ def fragmento(escena, elementos, salida, paleta, duracion):
         desde, hasta = tiempos[i]
         cx, cy = _centro(resuelto, W, H)
         uid = f"el{re.sub(r'[^A-Za-z0-9]', '', str(escena.get('id') or ''))}{i}"
-        piezas.append(_animado(interior, el.get("entrada") or "pop", desde, hasta, cx, cy, W, uid))
+        entrada = "aparece" if es_explica(el) else (el.get("entrada") or "pop")
+        piezas.append(_animado(interior, entrada, desde, hasta, cx, cy, W, uid))
     if not piezas:
         return ""
     return grafismo.css_fuentes(grafismo.fuentes_de(elementos)) + "".join(piezas)

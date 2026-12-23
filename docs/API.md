@@ -43,6 +43,10 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `POST` | `/api/proyectos/{pid}/espacio_fijo/aplicar` | Guarda el espacio fijo de un video hecho y ajusta su catalogo. No dibuja nada. |
 | `GET` | `/api/proyectos/{pid}/espacio_fijo/imagen` | La imagen de referencia del espacio fijo de este video. |
 | `POST` | `/api/proyectos/{pid}/espacio_fijo/rehacer` | Rehace SOLO los planos pedidos de los que cambian con el espacio fijo (se paga). |
+| `GET` | `/api/proyectos/{pid}/explicadas` | {foto, planos: {sid: {...}}, candidatos: [sid], maximo}: lo que sale en |
+| `POST` | `/api/proyectos/{pid}/explicadas/aplicar` | {planos: {sid: [trazos]}}: pone los trazos de esos planos (una lista |
+| `POST` | `/api/proyectos/{pid}/explicadas/proponer` | Claude mira las fotos de los planos que dicen una medida (o {planos}) |
+| `GET` | `/api/proyectos/{pid}/explicadas/proponer/{rid}` | — |
 | `POST` | `/api/proyectos/{pid}/exportar` | Prepara el vídeo, o una parte, para descargar (gratis, no toca el proyecto). |
 | `GET` | `/api/proyectos/{pid}/exportes/{ruta:path}` | Un fichero preparado por /exportar, para descargar con su nombre. |
 | `POST` | `/api/proyectos/{pid}/feedback` | Feedback general o sobre una unidad; rehace SOLO lo que apunta. |
@@ -72,6 +76,7 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `PUT` | `/api/proyectos/{pid}/planos/{sid}/elementos` | {elementos: [...]} de UN plano (vacia, los quita). Deja pendientes ese |
 | `POST` | `/api/proyectos/{pid}/planos/{sid}/elementos/nota-ia` | LA OTRA OPCION (se paga al aplicarla): una nota de imagen que pide |
 | `POST` | `/api/proyectos/{pid}/planos/{sid}/elementos/vista` | La imagen del plano con sus elementos encima, quietos (todos a la vez), |
+| `POST` | `/api/proyectos/{pid}/planos/{sid}/explicadas/vista` | El plano como saldra quieto en el video, con {elementos?} (sin ellos, |
 | `POST` | `/api/proyectos/{pid}/planos/{sid}/insertar` | Inserta una imagen nueva en `sid`. {palabra, que, usd} |
 | `PUT` | `/api/proyectos/{pid}/planos/{sid}/montaje` | {movimiento?: quieto|sobrio|vivo|dinamico|null, profundidad?: true|false|null} |
 | `POST` | `/api/proyectos/{pid}/planos/{sid}/quitar` | Quita la imagen `sid`: su voz pasa a la de antes o a la de después. |
@@ -391,6 +396,7 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `GET` | `/api/graficas/carrusel/catalogo` | Las familias (una por plantilla) y los tipos de lámina. |
 | `GET` | `/api/graficas/catalogo` | — |
 | `GET` | `/api/graficas/iconos` | Los iconos que se pueden poner en una lámina (graficas-3c-extras): id, |
+| `GET` | `/api/graficas/redes/catalogo` | Los sitios de cada red («Adaptar a las redes») y qué diseño usa cada uno. |
 | `GET` | `/api/graficas/tipografia/{fichero}` | Una letra de la lista, para que el editor escriba con la misma que el PNG. |
 | `POST` | `/api/graficas/{cid}/capas` | Una pieza nueva que nace en capas (un carrusel, como trabajo: 202). |
 | `POST` | `/api/graficas/{cid}/capas/crear` | La pieza del «+ Crear», sin guardar (el editor la abre en el modo |
@@ -413,9 +419,9 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `GET` | `/api/graficas/{cid}/kit` | — |
 | `PUT` | `/api/graficas/{cid}/kit` | — |
 | `GET` | `/api/graficas/{cid}/logo/{variante}` | El logo del proyecto («normal») o el de fondo oscuro del Kit («oscuro»), |
-| `GET` | `/api/graficas/{cid}/piezas` | — |
+| `GET` | `/api/graficas/{cid}/piezas` | Las gráficas del proyecto, la última primero. Las que se adaptaron a las |
 | `POST` | `/api/graficas/{cid}/piezas` | — |
-| `DELETE` | `/api/graficas/{cid}/piezas/{pieza_id}` | — |
+| `DELETE` | `/api/graficas/{cid}/piezas/{pieza_id}` | Borra una gráfica. Si se adaptó a las redes, `versiones` dice qué pasa con |
 | `PUT` | `/api/graficas/{cid}/piezas/{pieza_id}` | — |
 | `GET` | `/api/graficas/{cid}/piezas/{pieza_id}/capas` | La pieza en capas: la guardada si sigue valiendo, o la pieza de siempre |
 | `PUT` | `/api/graficas/{cid}/piezas/{pieza_id}/capas` | Guarda la versión en capas de una pieza, al lado de la de siempre. Un |
@@ -425,7 +431,20 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 | `GET` | `/api/graficas/{cid}/piezas/{pieza_id}/laminas.pdf` | El carrusel en PDF para LinkedIn: los JPG tal cual, sin «Desliza →». |
 | `GET` | `/api/graficas/{cid}/piezas/{pieza_id}/laminas.zip` | Todas las láminas en un ZIP (JPG o PNG), con sus textos alternativos. |
 | `POST` | `/api/graficas/{cid}/piezas/{pieza_id}/laminas/preparar` | «Preparar las láminas»: vuelve a guardar lo último guardado, como trabajo |
+| `GET` | `/api/graficas/{cid}/piezas/{pieza_id}/redes` | Las versiones por red de una gráfica (o las de su original, si es una |
+| `POST` | `/api/graficas/{cid}/piezas/{pieza_id}/redes` | Hace, o pone al día, las versiones de una gráfica para los sitios marcados: |
+| `GET` | `/api/graficas/{cid}/piezas/{pieza_id}/redes.zip` | Todas las versiones en un ZIP, con una carpeta por red. |
+| `POST` | `/api/graficas/{cid}/piezas/{pieza_id}/redes/aceptar` | «Mantener la mía» y «Está bien así», sobre una versión: quita su aviso |
+| `GET` | `/api/graficas/{cid}/piezas/{pieza_id}/textos` | Lo que enseña «Guardar como plantilla»: los textos de una gráfica y si lleva foto. |
+| `GET` | `/api/graficas/{cid}/plantillas` | «Tus plantillas» de este proyecto, la última primero. |
+| `POST` | `/api/graficas/{cid}/plantillas` | «Guardar como plantilla»: {pieza, nombre, cambian: [clave de texto], foto}. La gráfica no cambia. |
+| `DELETE` | `/api/graficas/{cid}/plantillas/{tid}` | Borra una plantilla; las gráficas hechas con ella se quedan. |
+| `PUT` | `/api/graficas/{cid}/plantillas/{tid}` | Cambia el nombre de una plantilla: {nombre}. |
+| `POST` | `/api/graficas/{cid}/plantillas/{tid}/crear` | «Crear la gráfica» con una plantilla: {textos, foto?, encuadre?, sitios?}. |
+| `GET` | `/api/graficas/{cid}/plantillas/{tid}/miniatura.jpg` | La imagen de la gráfica con la que se guardó. |
+| `POST` | `/api/graficas/{cid}/plantillas/{tid}/vista` | Cómo queda con {textos, foto?, encuadre?}, y con `diseno`, en esa red. No guarda nada. |
 | `POST` | `/api/graficas/{cid}/qr` | Un QR con tu WhatsApp o tu web (graficas-3c-extras), hecho aquí con |
+| `DELETE` | `/api/graficas/{cid}/redes/trabajo/{tid}` | «Cancelar» mientras se adapta: para antes de la siguiente; lo hecho se queda. |
 | `GET` | `/api/graficas/{cid}/videos/{pid}/planos` | Lo que «Crear desde un vídeo» puede usar de ese vídeo: sus planos con |
 | `POST` | `/api/graficas/{cid}/vista` | Las miniaturas de los diseños con estos datos. No guarda nada. |
 | `GET` | `/api/inicio/panel` | El panel guardado de ese usuario, o {panel: null} si no tiene. |
@@ -625,4 +644,4 @@ Reglas que valen para toda la API y no se repiten en cada fila:
 
 ---
 
-**511 endpoints.** Escrito por `generar_api.py` desde `app.py`.
+**530 endpoints.** Escrito por `generar_api.py` desde `app.py`.

@@ -66,6 +66,7 @@ suites=(
   pasos/prueba_graves.py pasos/prueba_youtube_cupo.py
   pasos/prueba_png_seguro.py
   pasos/prueba_diagramas.py
+  pasos/prueba_foto_explicada.py
   pasos/prueba_otro_idioma.py
   pasos/prueba_aprobacion.py
   pasos/prueba_diagnostico_velocidad.py
@@ -88,6 +89,7 @@ suites=(
   pasos/prueba_graficas_extras.py
   pasos/prueba_graficas_facil.py
   pasos/prueba_graficas_desde_video.py
+  pasos/prueba_graficas_redes.py
   pasos/prueba_choques_reglas.py
   pasos/prueba_ramas_sin_choques.py
   herramientas/prueba_herramientas_prueba.py

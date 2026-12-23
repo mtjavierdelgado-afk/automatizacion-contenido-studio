@@ -948,6 +948,10 @@ GUIAS = {
             "Al crear el vídeo, sus planos llevan una cruz roja o un check verde arriba en "
             "una esquina, que salta con la primera palabra; se mueve, se cambia de tamaño o "
             "se quita en «✨ Elementos de esta imagen». No cambia ninguna imagen.",
+            "En un vídeo de FOTO, una medida dicha con su unidad en la «Voz:» («el pasillo "
+            "pide ochenta centímetros», «1,20 m») puede salir dibujada encima de su foto "
+            "(una cota con la cifra, el arco de la puerta o la zona): «📐 Medidas sobre las "
+            "fotos», en Imágenes. Solo se dibuja la cifra que dice la voz, tal cual.",
             "En los vídeos que salen de la Parrilla, una línea «Visual:» sin cámara ya no "
             "recibe un encuadre al azar: si quieres un primer plano o un detalle, dilo en "
             "la línea («Close-up of…», «Detalle de…»).",

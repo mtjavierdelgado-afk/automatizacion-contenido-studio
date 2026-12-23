@@ -104,7 +104,7 @@ def _normalizar(params, estricto=True):
         if estricto:
             raise ValueError(
                 f"el material son {len(texto)} caracteres y el tope son "
-                f"{MAX_CARACTERES}: recorta lo que no sea de este video")
+                f"{MAX_CARACTERES}: recorta lo que no sea de este vídeo")
         texto = texto[:MAX_CARACTERES]
     opciones["texto"] = texto
     opciones["titulo"] = " ".join(str(opciones.get("titulo") or "").split())
@@ -144,9 +144,8 @@ def ejecutar(proyecto, params, avisar):
     texto = opciones["texto"]
     if not texto.strip():
         raise RuntimeError(
-            "el material esta vacio: escribe o pega de que va este video. Es "
-            "lo unico de lo que salen los hechos del guion, asi que sin el no "
-            "hay nada que contar")
+            "el material está vacío: escribe o pega de qué va este vídeo. De "
+            "ahí salen los hechos del guion")
 
     trozos = _trozos(texto)
     palabras = _palabras(texto)

@@ -357,7 +357,7 @@ def prueba_ocupada_y_cancelar():
         charla.preguntar("otra", "FOTO", raiz="C:/estudio", ejecutar=doble)
         comprobar(False, "preguntar mientras contesta tenia que fallar")
     except asistente.Ocupada as fallo:
-        comprobar("cancelala" in str(fallo), "preguntar mientras contesta da Ocupada")
+        comprobar("cancélala" in str(fallo), "preguntar mientras contesta da Ocupada")
     except asistente.ErrorAsistente:
         comprobar(False, "tenia que ser Ocupada, no un ErrorAsistente a secas")
     comprobar(charla.cancelar(), "cancelar dice que habia algo en marcha")

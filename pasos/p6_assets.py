@@ -4716,7 +4716,7 @@ def _generar_escenas(plan, dirs, p, trabajo, toca, unidades, resultados, avisar,
                                       f"{escena['sigue_a']}.png")
                 if not os.path.exists(fuente):
                     raise RuntimeError(f"{sid}: sigue a {escena['sigue_a']} y esa "
-                                       f"imagen no esta generada todavia")
+                                       f"imagen no está generada todavía")
                 medios.copiar(fuente, destino)
                 meta = {"origen": "sigue", "coste": 0.0,
                         "sigue_a": escena["sigue_a"]}
@@ -5135,12 +5135,12 @@ def _exigir_catalogo(catalogo):
     if (catalogo.get("sets") or catalogo.get("reparto")):
         return
     raise RuntimeError(
-        "este paso necesita el catalogo visual y esta vacio. El catalogo dice "
-        "QUIEN sale (con nombre y descripcion fija, que es lo unico que impide "
+        "este paso necesita el catálogo visual y está vacío. El catálogo dice "
+        "QUIÉN sale (con nombre y descripción fija, que es lo único que impide "
         "que un personaje cambie de cara entre planos), DONDE ocurre cada tramo "
-        "y con que TONO. Sin el, los planos salen sin sitio y sin encuadre "
+        "y con qué TONO. Sin él, los planos salen sin sitio y sin encuadre "
         "asignado, y cada imagen acaba siendo la anterior con un retoque. "
-        "Pulsa «Construir escenarios» en Video: de ahi salen, leyendo el guion, "
+        "Pulsa «Construir escenarios» en Vídeo: de ahí salen, leyendo el guion, "
         "los sitios y el reparto que necesita este paso.")
 
 
@@ -5174,22 +5174,22 @@ def _exigir_estilo(p):
         tiene = bool(guia.get("guia")) if isinstance(guia, dict) else bool(guia)
         if not tiene and not (p.get("estilo") or {}).get("prompt"):
             raise RuntimeError(
-                "hay imagenes de estilo pero no hay guia escrita, y sin ella las "
+                "hay imágenes de estilo pero no hay guía escrita, y sin ella las "
                 "hojas de personaje y los planos se piden sin decir con palabras "
-                "como se dibuja este video. Escribela en la pestana de Video, en "
-                "«Estilo grafico»: se saca de las mismas imagenes que ya has "
+                "cómo se dibuja este vídeo. Escríbela en el estilo, en "
+                "«Cómo se ve»: se saca de las mismas imágenes que ya has "
                 "elegido y no cuesta ninguna imagen.")
         return
     if rutas:
         raise RuntimeError(
-            "ninguna de las imagenes de estilo existe en el disco del servidor: "
+            "ninguna de las imágenes de estilo existe en el disco del servidor: "
             + ", ".join(str(r) for r in rutas[:5])
-            + ". Vuelve a elegirlas en la pestana de Video.")
+            + ". Vuelve a elegirlas en el estilo, en «Cómo se ve».")
     raise RuntimeError(
         "este paso necesita al menos una imagen de estilo y no hay ninguna. "
         "Son las que le dicen al generador COMO dibujar (trazo, paleta, forma de "
-        "los personajes); el prompt de estilo solo no basta. Sacalas de un video "
-        "con el boton de extraer estilo, o apunta a fotogramas que ya tengas.")
+        "los personajes); el prompt de estilo solo no basta. Sácalas de un vídeo "
+        "con el botón de extraer estilo, o apunta a fotogramas que ya tengas.")
 
 
 #: Lado de la lamina de estilo. La misma proporcion en la que se generan los
@@ -6106,9 +6106,9 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
             plan.setdefault("informe", {})["planos_repetidos"] = repetidos
         else:
             raise RuntimeError(
-                f"dos o mas planos han acabado con la MISMA imagen: {detalle}. "
-                f"Sus prompts salieron identicos y la cache devolvio el mismo "
-                f"fichero. Revisa que la narracion de cada plano entre en su prompt.")
+                f"dos o más planos han acabado con la MISMA imagen: {detalle}. "
+                f"Sus prompts salieron idénticos y la cache devolvió el mismo "
+                f"fichero. Revisa que la narración de cada plano entre en su prompt.")
 
     avisar(0.97, "escribiendo el plan")
     medios.escribir_json(os.path.join(trabajo, "plan.json"), plan)

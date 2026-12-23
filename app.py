@@ -31,6 +31,7 @@ Interfaz     web/ se sirve en la raiz del mismo origen, asi que abrir
 """
 import argparse
 import asyncio
+import collections
 import copy
 import hashlib
 import inspect
@@ -1117,7 +1118,12 @@ async def _manejar_validacion(peticion, fallo):
     for problema in fallo.errors():
         sitio = ".".join(str(p) for p in problema.get("loc", ()) if p != "body")
         detalles.append(f"{sitio or 'cuerpo'}: {problema.get('msg', 'invalido')}")
-    return _respuesta_error(400, "peticion mal formada: " + "; ".join(detalles),
+    # el motivo de la libreria va en ingles («Input should be a valid
+    # dictionary»): viaja en `detalles`, y a la persona se le dice QUE dato (F13)
+    sitios = sorted({d.split(":", 1)[0] for d in detalles} - {"cuerpo"})
+    return _respuesta_error(400, "a la petición le falta un dato o lo trae mal"
+                            + (f" ({', '.join(sitios)})" if sitios else "")
+                            + ": recarga la página y vuelve a intentarlo",
                             {"detalles": detalles})
 
 
@@ -1135,6 +1141,11 @@ def _sin_rutas(texto):
     return _RUTA_DEL_DISCO.sub(lambda m: "…/" + m.group(1), str(texto))
 
 
+#: Los ultimos fallos inesperados, para que el asistente sepa de que va el
+#: codigo que le dicen (se pierden al reiniciar; la traza entera, en el registro).
+_IMPREVISTOS = collections.deque(maxlen=10)
+
+
 @app.exception_handler(Exception)
 async def _manejar_imprevisto(peticion, fallo):
     # LA TRAZA VA AL REGISTRO DEL SERVICIO, NO A LA RESPUESTA (R9 del analisis
@@ -1143,8 +1154,16 @@ async def _manejar_imprevisto(peticion, fallo):
     marca = uuid.uuid4().hex[:8]
     print(f"[500 {marca}] {peticion.method} {peticion.url.path}\n"
           + traceback.format_exc(limit=8), file=sys.stderr, flush=True)
-    return _respuesta_error(500, _sin_rutas(f"{type(fallo).__name__}: {fallo}"),
-                            {"marca": marca})
+    tecnico = _sin_rutas(f"{type(fallo).__name__}: {fallo}")[:400]
+    _IMPREVISTOS.append((marca, ahora(), f"{peticion.method} {peticion.url.path}", tecnico))
+    # UN RuntimeError ES NUESTRO: los pasos los escriben en español para quien
+    # mira la pantalla. Lo demas (KeyError: 'x') no le dice nada a nadie (F13).
+    if type(fallo) is RuntimeError and str(fallo).strip():
+        texto = f"{_sin_rutas(fallo)} (código {marca})"
+    else:
+        texto = ("algo falló en el Studio. Vuelve a intentarlo; si sigue, dile al "
+                 f"asistente el código {marca}")
+    return _respuesta_error(500, texto, {"marca": marca, "tecnico": tecnico})
 
 
 def _cuerpo(crudo):
@@ -1306,7 +1325,7 @@ def cambiar_cliente(cid: str, cuerpo: dict = Body(default=None)):
         logo = datos["logo"] or None
         if logo is not None:
             if not isinstance(logo, dict) or not _ruta_logo_suelto(logo.get("fichero")):
-                raise ErrorApi(400, "ese logo no está: súbelo primero (POST /api/logos)")
+                raise ErrorApi(400, "ese logo no está: súbelo primero")
     ficha = _cliente_o_400(lambda: CLIENTES.cambiar(
         raiz_proyectos(), cid, nombre=datos.get("nombre"),
         oculto=datos.get("oculto"), clave=datos.get("clave"), logo=logo))
@@ -2143,9 +2162,9 @@ def vaciar_papelera(confirmar: bool = Query(default=False)):
     ficheros = sum(f for f, _ in total)
     tamano = sum(t for _, t in total)
     if not confirmar:
-        raise ErrorApi(409, f"esto borra {len(carpetas)} proyecto(s), {ficheros} "
-                            f"ficheros ({tamano / (1024 * 1024):.1f} MB), y no se "
-                            f"puede deshacer: repite la llamada con confirmar=true",
+        raise ErrorApi(409, f"esto borra {len(carpetas)} proyecto{'' if len(carpetas) == 1 else 's'} "
+                            f"({ficheros} ficheros, {tamano / (1024 * 1024):.1f} MB) y no se "
+                            f"puede deshacer",
                        {"proyectos": carpetas, "ficheros": ficheros, "bytes": tamano})
     borrados, fallidos = [], []
     for nombre in carpetas:
@@ -2282,8 +2301,7 @@ def borrar_de_papelera(carpeta: str, confirmar: bool = Query(default=False)):
     ficheros, tamano = _peso_de(ruta)
     if not confirmar:
         raise ErrorApi(409, f"esto borra {ficheros} ficheros ({tamano / (1024 * 1024):.1f} MB) "
-                            f"y no se puede deshacer: repite la llamada con "
-                            f"confirmar=true si es lo que quieres",
+                            "y no se puede deshacer",
                        {"carpeta": carpeta, "ficheros": ficheros, "bytes": tamano})
     ficha = _ficha_papelera(carpeta)
     try:
@@ -3416,7 +3434,7 @@ def _correr_regrabar(avisar, ctx, seccion_id, peticion, ajuste):
         raise RuntimeError(
             f"{', '.join(faltan)} no se ha podido regrabar ({fallo}). "
             f"Lo ya grabado ({', '.join(hechas)}) queda guardado en la "
-            f"version {version} de la voz y no se vuelve a pagar: al "
+            f"versión {version} de la voz y no se vuelve a pagar: al "
             f"reintentar solo se graba lo que falta.") from fallo
     if hecho["salidas"] is None:
         raise RuntimeError("no hay nada que regrabar: la toma ya dice el guion "
@@ -3584,7 +3602,7 @@ def _correr_reescribir(avisar, ctx, ids, peticion, ajuste):
     except RuntimeError:
         bloques = []
     if not bloques:
-        raise RuntimeError("todavia no hay guion que reescribir")
+        raise RuntimeError("todavía no hay guion que reescribir")
     editados = (ctx.estado.params("guion") or {}).get("bloques") or {}
     faltan = [b for b in ids if b not in {x["id"] for x in bloques}]
     if faltan:
@@ -4907,7 +4925,7 @@ def _correr_catalogo(avisar, ctx, ajuste, peticion):
     bloques = _bloques_del_guion(ctx)
     if not bloques:
         raise RuntimeError("no hay guion que leer: genera el guion antes de "
-                           "pedir el catalogo visual")
+                           "pedir el catálogo visual")
     brief = (ctx.estado.salidas("brief") or {})
     # Cuantos planos van a salir lo decide la duracion de plano, que se elige en
     # la tarjeta de assets y que el catalogo no veia: sin ella, «dos planos por
@@ -7898,8 +7916,8 @@ def _correr_plan_cartelas(avisar, ctx, ajuste, aplicar=False):
     plan_assets = _plan_de_planos(ctx, avisar)
     escenas = (plan_assets or {}).get("escenas") or []
     if not escenas:
-        raise RuntimeError("no hay planos todavia y no se ha podido cortar la "
-                           "narracion: comprueba que la voz haya dejado su "
+        raise RuntimeError("no hay planos todavía y no se ha podido cortar la "
+                           "narración: comprueba que la voz haya dejado su "
                            "audio_meta.json")
     # EN UNA CLASE (rama formato-clase), el primer plano de cada seccion va
     # marcado como «empieza capitulo: <titulo>» para el agente, que tiene la
@@ -11956,7 +11974,7 @@ def colocar_logo(pid: str, cuerpo: dict = Body(default=None)):
     nuevo = dict(actual)
     if "posicion" in datos:
         if datos["posicion"] not in p8.POSICIONES_LOGO:
-            raise ErrorApi(400, "posicion: " + ", ".join(p8.POSICIONES_LOGO))
+            raise ErrorApi(400, "posición: " + ", ".join(p8.POSICIONES_LOGO))
         nuevo["posicion"] = datos["posicion"]
     for clave, bajo, alto in (("tamano", 0.04, 0.4), ("opacidad", 0.1, 1.0)):
         if clave in datos:
@@ -12062,7 +12080,7 @@ def _cambios_de_subtitulos(p, datos):
         if posicion in ("", "auto"):
             cambios["subtitulo_posicion"] = None
         elif posicion not in POSICIONES_SUBTITULO:
-            raise ErrorApi(400, "posicion: «auto», " + ", ".join(POSICIONES_SUBTITULO))
+            raise ErrorApi(400, "posición: «auto», " + ", ".join(POSICIONES_SUBTITULO))
         else:
             cambios["subtitulo_posicion"] = posicion
     return {k: v for k, v in cambios.items() if p.get(k) != v}
@@ -14933,6 +14951,9 @@ def _foto_para_asistente(pid, pantalla=None):
     except Exception as fallo:  # noqa: BLE001
         lineas.append(f"ajustes: no se han podido leer ({fallo})")
 
+    for marca, hora, ruta, tecnico in list(_IMPREVISTOS):
+        lineas.append(f"fallo inesperado, codigo {marca} ({hora}, {ruta}): {tecnico}")
+
     # -- los proyectos que hay
     try:
         fichas = [f for f in _listar_proyectos()
@@ -16133,9 +16154,8 @@ def _taller_de(ficha):
     """
     tid = ((ficha.get("datos") or {}).get("origen") or {}).get("taller")
     if not tid:
-        raise ErrorApi(409, "este preset no se hizo en el modo light, así que no "
-                            "tiene taller donde rehacer una parte. Edítalo desde "
-                            "el modo editor, o crea uno nuevo aquí")
+        raise ErrorApi(409, "este estilo es de la versión anterior y no se puede "
+                            "rehacer por partes: crea uno nuevo aquí")
     try:
         return contexto(tid)
     except ErrorApi:

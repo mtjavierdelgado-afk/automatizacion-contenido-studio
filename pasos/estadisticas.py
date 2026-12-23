@@ -349,7 +349,7 @@ def valorar(paso, valoracion, ajuste=None, proyecto=None, nota=None,
     """
     valoracion = str(valoracion or "").strip().lower()
     if valoracion not in ("bien", "mal"):
-        raise ValueError("la valoracion tiene que ser 'bien' o 'mal'")
+        raise ValueError("la valoración tiene que ser 'bien' o 'mal'")
     with _LOCK:
         with _CerrojoFichero(ruta()):
             documento = _leer()
@@ -843,7 +843,7 @@ class Avance:
         suelto) deja el RuntimeError de siempre.
         """
         self.avisar(self.valor(), self.texto())
-        raise RuntimeError(f"{para} se cancelo mientras esperaba al CLI de claude")
+        raise RuntimeError(f"{para} se canceló mientras esperaba al CLI de claude")
 
     def arrancar(self):
         self.inicio = time.time()

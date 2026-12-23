@@ -750,8 +750,8 @@ def construir_orden(modelo=MODELO_POR_DEFECTO, esfuerzo=ESFUERZO_POR_DEFECTO,
     fuentes que quiso abrir, SIETE bloqueadas.
     """
     if sistema is not None and ("\n" in sistema or "\r" in sistema):
-        raise ValueError("el prompt de sistema tiene que caber en una sola linea: "
-                         "en Windows un salto de linea parte la orden de claude.cmd")
+        raise ValueError("el prompt de sistema tiene que caber en una sola línea: "
+                         "en Windows un salto de línea parte la orden de claude.cmd")
     orden = [localizar(), "-p",
              "--model", normalizar_modelo(modelo),
              "--effort", normalizar_esfuerzo(esfuerzo),
@@ -918,7 +918,7 @@ def _subir_cancelacion(avance, para):
     relanzar = getattr(avance, "relanzar_cancelacion", None)
     if callable(relanzar):
         relanzar(para)
-    raise RuntimeError(f"{para} se cancelo mientras esperaba al CLI de claude")
+    raise RuntimeError(f"{para} se canceló mientras esperaba al CLI de claude")
 
 
 # ---------------------------------------------------- arrancar de uno en uno
@@ -1077,13 +1077,13 @@ def _una_pasada_cruda(instruccion, modelo, esfuerzo, cwd, tiempo_max_s, base_tie
         if limite is not None:
             raise limite
         raise RuntimeError(
-            f"el CLI de claude fallo (codigo {proceso.returncode}) despues de "
+            f"el CLI de claude falló (código {proceso.returncode}) después de "
             f"{int(segundos)} s: {(motivo or error or salida)[:600] or 'sin mensaje'}")
     try:
         sobre = json.loads(salida)
     except ValueError as fallo:
         raise RuntimeError(
-            f"el CLI de claude no devolvio JSON: {salida[:600] or '(vacio)'}") from fallo
+            f"el CLI de claude no devolvió JSON: {salida[:600] or '(vacío)'}") from fallo
     if not isinstance(sobre, dict):
         raise RuntimeError(f"respuesta inesperada del CLI de claude: {salida[:600]}")
     if sobre.get("is_error"):
@@ -1091,10 +1091,10 @@ def _una_pasada_cruda(instruccion, modelo, esfuerzo, cwd, tiempo_max_s, base_tie
         if limite is not None:
             raise limite
         raise RuntimeError(
-            f"el CLI de claude devolvio error: {str(sobre.get('result'))[:600]}")
+            f"el CLI de claude devolvió error: {str(sobre.get('result'))[:600]}")
     texto = sobre.get("result")
     if not isinstance(texto, str) or not texto.strip():
-        raise RuntimeError("el CLI de claude devolvio una respuesta vacia")
+        raise RuntimeError("el CLI de claude devolvió una respuesta vacía")
 
     # El sobre del CLI no dice con que esfuerzo se le hablo, y el esfuerzo es la
     # variable que mas mueve el tiempo: si no se estampa aqui, el medidor de
@@ -1199,7 +1199,7 @@ def escribiendo(instruccion, modelo=MODELO_POR_DEFECTO,
     for imprescindible in ("Write", "Edit", "Read"):
         if imprescindible in vetadas:
             raise ValueError(
-                f"'{imprescindible}' no se puede vetar aqui: es como el agente "
+                f"'{imprescindible}' no se puede vetar aquí: es como el agente "
                 f"entrega la respuesta (ver cli_claude.escribiendo)")
     extra = ["--no-session-persistence"]
     for ruta in dict.fromkeys(str(c) for c in (carpetas or ()) if c):

@@ -659,11 +659,11 @@ class Charla:
         if len(pregunta) > MAX_PREGUNTA:
             raise ErrorAsistente(
                 f"la pregunta pasa de {MAX_PREGUNTA} caracteres; si es un log, "
-                f"pega solo el trozo donde esta el error")
+                f"pega solo el trozo donde está el error")
         with self._lock:
             if self.ocupada():
-                raise Ocupada("todavia esta contestando la anterior; espera "
-                              "o cancelala")
+                raise Ocupada("todavía estoy contestando la anterior; espera "
+                              "o cancélala")
             self.tocada = time.time()
             self.pid = str(pid or "")
             imagenes = [str(r) for r in (imagenes or ()) if r]

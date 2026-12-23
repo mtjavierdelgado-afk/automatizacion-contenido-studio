@@ -163,11 +163,11 @@ def insertar(params, bloques, texto, donde, ancla=None, otros=()):
         raise ValueError(f"'donde' tiene que ser uno de: {', '.join(DONDES)}")
     ids = [str(b.get("id") or "").upper() for b in bloques or []]
     if not ids:
-        raise ValueError("todavia no hay guion al que añadirle un bloque")
+        raise ValueError("todavía no hay guion al que añadirle un bloque")
     if donde in ("antes", "despues"):
         ancla = str(ancla or "").strip().upper()
         if ancla not in ids:
-            raise ValueError(f"no hay ningun bloque {ancla or '(vacio)'} en el guion")
+            raise ValueError(f"no hay ningún bloque {ancla or '(vacío)'} en el guion")
         posicion = {"antes_de" if donde == "antes" else "despues_de": ancla}
     elif donde == "principio":
         posicion = {"antes_de": ids[0]}
@@ -191,7 +191,7 @@ def partir(params, bloques, bid, trozos, otros=()):
     bid = str(bid or "").strip().upper()
     ids = [str(b.get("id") or "").upper() for b in bloques or []]
     if bid not in ids:
-        raise ValueError(f"no hay ningun bloque {bid or '(vacio)'} en el guion")
+        raise ValueError(f"no hay ningún bloque {bid or '(vacío)'} en el guion")
     partes = [_limpio(t) for t in (trozos or []) if _limpio(t)]
     if len(partes) < 2:
         raise ValueError("para partir un bloque hacen falta al menos dos trozos con texto")
@@ -219,7 +219,7 @@ def quitar(params, bid):
     insertados = insertados_de(params)
     ficha = next((f for f in insertados if f["id"] == bid), None)
     if ficha is None:
-        raise ValueError(f"{bid or '(vacio)'} no es un bloque añadido: solo esos se pueden quitar")
+        raise ValueError(f"{bid or '(vacío)'} no es un bloque añadido: solo esos se pueden quitar")
     # Los que colgaban de el heredan su ancla Y SU TURNO: se reproducen en el
     # sitio de la lista donde estaba el quitado. Con el turno propio, un «Z
     # despues de A» hecho entre medias quedaria detras de ellos al reproducir,

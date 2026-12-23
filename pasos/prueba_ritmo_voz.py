@@ -1,0 +1,118 @@
+"""Pruebas de la velocidad «energica» y de la voz de la muestra (`ritmo_voz`).
+
+Sin red y sin gastar: la toma es sintetica, con tonos donde hay palabra.
+"""
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from pasos import cadencia, p4_voz, ritmo_voz            # noqa: E402
+
+BIEN, MAL = [], []
+SR = 44100
+
+
+def ok(cosa, que):
+    (BIEN if cosa else MAL).append(que)
+    print(("  ok    " if cosa else "  FALLO ") + que)
+
+
+def lanza(fn):
+    try:
+        fn()
+    except Exception:                                       # noqa: BLE001
+        return True
+    return False
+
+
+def toma(palabras_s, huecos):
+    """Un wav con un tono por palabra y silencio de verdad en los huecos."""
+    piezas, marcas, t = [np.zeros(int(.1 * SR))], [], .1
+    for i, hueco in enumerate(huecos + [.1]):
+        n = int(palabras_s * SR)
+        piezas += [.3 * np.sin(2 * np.pi * 220 * np.arange(n) / SR), np.zeros(int(hueco * SR))]
+        marcas.append({"w": f"palabra{i}", "s": round(t, 3), "e": round(t + palabras_s, 3)})
+        t += palabras_s + hueco
+    pcm = (np.concatenate(piezas) * 32767).astype("<i2").tobytes()
+    return p4_voz.motor.wav_desde_pcm(pcm), len(pcm) / (SR * 2), marcas
+
+
+def suena(wav, segundo):
+    x = np.frombuffer(p4_voz.motor._pcm_de_wav(wav), dtype="<i2") / 32768.0
+    i = int(segundo * SR)
+    return float(np.sqrt(np.mean(x[max(0, i - 200):i + 200] ** 2))) > .05
+
+
+def probar_mandos():
+    cfg = p4_voz.resolver_params({"modelo": "sonic-3.6", "velocidad": "energica",
+                                  "emociones": ["determination"], "voz_id": "x"})
+    ok(cfg["generation_config"] == {"speed": 1.25, "emotion": "determined"},
+       "a Cartesia le llega la muestra: speed 1.25 y «determined»")
+    ok(cfg["controles_por"] == "generation_config", "sonic-3.6 usa generation_config")
+    ok(cfg["experimental_controls"] == {"speed": "fast"},
+       "sonic-2 no recibe ni una velocidad ni una emocion que no conoce")
+    ok(p4_voz.resolver_params({"voz_id": "x"})["modelo"] == "sonic-3.5",
+       "el modelo de quien no lo fijo sigue siendo el de siempre")
+    ok(lanza(lambda: p4_voz.normalizar_velocidad("rapidisima"))
+       and lanza(lambda: p4_voz.normalizar_emociones(["furia"])),
+       "lo que no existe se sigue rechazando")
+    ok("energica" not in p4_voz.VELOCIDADES and "determination" not in p4_voz.EMOCIONES,
+       "«describir la voz» no las propone: se eligen a mano")
+    normal, rapida = cadencia.cadencia_escrita("es"), cadencia.cadencia_de("es", "energica")[0]
+    ok(rapida > normal, "el guion cuenta con que habla mas rapido")
+
+
+def probar_ritmo():
+    huecos = [.1, .8, .1, 1.0, .1, .1, .7]
+    texto = " ".join(f"palabra{i}" for i in range(8))
+    original = toma(.3, huecos)
+    wav, dura, marcas = ritmo_voz.aplicar(original, texto, {"velocidad": "energica"}, p4_voz.motor)
+    ok(dura < original[1] - 1.5, f"los silencios largos se recortan ({original[1]:.2f} -> {dura:.2f} s)")
+    ok(all(b["s"] - a["e"] < .28 for a, b in zip(marcas, marcas[1:])),
+       "ningun hueco pasa del cuarto de segundo")
+    ok([m["w"] for m in marcas] == [m["w"] for m in original[2]], "no se pierde ni una palabra")
+    ok(all(suena(wav, (m["s"] + m["e"]) / 2) for m in marcas)
+       and not any(suena(wav, (a["e"] + b["s"]) / 2) for a, b in zip(marcas, marcas[1:])
+                   if b["s"] - a["e"] > .15),
+       "cada marca cae sobre su palabra y cada hueco sobre silencio")
+    ok(abs(len(p4_voz.motor._pcm_de_wav(wav)) / (SR * 2) - dura) < .001,
+       "la duracion que se dice es la del audio")
+
+    con_pausa = texto.replace("palabra3 ", 'palabra3 <break time="900ms"/> ')
+    _w, _d, m = ritmo_voz.aplicar(original, con_pausa, {"velocidad": "energica"}, p4_voz.motor)
+    ok(m[4]["s"] - m[3]["e"] > .7, "la pausa que pide el guion con <break> se respeta")
+    ok(m[2]["s"] - m[1]["e"] < .28, "y los demas silencios se recortan igual")
+
+    # con diez veces mas texto que audio el ritmo no se dispara
+    _w, d2, _m = ritmo_voz.aplicar(original, "x" * 2000, {"velocidad": "energica"}, p4_voz.motor)
+    ok(d2 / dura < 1.35, "el estiron tiene tope")
+
+
+def probar_que_no_rompe():
+    original = toma(.3, [.8, .8])
+    for velocidad in ("fastest", "normal", None, 0.5):
+        ok(ritmo_voz.aplicar(original, "a b c", {"velocidad": velocidad}, p4_voz.motor) is original,
+           f"con velocidad {velocidad!r} la toma sale identica")
+    avisos, antes = [], ritmo_voz._estirar
+
+    def rota(*_a):
+        raise RuntimeError("sin ffmpeg")
+    ritmo_voz._estirar = rota
+    try:
+        salida = ritmo_voz.aplicar(original, "a b c", {"velocidad": "energica"}, p4_voz.motor,
+                                   lambda _v, m="": avisos.append(m))
+    finally:
+        ritmo_voz._estirar = antes
+    ok(salida == original and avisos and "AVISO" in avisos[0],
+       "si el ajuste falla, la toma pagada se conserva y se dice")
+
+
+if __name__ == "__main__":
+    for prueba in (probar_mandos, probar_ritmo, probar_que_no_rompe):
+        print(f"\n[ritmo_voz] {prueba.__name__}")
+        prueba()
+    print(f"\n{len(BIEN) + len(MAL)} comprobaciones, {len(MAL)} fallos")
+    sys.exit(1 if MAL else 0)

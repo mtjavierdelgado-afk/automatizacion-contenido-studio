@@ -68,7 +68,11 @@ CADENCIA_OTROS = 2.45
 #: se separo: lo que se le pide a Cartesia y lo que se estima que va a durar no
 #: eran el mismo mando.
 VELOCIDAD_API = {"slowest": 0.70, "slow": 0.85, "normal": 1.0,
-                 "fast": 1.15, "fastest": 1.30}
+                 "fast": 1.15, "fastest": 1.30,
+                 # la muestra del dueño (`ritmo_voz`). Medido el 23-12-2026 con
+                 # Sofia y el mismo texto: 3,39 palabras/s ya igualada, contra
+                 # 3,55 a 'fastest' -- el inverso de 1,25 cuadra sin excepciones
+                 "energica": 1.25}
 
 #: Y cuanto multiplica cada velocidad al TIEMPO, que es el INVERSO exacto de lo
 #: anterior. Se deriva y no se escribe: asi no puede volver a desviarse.

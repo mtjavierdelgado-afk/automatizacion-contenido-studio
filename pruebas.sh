@@ -75,6 +75,7 @@ suites=(
   pasos/prueba_diagramas.py
   pasos/prueba_foto_explicada.py
   pasos/prueba_cambio_en_pantalla.py
+  pasos/prueba_ritmo_voz.py
   pasos/prueba_otro_idioma.py
   pasos/prueba_aprobacion.py
   pasos/prueba_diagnostico_velocidad.py

@@ -23612,6 +23612,7 @@ const ESTILOS_SUB_MONTAJE = [
   ['clasicos', 'Clásicos', 'Los de siempre: abajo, en su caja.'],
   ['redes', 'De redes', 'Grandes, de dos a cuatro palabras, con la palabra que se dice resaltada en el color del estilo.']];
 const INTERRUPTORES_MONTAJE = [
+  ['reencuadres', 'Cambio cada pocos segundos', 'Ninguna imagen se queda igual más de 4 segundos: la cámara va a un detalle, a otra zona o vuelve a abrir. Con la misma imagen, sin coste.'],
   ['gancho', 'Gancho del primer segundo', 'El primer plano entra con un zoom rápido y la primera frase sale grande en el centro.'],
   ['cifras', 'Cifras clave en pantalla', 'Cuando la voz dice una cifra con su unidad («ochenta y cuatro centímetros»), sale grande: «84 cm».'],
   ['barra', 'Barra de progreso', 'Una línea fina arriba que avanza con el vídeo.'],
@@ -23629,7 +23630,7 @@ function datosMontaje() {
    el de siempre, según la duración del encargo. */
 function montajeAutomatico(e, datos) {
   const corto = Number(e.duracion_objetivo_s) <= Number(datos.duracion_corta_s || 0);
-  return Object.assign({}, corto ? datos.montaje_cortos : datos.montaje_siempre);
+  return Object.assign({}, corto ? datos.montaje_cortos : (datos.montaje_largos || datos.montaje_siempre));
 }
 
 function esCortoElEncargo(e, datos) {
@@ -24208,8 +24209,8 @@ function editorMontaje(modo, est, repintar) {
       } }, 'Volver a lo automático'));
     }
     pie.appendChild(h('span', { clase: 'meta' }, esCortoElEncargo(modo.e, datos)
-      ? 'Automático en un vídeo de hasta 2 minutos: vivo, subtítulos de redes, gancho, cifras y barra.'
-      : 'Automático en un vídeo largo: lo de siempre.'));
+      ? 'Automático en un vídeo de hasta 2 minutos: vivo, subtítulos de redes, gancho, cifras, barra y un cambio cada pocos segundos.'
+      : 'Automático en un vídeo largo: lo de siempre, con un cambio en pantalla cada pocos segundos.'));
   } else if (est.montaje.montado && est.montaje.pendiente) {
     pie.appendChild(h('span', { clase: 'meta' }, '· sin aplicar todavía: se monta con el botón de la barra de abajo'));
   } else {

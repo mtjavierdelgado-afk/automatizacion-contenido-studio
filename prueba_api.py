@@ -5208,7 +5208,7 @@ def probar_montaje(cliente):
     """El montaje (rama montaje-movimiento, 18-10-2026).
 
     Un corto NUEVO nace con el montaje de los cortos y en ritmo rapido; uno
-    largo, con lo de siempre y sin una clave escrita (regla 1). El ritmo del
+    largo, con lo de siempre y un cambio cada pocos segundos. El ritmo del
     corto no cuenta como «el estilo tiene cambios». Cambiar el montaje solo
     escribe lo que difiere de siempre, y volver a lo de siempre quita la clave.
     """
@@ -5242,7 +5242,7 @@ def probar_montaje(cliente):
     _r, callouts = cliente.get(f"/api/proyectos/{corto}/pasos/callouts")
     igual((callouts.get("params") or {}).get("montaje"),
           {"movimiento": "vivo", "subtitulos": "redes", "gancho": True,
-           "cifras": True, "barra": True},
+           "cifras": True, "barra": True, "reencuadres": True},
           "un corto nuevo nace con el montaje de los cortos")
     _r, assets = cliente.get(f"/api/proyectos/{corto}/pasos/assets")
     igual((assets.get("params") or {}).get("max_s"), 5.0,
@@ -5253,8 +5253,8 @@ def probar_montaje(cliente):
 
     respuesta, largo = crear("Largo de siempre", 240)
     _r, callouts = cliente.get(f"/api/proyectos/{largo}/pasos/callouts")
-    ok("montaje" not in (callouts.get("params") or {}),
-       "un vídeo largo nace sin la clave montaje (regla 1)")
+    igual((callouts.get("params") or {}).get("montaje"), {"reencuadres": True},
+          "un vídeo largo nace con lo de siempre y un cambio cada pocos segundos")
     _r, assets = cliente.get(f"/api/proyectos/{largo}/pasos/assets")
     ok((assets.get("params") or {}).get("max_s") != 5.0,
        "ni el ritmo de los cortos")
@@ -5273,10 +5273,14 @@ def probar_montaje(cliente):
     igual(respuesta.status_code, 400, "un montaje que no existe da 400 al crear")
 
     base = f"/api/proyectos/{largo}/montaje"
-    _r, antes = cliente.get(f"/api/proyectos/{largo}/pasos/callouts")
     respuesta, leido = cliente.get(base)
     igual(respuesta.status_code, 200, "GET .../montaje responde 200")
-    igual(leido.get("elegido"), False, "el largo no tiene montaje elegido")
+    igual((leido.get("montaje") or {}).get("reencuadres"), True, "y dice que cambia cada pocos segundos")
+    cliente.put(base, {"montaje": {"reencuadres": False}})
+    _r, antes = cliente.get(f"/api/proyectos/{largo}/pasos/callouts")
+    ok("montaje" not in (antes.get("params") or {}), "apagarlo QUITA la clave: el largo de siempre")
+    respuesta, leido = cliente.get(base)
+    igual(leido.get("elegido"), False, "y así no tiene montaje elegido")
     respuesta, puesto = cliente.put(base, {"montaje": {"movimiento": "dinamico"}})
     igual(respuesta.status_code, 200, f"PUT .../montaje responde 200: {puesto}")
     ok(puesto.get("cambiado") is True, "y dice que cambió")

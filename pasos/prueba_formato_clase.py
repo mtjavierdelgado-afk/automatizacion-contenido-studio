@@ -455,18 +455,20 @@ def prueba_crear_el_video():
         return [e for e in ctx.estado.escrito if e[0] == "callouts"], ctx
 
     escrito, _ = montaje({"duracion_objetivo_s": 600})
-    igual(escrito, [], "un largo sin estructura no escribe montaje (lo de siempre)")
+    igual(escrito, [("callouts", {"montaje": {"reencuadres": True}})],
+          "un largo sin estructura: lo de siempre, con un cambio cada pocos segundos")
     escrito, _ = montaje({"duracion_objetivo_s": 600, "estructura": ""})
-    igual(escrito, [], "con la estructura vacia, tampoco")
+    igual(escrito, [("callouts", {"montaje": {"reencuadres": True}})],
+          "con la estructura vacia, lo mismo")
     escrito, _ = montaje({"duracion_objetivo_s": 600, "estructura": "clase"})
     igual(escrito, [("callouts", {"montaje": {"movimiento": "vivo", "cifras": True,
-                                              "barra": True}})],
+                                              "barra": True, "reencuadres": True}})],
           "una clase nueva nace con movimiento vivo, cifras y barra")
     escrito, _ = montaje({"duracion_objetivo_s": 600, "estructura": "clase"},
                          {"callouts": {"montaje": {"movimiento": "dinamico",
                                                    "subtitulos": "redes"}}})
     igual(escrito[-1][1]["montaje"], {"movimiento": "dinamico", "subtitulos": "redes",
-                                      "cifras": True, "barra": True},
+                                      "cifras": True, "barra": True, "reencuadres": True},
           "encima de lo del estilo: no baja el movimiento ni cambia los subtitulos")
     pedido = {"montaje": {"movimiento": "sobrio", "subtitulos": "clasicos", "gancho": False,
                           "cifras": False, "barra": False, "profundidad": False},
@@ -474,12 +476,13 @@ def prueba_crear_el_video():
     escrito, _ = montaje({"duracion_objetivo_s": 600, "estructura": "clase"}, pedido=pedido)
     igual(escrito, [], "si el encargo pide otro montaje, manda el encargo")
     escrito, _ = montaje({"duracion_objetivo_s": 600, "estructura": "clase", "guion_propio": True})
-    igual(escrito, [], "con «Esto YA es el guion», la clase no cambia el montaje")
+    igual(escrito, [("callouts", {"montaje": {"reencuadres": True}})],
+          "con «Esto YA es el guion», la clase no cambia el montaje de un largo")
     corto_clase, _ = montaje({"duracion_objetivo_s": 60, "estructura": "clase"})
     corto, _ = montaje({"duracion_objetivo_s": 60})
     igual(corto_clase, corto, "en un corto, la clase no cambia el montaje de los cortos")
     igual(camara.montaje_de_clase(None), dict(camara.MONTAJE_DE_SIEMPRE, movimiento="vivo",
-                                              cifras=True, barra=True),
+                                              cifras=True, barra=True, reencuadres=True),
           "el montaje de clase, completo")
     igual(camara.para_guardar(camara.montaje_de_clase(None)), camara.MONTAJE_CLASE,
           "y lo que se guarda es solo lo que difiere de siempre")

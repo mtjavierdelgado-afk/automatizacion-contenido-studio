@@ -670,6 +670,15 @@ HOSTILES = {
     "https://www.tiktok.com/@beto/video/333": "<body><main><div data-e2e='anchoring-chrome-host'>"
         "<strong data-e2e='like-count'>229K</strong><div data-e2e='video-desc'>vídeo de ana del inicio</div></div></main>"
         "<div><span data-e2e='browse-username'>beto</span><h1 data-e2e='browse-video-desc'>vídeo de beto</h1></div></body>",
+    # el reproductor nuevo en la página de UN vídeo (medido el 23-12): todo en la capa
+    "https://www.tiktok.com/@ana/video/666": _og("https://www.tiktok.com/@ana/video/666", "tres trucos de luz para tu sala #deco")
+        + "<body><main><div data-e2e='anchoring-chrome-host'><strong data-e2e='like-count'>745</strong>"
+        "<strong data-e2e='comment-count'>286</strong><strong data-e2e='favorite-count'>60</strong>"
+        "<strong data-e2e='share-count'>123</strong><div data-e2e='video-desc'>tres trucos de luz para tu sala #deco</div></div></main></body>",
+    # …y la capa aún con el vídeo de antes: las etiquetas dicen otra cosa y no presta nada
+    "https://www.tiktok.com/@beto/video/777": _og("https://www.tiktok.com/@beto/video/777", "lo de beto en la cocina")
+        + "<body><main><div data-e2e='anchoring-chrome-host'><strong data-e2e='like-count'>229K</strong>"
+        "<div data-e2e='video-desc'>otra cosa del inicio</div></div></main></body>",
     "https://www.tiktok.com/explore": "<body><div style='display:none'><div data-e2e='anchoring-chrome-host'>"
         "<strong data-e2e='like-count'>229K</strong><div data-e2e='video-desc'>vídeo de ana del inicio</div></div></div></body>",
     "https://www.tiktok.com/@beto": "<body><div style='display:none'><div data-e2e='anchoring-chrome-host'>"
@@ -887,6 +896,14 @@ def prueba_lector_hostil():
     t = res["https://www.tiktok.com/@ana/video/111"]
     igual((t["autor"], t["texto"], t["cifras"]), ("ana", "mi vídeo", {"me_gusta": "12", "guardados": "4", "vistas": "38.7K"}),
           "TikTok: las vistas de la miniatura de ESTE vídeo, no de la de al lado")
+    tn = res["https://www.tiktok.com/@ana/video/666"]
+    igual((tn["autor"], tn["texto"], tn["cifras"], tn.get("aviso") or ""),
+          ("ana", "tres trucos de luz para tu sala #deco",
+           {"me_gusta": "745", "comentarios": "286", "compartidos": "123", "guardados": "60"}, ""),
+          "TikTok: el reproductor nuevo en la página de un vídeo, con sus cuatro cifras")
+    to = res["https://www.tiktok.com/@beto/video/777"]
+    igual((to["autor"], to["texto"], to["cifras"]), ("beto", "lo de beto en la cocina", {}),
+          "TikTok: si la capa es de otro vídeo, sus cifras no se cogen")
     tf = res["https://www.tiktok.com/following"]
     igual((tf["autor"], tf["texto"], tf["cifras"], tf["url"]),
           ("beto", "el que se ve", {"me_gusta": "5"}, "https://www.tiktok.com/@beto/video/222"),

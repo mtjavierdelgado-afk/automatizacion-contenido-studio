@@ -272,6 +272,14 @@
          descripción del vídeo que suena, aparte de la lista de vídeos */
       const capas = document.querySelectorAll('[data-e2e="anchoring-chrome-host"]');
       if (!caja && esMuro && capas.length === 1 && seVe(capas[0]) && capas[0].querySelector(CUENTAS)) caja = capas[0];
+      if (!caja && idVideo && ogVale && capas.length === 1 && seVe(capas[0])) {
+        /* la página de UN vídeo con el reproductor nuevo (medido el 23-12): sus cifras también van en
+           esa capa. Vale solo si la descripción de la capa es la que las etiquetas de la página dan de
+           este vídeo: así la capa del inicio, con otro vídeo detrás, no presta las suyas */
+        const llano = t => limpio(t).toLowerCase().slice(0, 40);
+        const suya = llano(textoEn(capas[0], '[data-e2e="video-desc"]'));
+        if (suya.length > 7 && llano(descripcion).startsWith(suya) && capas[0].querySelector(CUENTAS)) caja = capas[0];
+      }
       if (!caja && esMuro) {
         /* «Para ti» de antes: la barra no cambia; vale el vídeo que se ve, y su enlace si lo trae */
         caja = cajaDelVideoQueSeVe(CUENTAS);

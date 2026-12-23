@@ -66,6 +66,34 @@ AJUSTES_NIVEL = {
                  "golpe": True, "curva": "salida", "cortes": True},
 }
 
+#: QUE ALGO CAMBIE CADA POCOS SEGUNDOS (23-12-2026, rama cambio-en-pantalla).
+#: Cuando las imagenes siguen el guion, una imagen dura lo que dura su frase: con
+#: diez segundos de voz, diez segundos de la misma foto. El reencuadre de arriba
+#: parte un plano en DOS como mucho, y en «sobrio» en ninguno. Con
+#: `montaje.reencuadres` el plano se parte en los encuadres que hagan falta para
+#: que ninguno pase de `tope` segundos: abierto, un detalle, otra zona… Es la
+#: misma imagen, asi que no cuesta nada.
+#:
+#:   tope      lo maximo que dura un encuadre
+#:   minimo    lo minimo: menos es un parpadeo
+#:   zoom      lo que se mueve cada encuadre por dentro
+#:   detalle   cuanto MAS cerrado va el detalle que el plano abierto. Tiene que
+#:             notarse bien: dos encuadres casi iguales se leen como un fallo
+#:   viaje     segundos que tarda la camara en ir de una zona a otra; 0 es un
+#:             corte. En «sobrio» viaja: un corte seco no seria sobrio.
+AJUSTES_REENCUADRES = {
+    "sobrio": {"tope": 4.0, "minimo": 1.8, "zoom": 0.04, "detalle": 0.20,
+               "viaje": 0.8, "curva": "suave"},
+    "vivo": {"tope": 4.0, "minimo": 1.6, "zoom": 0.08, "detalle": 0.28,
+             "viaje": 0.0, "curva": "suave"},
+    "dinamico": {"tope": 2.8, "minimo": 1.3, "zoom": 0.10, "detalle": 0.34,
+                 "viaje": 0.0, "curva": "salida"},
+}
+
+#: En una imagen con texto dibujado (un mapa, un grafico, un diagrama) acercarse a
+#: un detalle cortaria sus rotulos: solo respira un poco, entera siempre.
+DETALLE_CON_TEXTO = 0.05
+
 #: Los dos estilos de subtitulo. «clasicos» son los de siempre.
 SUBTITULOS = ("clasicos", "redes")
 
@@ -73,7 +101,11 @@ SUBTITULOS = ("clasicos", "redes")
 #: (decision del dueno, 18-10-2026). Solo al crearlo: un video que ya existe
 #: no cambia si nadie lo pide (regla 1 de CLAUDE.md).
 MONTAJE_CORTOS = {"movimiento": "vivo", "subtitulos": "redes", "gancho": True,
-                  "cifras": True, "barra": True}
+                  "cifras": True, "barra": True, "reencuadres": True}
+
+#: Lo que se escribe en un video NUEVO largo (23-12-2026): el montaje de siempre
+#: --o el de su estilo--, pero sin una imagen quieta mas de cuatro segundos.
+MONTAJE_LARGOS = {"reencuadres": True}
 
 #: EL MONTAJE DE UNA CLASE (rama formato-clase, 17-12-2026): lo que se escribe
 #: en un video NUEVO largo con «Estructura del guion: clase», si el encargo no
@@ -95,7 +127,13 @@ MONTAJE_CORTOS = {"movimiento": "vivo", "subtitulos": "redes", "gancho": True,
 #:                      principio de redundancia de Mayer: el mismo texto en
 #:                      pantalla y en la voz compite consigo mismo).
 #:   gancho             NO: el empujon del primer segundo es de los cortos.
-MONTAJE_CLASE = {"movimiento": "vivo", "cifras": True, "barra": True}
+MONTAJE_CLASE = {"movimiento": "vivo", "cifras": True, "barra": True,
+                 "reencuadres": True}
+
+
+def montaje_de_largo(montaje_actual):
+    """El montaje de un video nuevo largo, ENCIMA del que traiga su estilo."""
+    return dict(normalizar_montaje(montaje_actual), **MONTAJE_LARGOS)
 
 
 def montaje_de_clase(montaje_actual):
@@ -109,6 +147,7 @@ def montaje_de_clase(montaje_actual):
         salida["movimiento"] = MONTAJE_CLASE["movimiento"]
     salida["cifras"] = True
     salida["barra"] = True
+    salida["reencuadres"] = True
     return salida
 
 
@@ -118,7 +157,7 @@ DURACION_CORTA_S = 120
 #: El montaje de siempre, completo. Es lo que vale cualquier clave que falte.
 MONTAJE_DE_SIEMPRE = {"movimiento": "sobrio", "subtitulos": "clasicos",
                       "gancho": False, "cifras": False, "barra": False,
-                      "profundidad": False}
+                      "profundidad": False, "reencuadres": False}
 
 #: LA PROFUNDIDAD 2.5D (18-10-2026, rama profundidad-25d): con ella cada plano
 #: lleva el mapa de profundidad de su imagen (`pasos/profundidad.py`) y la
@@ -161,7 +200,7 @@ def normalizar_montaje(crudo, estricto=False):
         salida["subtitulos"] = sub
     elif sub and estricto:
         raise ValueError("subtitulos: " + ", ".join(SUBTITULOS))
-    for clave in ("gancho", "cifras", "barra", "profundidad"):
+    for clave in ("gancho", "cifras", "barra", "profundidad", "reencuadres"):
         if clave in crudo:
             valor = crudo[clave]
             if not isinstance(valor, bool) and estricto:
@@ -565,6 +604,120 @@ def _palabra_clave(palabras, cifras=()):
     return elegida[1] if elegida else None
 
 
+def _cortes_interiores(palabras, duracion, tope, minimo):
+    """Donde partir un plano para que ningun encuadre pase de `tope`. -> [t, ...]
+
+    Se corta entre dos palabras, y mejor donde la frase respira (punto, coma,
+    pausa), con el mismo criterio que `_corte_interior`. Donde no hay palabras
+    --un silencio largo, o una voz sin marcas-- se corta por reloj. De todos los
+    repartos posibles sale el que mas pausas aprovecha con trozos parecidos.
+    """
+    if duracion <= tope or duracion < 2 * minimo:
+        return []
+    candidatos = {}
+    for (palabra, _ini, fin), (_sig, ini_sig, _fin_sig) in zip(palabras, palabras[1:]):
+        hueco = max(0.0, ini_sig - fin)
+        if re.search(r"[.!?…]$", palabra):
+            peso = 0.0
+        elif re.search(r"[,;:]$", palabra):
+            peso = 0.25
+        elif hueco >= 0.12:
+            peso = 0.45
+        else:
+            peso = 0.9
+        candidatos[round((fin + ini_sig) / 2.0, 3)] = peso
+    # el reloj, solo donde haga falta: cuesta mas que cortar entre dos palabras
+    for k in range(1, int(duracion / 0.5) + 1):
+        candidatos.setdefault(round(k * 0.5, 3), 2.0)
+    puntos = [0.0] + sorted(t for t in candidatos
+                            if minimo <= t <= duracion - minimo) + [duracion]
+    ideal = duracion / math.ceil(duracion / tope - 1e-9)
+    mejor = {0: (0.0, None)}
+    for j in range(1, len(puntos)):
+        peso = candidatos.get(puntos[j], 0.0) if j < len(puntos) - 1 else 0.0
+        for i in range(j):
+            largo = puntos[j] - puntos[i]
+            if i not in mejor or largo > tope + 1e-6 or largo < minimo - 1e-6:
+                continue
+            nota = mejor[i][0] + peso + ((largo - ideal) / ideal) ** 2 + 0.3
+            if j not in mejor or nota < mejor[j][0]:
+                mejor[j] = (nota, i)
+    ultimo = len(puntos) - 1
+    if ultimo not in mejor:
+        return []
+    cortes = []
+    while mejor[ultimo][1] is not None:
+        ultimo = mejor[ultimo][1]
+        if ultimo:
+            cortes.append(puntos[ultimo])
+    return cortes[::-1]
+
+
+_TEXTO_EN_LA_LINEA = re.compile(
+    r"\b(?:mapas?|infograf[ií]as?|diagramas?|gr[aá]fic[oa]s?|esquemas?|r[oó]tulos?|"
+    r"letreros?|carteles?|tablas?|cotas?|textos?|maps?|infographics?|diagrams?|charts?|"
+    r"labels?|labell?ed|captions?|text)\b", re.I)
+_ROTULOS = r"(?:textos?|r[oó]tulos?|letreros?|carteles?|text|labels?|captions?)"
+_SIN_TEXTO = re.compile(
+    r"\b(?:sin|ning[uú]n|no|without)\s+(?:\w+\s+){0,2}?" + _ROTULOS
+    + r"(?:\s*(?:,|\b(?:ni|nor|or|y|and|o)\b)\s*(?:no\s+|sin\s+)?" + _ROTULOS + r")*\b", re.I)
+
+
+def tiene_texto_dibujado(escena):
+    """Si la imagen lleva rotulos dentro que un detalle cortaria: un mapa o un
+    grafico, la carta «diagrama», o una linea del guion que lo pide."""
+    escena = escena or {}
+    if escena.get("componente") or escena.get("carta") == "diagrama":
+        return True
+    linea = str((escena.get("linea_gv") or {}).get("visual") or "")
+    return bool(_TEXTO_EN_LA_LINEA.search(_SIN_TEXTO.sub(" ", linea)))
+
+
+def _tramos_reencuadrados(escena, indice, semilla, nivel, duracion, cortes, base):
+    """Los encuadres de un plano largo: abierto, detalle, abierto, otro detalle…
+
+    Alternar la escala es lo que hace que cada cambio se lea como un plano nuevo.
+    Con un centro propio (un ancla: el sujeto) los detalles se quedan alrededor de
+    el; sin el, pasean por `_CENTROS`.
+    """
+    ajustes = AJUSTES_REENCUADRES[nivel]
+    con_texto = tiene_texto_dibujado(escena)
+    zoom = 0.0 if con_texto else float(ajustes["zoom"])
+    detalle = DETALLE_CON_TEXTO if con_texto else float(ajustes["detalle"])
+    # en un grafico la camara viaja siempre: un corte del 5 % parece un fallo
+    viaje = float(AJUSTES_REENCUADRES["sobrio"]["viaje"] if con_texto else ajustes["viaje"])
+    giro = int(indice) + int(semilla or 0)
+    propio = (base or {}).get("centro")
+    anclado = (propio and (base or {}).get("origen_centro") not in (None, "por_defecto")
+               and len(propio) == 2 and all(es_finito(v) for v in propio))
+
+    def centro_de(k):
+        if con_texto:
+            return (0.5, 0.5)
+        if anclado:
+            dx, dy = ((0.0, 0.0), (0.05, -0.03), (0.0, 0.0), (-0.05, 0.03))[k % 4]
+            return (float(propio[0]) + dx, float(propio[1]) + dy)
+        return _CENTROS[(giro * 5 + k * 3 + k // 2) % len(_CENTROS)]
+
+    bordes = [0.0] + list(cortes) + [duracion]
+    tramos = []
+    for k, (t0, t1) in enumerate(zip(bordes, bordes[1:])):
+        cerca = k % 2 == 1
+        escala = 1.0 + (detalle if cerca else 0.0)
+        c = centro_de(k)
+        entra = (giro + k // 2) % 2 == 0      # unos detalles se acercan y otros se abren
+        ini = _caja(c, escala if entra else escala + zoom)
+        fin = _caja(c, escala + zoom if entra else escala)
+        if viaje and tramos:
+            llega = round(min(t0 + viaje, t1 - 0.2), 3)
+            tramos.append({"t0": round(t0, 3), "t1": llega, "ini": list(tramos[-1]["fin"]),
+                           "fin": ini, "curva": "suave"})
+            t0 = llega
+        tramos.append({"t0": round(t0, 3), "t1": round(t1, 3), "ini": ini, "fin": fin,
+                       "curva": ajustes["curva"]})
+    return tramos
+
+
 #: Centros por los que pasea la camara: el centro y los tercios, sin irse a
 #: los bordes (el sujeto casi siempre esta en el medio de la imagen).
 _CENTROS = ((0.5, 0.46), (0.40, 0.42), (0.60, 0.44), (0.5, 0.56),
@@ -622,6 +775,21 @@ def trayecto_de(escena, indice, montaje, semilla=0, cifras=None, gancho=False,
     if str((montaje or {}).get("movimiento")) == "quieto":
         # un plano QUIETO (elegido en su diapositiva): ni recorrido ni gancho
         return _trayecto_quieto(duracion, base)
+    # QUE ALGO CAMBIE CADA POCOS SEGUNDOS: un plano mas largo que el tope se parte
+    # en varios encuadres. Uno que ya cabe sigue exactamente como sin ello.
+    muchos = []
+    if (montaje or {}).get("reencuadres"):
+        nivel = normalizar_montaje(montaje)["movimiento"]
+        regla = AJUSTES_REENCUADRES[nivel]
+        cortes = _cortes_interiores(_palabras_con_tiempo(escena), duracion,
+                                    float(regla["tope"]), float(regla["minimo"]))
+        if cortes:
+            muchos = _tramos_reencuadrados(escena, indice, semilla, nivel, duracion,
+                                           cortes, base)
+    if not ajustes and muchos:
+        if gancho and int(indice) == 0:
+            muchos = _con_entrada(muchos)
+        return {"tramos": muchos, "golpes": []}
     if not ajustes:
         # MOVIMIENTO DE SIEMPRE, PERO CON GANCHO: el primer plano lleva su zoom
         # de siempre (el del plan) y delante la entrada rapida. Los demas
@@ -671,7 +839,9 @@ def trayecto_de(escena, indice, montaje, semilla=0, cifras=None, gancho=False,
     palabras = _palabras_con_tiempo(escena)
     tramos = []
     corte = None
-    if duracion >= float(ajustes["reencuadre"]) and palabras:
+    if muchos:
+        tramos = muchos
+    elif duracion >= float(ajustes["reencuadre"]) and palabras:
         corte = _corte_interior(palabras, duracion)
     if corte:
         tramos.append(movimiento(centro, 0.0, corte))
@@ -680,7 +850,7 @@ def trayecto_de(escena, indice, montaje, semilla=0, cifras=None, gancho=False,
         # como un salto de montaje mal hecho y no como un cambio de plano.
         otro = _CENTROS[(int(indice) * 5 + int(semilla or 0) + 3) % len(_CENTROS)]
         tramos.append(movimiento(otro, corte, duracion, extra=float(ajustes["cierre"])))
-    else:
+    elif not muchos:
         tramos.append(movimiento(centro, 0.0, duracion))
 
     if gancho and int(indice) == 0:

@@ -266,9 +266,11 @@ def prueba_orden():
 def prueba_mensajes():
     seccion("3] los mensajes: arranque con documentacion, turnos que reanudan")
     arranque = asistente.mensaje_de_arranque("FOTO", "que pasa", asistente.RAIZ_ESTUDIO)
-    comprobar("=== DOCUMENTO CLAUDE.md ===" in arranque, "el arranque lleva CLAUDE.md")
-    comprobar("=== DOCUMENTO README.md ===" in arranque, "y README.md")
-    comprobar("docs/API.md" in arranque, "y la API")
+    comprobar("=== DOCUMENTO docs/MANUAL.md ===" in arranque, "el arranque lleva el manual")
+    comprobar("=== DOCUMENTO docs/NOVEDADES.md ===" in arranque and "GUIAS DE ESCRITURA" in arranque,
+              "las ultimas novedades y la lista de guias")
+    comprobar("=== DOCUMENTO docs/RETOMAR.md" not in arranque and "docs/API.md" in arranque,
+              "sin el historico, y dice donde buscar lo demas")
     comprobar(arranque.index("DOCUMENTO") < arranque.index("ESTADO DEL ESTUDIO")
               < arranque.index("=== PREGUNTA ==="),
               "en orden: documentacion, estado, pregunta")

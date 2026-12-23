@@ -684,6 +684,10 @@ HOSTILES = {
     "https://www.tiktok.com/@beto/video/779": _og("https://www.tiktok.com/@beto/video/779", "#fyp #parati")
         + "<body><main><div data-e2e='anchoring-chrome-host'><strong data-e2e='like-count'>229K</strong><a href='/@otra'>Otra</a>"
         "<div data-e2e='video-desc'>#fyp #parati</div></div></main></body>",
+    # …y el otro autor menciona a este en su texto: una mención no es el autor
+    "https://www.tiktok.com/@beto/video/781": _og("https://www.tiktok.com/@beto/video/781", "gracias @beto #deco")
+        + "<body><main><div data-e2e='anchoring-chrome-host'><strong data-e2e='like-count'>229K</strong><a href='/@otra'>Otra</a>"
+        "<div data-e2e='video-desc'>gracias <a href='/@beto'>@beto</a> #deco</div></div></main></body>",
     # …o la capa enlaza a otro vídeo
     "https://www.tiktok.com/@beto/video/780": _og("https://www.tiktok.com/@beto/video/780", "#fyp #parati")
         + "<body><main><div data-e2e='anchoring-chrome-host'><strong data-e2e='like-count'>229K</strong><a href='/@beto'>Beto</a>"
@@ -918,7 +922,7 @@ def prueba_lector_hostil():
     igual((to["autor"], to["texto"], to["cifras"]), ("beto", "lo de beto en la cocina", {}),
           "TikTok: si la capa es de otro vídeo, sus cifras no se cogen")
     for n, que in ((778, "la Parte 1 del mismo creador"), (779, "otro creador con los mismos hashtags"),
-                   (780, "una capa que enlaza a otro vídeo")):
+                   (781, "otro creador que menciona a este"), (780, "una capa que enlaza a otro vídeo")):
         o = res[f"https://www.tiktok.com/@beto/video/{n}"]
         ok(o["autor"] == "beto" and o["cifras"] == {} and "Parte 1" not in o["texto"], f"TikTok: {que}, tampoco")
     tf = res["https://www.tiktok.com/following"]

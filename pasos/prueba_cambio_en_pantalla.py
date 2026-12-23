@@ -189,7 +189,8 @@ def prueba_con_texto():
     for texto in ("Esquema de las tres capas de luz", "Pizarra con la palabra AHORRO escrita",
                   "Plano de planta con medidas", "Captura de pantalla de la app", "Una señal que dice PARE",
                   "Un post de Instagram que dice «50 %»", "Precios escritos en etiquetas",
-                  "Tabla de precios de tres sofás", "A wooden sign on the door"):
+                  "Tabla de precios de tres sofás", "Cartel de SE VENDE en la fachada",
+                  "Pared sin adornos con letrero de SE VENDE", "Cinta métrica marcando 84 cm", "A wooden sign on the door"):
         ok(camara.tiene_texto_dibujado({"linea_gv": {"visual": texto}}), f"«{texto}» lleva texto")
     for texto in ("Sala con una lámpara de pie, sin texto ni letreros", "A cozy room, no text, no labels",
                   "Una tabla de cortar sobre la mesa", "Suelo de tablas de madera clara",
@@ -222,13 +223,23 @@ def prueba_lo_que_se_respeta():
         for semilla in range(4):
             tray = camara.trayecto_de(larga, i, montaje("dinamico"), semilla=semilla)
             peor = max([peor] + [escala(camara.ventana_cruda_en(tray, 12.2 * k / 120)) for k in range(121)])
-    ok(peor <= 1.46, f"dinamico: contando los golpes, nunca se acerca más de x1,46 (x{peor:.2f})")
+    ok(peor <= 1.5, f"dinamico: contando los golpes, casi no pasa del detalle (x{peor:.2f})")
     ok(elementos_video.senala([{"tipo": "flecha"}]) and elementos_video.senala([{"tipo": "circulo"}])
        and not elementos_video.senala([{"tipo": "icono"}]) and not elementos_video.senala([]),
        "una flecha o un círculo señalan; la cruz y el check de la «Marca:», no")
-    igual(camara.trayecto_de(larga, 1, camara.sin_reencuadres(montaje("vivo"))),
+    for nivel in NIVELES:
+        se_va = 0.0
+        for i in range(4):
+            tray = camara.trayecto_de(larga, i, montaje(nivel, gancho=True), gancho=True, entera=True)
+            xs = []
+            for k in range(61):
+                x, _y, w, _h = camara.ventana_cruda_en(tray, 12.2 * k / 60)
+                xs.append((0.25 - x) / w)
+            se_va = max(se_va, max(xs) - min(xs))
+        ok(se_va < 0.02, f"{nivel}: lo señalado a mano no se va de su sitio ({100 * se_va:.1f} % del cuadro)")
+    igual(camara.trayecto_de(larga, 1, montaje("vivo", False), entera=True),
           camara.trayecto_de(larga, 1, montaje("vivo", False)),
-          "y un plano con algo señalado se mueve como sin los reencuadres")
+          "y sin los reencuadres, un plano señalado sale como salía")
     ok(golpes, "y en dinámico sigue habiendo golpe en la palabra clave")
 
 

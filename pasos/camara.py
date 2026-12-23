@@ -660,18 +660,19 @@ def _cortes_interiores(palabras, duracion, tope, minimo):
 
 _TEXTO_EN_LA_IMAGEN = re.compile(
     r"\b(?:mapas?|infograf[ií]as?|diagramas?|gr[aá]fic[oa]s?|esquemas?|r[oó]tulos?|"
-    r"letreros?|carteles?|pizarras?|se[nñ]al(?:es)?|etiquetas?|cotas?|medidas|textos?|"
+    r"letreros?|cartel(?:es)?|p[oó]sters?|pizarras?|croquis|calendarios?|recibos?|facturas?|"
+    r"men[uú]s?|hojas?\s+de\s+c[aá]lculo|chats?\s+de|cintas?\s+m[eé]tricas?|se[nñ]al(?:es)?|etiquetas?|cotas?|medidas|textos?|"
     r"palabras?|escrit[oa]s?|frases?|que\s+(?:dice|pone)|"
     r"tablas?\s+(?:de\s+(?:datos|precios|medidas|horarios)|comparativas?|con)|"
     r"planos?\s+(?:de\s+(?:planta|la\s+casa|obra)|arquitect[oó]nicos?|acotados?)|"
     r"capturas?(?:\s+de\s+pantalla)?|post\s+de|"
     r"maps?|infographics?|diagrams?|charts?|labels?|labell?ed|captions?|text|"
-    r"signs?|written|words?|reads|screenshots?|whiteboards?|blackboards?|floor\s+plans?|"
+    r"signs?|billboards?|price\s+tags?|graphs?|written|words?|reads|screenshots?|whiteboards?|blackboards?|floor\s?plans?|"
     r"blueprints?)\b|[«“\"][^»”\"]*\w[^»”\"]*[»”\"]", re.I)
-_ROTULOS = (r"(?:textos?|r[oó]tulos?|letreros?|carteles?|etiquetas?|palabras?|text|labels?|"
+_ROTULOS = (r"(?:textos?|r[oó]tulos?|letreros?|cartel(?:es)?|etiquetas?|palabras?|text|labels?|"
             r"captions?|words?|signs?)")
 _SIN_TEXTO = re.compile(
-    r"\b(?:sin|ning[uú]n|no|without)\s+(?:\w+\s+){0,2}?" + _ROTULOS
+    r"\b(?:sin|ning[uú]n|no|without)\s+(?:(?!con\b|with\b)\w+\s+){0,2}?" + _ROTULOS
     + r"(?:\s*(?:,|\b(?:ni|nor|or|y|and|o)\b)\s*(?:no\s+|sin\s+)?" + _ROTULOS + r")*\b", re.I)
 
 
@@ -779,14 +780,8 @@ def _escala_en(tramos, t):
     return 1.0
 
 
-def sin_reencuadres(montaje):
-    """El mismo montaje sin los reencuadres: para un plano que lleva algo
-    senalado a mano (ver `elementos_video.senala`)."""
-    return dict(montaje, reencuadres=False)
-
-
 def trayecto_de(escena, indice, montaje, semilla=0, cifras=None, gancho=False,
-                base=None):
+                base=None, entera=False):
     """El trayecto de camara de un plano, o None si va el movimiento de siempre.
 
     `indice` es su posicion en el video (decide el patron, alternando).
@@ -798,6 +793,10 @@ def trayecto_de(escena, indice, montaje, semilla=0, cifras=None, gancho=False,
     gancho en sobrio se usan TAL CUAL, y en vivo y dinamico un centro que no
     sea el de por defecto manda sobre el de la alternancia: el plano sigue
     encuadrando a su sujeto.
+
+    `entera` (solo con `reencuadres`): este plano no se puede ir a otra zona
+    aunque dure mucho, porque lleva algo senalado a mano
+    (`elementos_video.senala`). Es lo mismo que una imagen con texto dibujado.
 
     Devuelve None con el montaje de siempre, y tambien en los planos donde el
     movimiento no se puede tocar sin romper algo (cartelas y cabeceras, cuyo
@@ -821,7 +820,7 @@ def trayecto_de(escena, indice, montaje, semilla=0, cifras=None, gancho=False,
         regla = AJUSTES_REENCUADRES[nivel]
         cortes = _cortes_interiores(_palabras_con_tiempo(escena), duracion,
                                     float(regla["tope"]), float(regla["minimo"]))
-        if tiene_texto_dibujado(escena):
+        if entera or tiene_texto_dibujado(escena):
             # entera siempre, dure lo que dure: ni detalles, ni golpe, ni gancho
             return {"tramos": _tramos_enteros(cortes, duracion, int(indice) + int(semilla or 0)),
                     "golpes": []}

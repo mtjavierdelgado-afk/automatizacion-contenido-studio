@@ -1984,11 +1984,6 @@ def ejecutar(proyecto, params, avisar=None, unidades=None):
         # eligio en su diapositiva encima. Sin nada elegido es el del video tal
         # cual y el plano sale como antes.
         del_plano = camara.montaje_del_plano(montaje, montaje_propio_de(p, uid))
-        if del_plano.get("reencuadres") and elementos_video.senala(
-                elementos_video.de_plano_o_marca(p, uid, escena, es_vertical(salida))):
-            # una flecha o un circulo puestos a mano senalan un sitio de la
-            # PANTALLA: si la camara se va a otra zona, senalarian otra cosa
-            del_plano = camara.sin_reencuadres(del_plano)
         if (camara.mueve_distinto(del_plano) and not cartelas.sobre_imagen(escena)
                 and not escena.get("capitulo_svg")):
             # LA CAMARA DEL MONTAJE. No en las cartelas sobre imagen ni en las
@@ -1997,7 +1992,11 @@ def ejecutar(proyecto, params, avisar=None, unidades=None):
             trayecto = camara.trayecto_de(
                 escena, indice, del_plano, semilla=semilla,
                 cifras=[c["palabra"] for c in cifras],
-                gancho=montaje["gancho"], base=entrada)
+                gancho=montaje["gancho"], base=entrada,
+                # una flecha o un circulo puestos a mano senalan un sitio de la
+                # PANTALLA: si la camara se va a otra zona, senalarian otra cosa
+                entera=elementos_video.senala(
+                    elementos_video.de_plano_o_marca(p, uid, escena, es_vertical(salida))))
             if trayecto:
                 entrada["trayecto"] = trayecto
         # sin 2.5D donde salen personas: deforma las caras (ver camara.tiene_personas)

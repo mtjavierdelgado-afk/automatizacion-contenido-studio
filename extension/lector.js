@@ -274,12 +274,12 @@
         const capaDelVideo = document.querySelectorAll('[data-e2e="anchoring-chrome-host"]');
         if (!caja && ogVale && descripcion && capaDelVideo.length === 1 && seVe(capaDelVideo[0])) {
           const capa = capaDelVideo[0];
-          const suya = limpio(textoEn(capa, '[data-e2e="video-desc"]')), cortada = descripcion.replace(/\s*(…|\.\.\.)$/, '');
+          const suya = limpio(textoEn(capa, '[data-e2e="video-desc"]'));
           const arroba = ((location.pathname.match(/^\/(@[^/]+)/) || [])[1] || '').toLowerCase();
-          const autores = [...capa.querySelectorAll('a[href]')]
-            .map(a => ((a.getAttribute('href') || '').replace(/^https?:\/\/[^/]+/, '').match(/^\/(@[^/?#]+)\/?$/) || [])[1]).filter(Boolean);
-          const mismoTexto = suya === descripcion || (cortada !== descripcion && cortada.length > 40 && suya.startsWith(cortada));
-          if (mismoTexto && arroba && autores.some(x => x.toLowerCase() === arroba) && deEste(capa)
+          /* (las menciones de dentro de la descripción no son el autor) */
+          const autores = [...capa.querySelectorAll('a[href]')].filter(a => !a.closest('[data-e2e="video-desc"]'))
+            .map(a => ((a.getAttribute('href') || '').replace(/^https?:\/\/[^/]+/, '').match(/^\/(@[^/?#]+)\/?(?:[?#]|$)/) || [])[1]).filter(Boolean);
+          if (suya === descripcion && arroba && autores.some(x => x.toLowerCase() === arroba) && deEste(capa)
             && capa.querySelector(CUENTAS)) caja = capa;
         }
       }

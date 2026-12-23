@@ -4953,7 +4953,7 @@ button.mas-del-dia:hover { border-color: var(--acento); }
 .paso-envios-publicar .bloque > .fila:first-child h3 { display: none; }
 .barra-publicar { margin-top: 6px; }
 /* hueco para que lo último de cada paso se pueda subir por encima de la burbuja del asistente (E14b) */
-.publicar-ficha-carril .paso-publicar { padding-bottom: 72px; }
+.publicar-ficha-carril .contenido-paso-publicar { padding-bottom: 72px; }
 .contador-texto { text-align: right; }
 .contador-texto.pasado { color: var(--malo); font-weight: 600; }
 .texto-pregunta-publicar { white-space: pre-line; color: var(--texto); }
@@ -5021,6 +5021,9 @@ button.mas-del-dia:hover { border-color: var(--acento); }
   .cab-video.cab-video-publicar { flex-wrap: wrap; }
   .cab-video-publicar .datos { flex: 1 1 calc(100% - 80px); }
   .cab-video-publicar .acciones-cab-publicar { flex: 1 1 100%; }
+  /* menos alto antes del contenido del paso: el teléfono enseñaba solo cabeceras */
+  .carril-publicar .carril-titulo { display: none; }
+  .cab-video.cab-video-publicar { padding: 8px 10px; gap: 6px 10px; }
   .barra-publicar .principal { max-width: 62vw; }
 }
 /* EL AVISO FLOTANTE, ENCIMA DE LA BARRA DE LA FICHA (como hace CREAR · CARRIL

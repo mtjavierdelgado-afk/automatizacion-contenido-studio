@@ -6512,7 +6512,7 @@ window.addEventListener('popstate', ev => {
   const cerrar = ventanaDeArriba();
   if (!cerrar) return;
   ev.stopImmediatePropagation();
-  HISTORIA.devuelta = setTimeout(() => { HISTORIA.devuelta = 0; }, 800);
+  HISTORIA.devuelta = setTimeout(() => { HISTORIA.devuelta = 0; }, 4000);
   history.forward();
   cerrar();
 });
@@ -28482,9 +28482,16 @@ async function guardarTextosPublicar() {
    no se repinta (se llevaría el cursor). */
 function ponerEstadoGuardadoPublicar(estado, error, pid) {
   const hora = estado === 'ok' ? new Date().toTimeString().slice(0, 5) : '';
+  const fallaba = !!PUB.guardado && PUB.guardado.estado === 'error';
   PUB.guardado = { pid: pid || PUB.pid, estado, error: error || '', hora };
   const viejo = document.querySelector('#modulo .guardado-publicar');
   if (viejo && PUB.ficha && PUB.guardado.pid === PUB.ficha.pid) viejo.replaceWith(pastillaGuardadoPublicar());
+  // la barra también lo avisa: se cambia ella sola, sin tocar el campo donde se escribe
+  const barra = document.querySelector('#modulo .barra-publicar');
+  if (barra && fallaba !== (estado === 'error') && PUB.ficha && PUB.guardado.pid === PUB.ficha.pid) {
+    barra.replaceWith(barraFichaPublicar(PUB.ficha));
+    altoBarraFichaPublicar();
+  }
 }
 
 function pastillaGuardadoPublicar() {
@@ -28797,7 +28804,13 @@ function altoBarraFichaPublicar() {
   requestAnimationFrame(() => {
     const barra = document.querySelector('#modulo .barra-publicar');
     const raiz = document.documentElement.style;
-    if (barra && barra.isConnected && barra.offsetHeight) raiz.setProperty('--alto-pie', `${barra.offsetHeight}px`);
+    if (barra && barra.isConnected && barra.offsetHeight) {
+      /* en un paso corto la barra no llega abajo del todo: si la burbuja (58 px con
+         su margen, contados desde el borde) fuera a caerle encima, sube con ella */
+      const alto = barra.offsetHeight;
+      const debajo = Math.max(0, window.innerHeight - barra.getBoundingClientRect().bottom);
+      raiz.setProperty('--alto-pie', `${Math.round(debajo < alto + 78 ? alto + debajo : alto)}px`);
+    }
     else if (MODULOS.actual !== 'crear') raiz.removeProperty('--alto-pie');
   });
 }

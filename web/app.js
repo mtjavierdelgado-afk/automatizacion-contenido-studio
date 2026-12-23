@@ -16396,7 +16396,8 @@ function barraDelVideo() {
   refrescarPlanLight('render');
   const quedaRender = quedaTandaLight('render');
   const pend = notasSinAplicarDe('video');
-  const plan = textoDelPlan('render');
+  const otraFrase = (((((v.planes || {}).render || {}).coste) || {}).otra_frase || []).length;
+  const plan = otraFrase ? textoOtraFrase(otraFrase) : textoDelPlan('render');
   if (pend && hayMp4Light()) {
     /* y si el vídeo quedó viejo, montarlo tal cual también se puede, en
        secundario y preguntando (notas del dueño, 24-10-2026) */
@@ -22800,6 +22801,13 @@ async function montarCambiosDelMontaje() {
   await aplicarMontajePendiente(modo, est);
 }
 
+/* La voz nueva dice otra frase donde ya había dibujo: se monta con él, y se
+   dice antes (después lo recuerda `avisoImagenesViejas`). */
+function textoOtraFrase(n) {
+  return `${plural(n, 'imagen se dibujó', 'imágenes se dibujaron')} para lo que decía antes la voz: `
+    + `se monta con ${n === 1 ? 'ella y la verás' : 'ellas y las verás'} en el aviso de imágenes`;
+}
+
 /* LO QUE CUESTA MONTAR EL VÍDEO POR LA TANDA ('render', pendientes), para el
    texto del botón: « · ≈ 0,40 $» si FALTA alguna por dibujar, « · gratis» si no,
    y NADA mientras no ha llegado el plan (no se promete gratis sin saberlo). */
@@ -22845,6 +22853,8 @@ async function montarElVideoLight(conAnimo, conViejas) {
       + `≈ ${usdCorto(Number(coste.usd_por_generar) || 0)}. ¿Seguir?`)) return;
     if (conViejas && viejas.n && !window.confirm(`${preguntaDeRedibujar(viejas.n, viejas.usd)} ¿Redibujar y montar?`)) return;
     const como = conViejas ? '' : (faltan ? 'conservar_viejas' : 'sin_dibujar');
+    const otra = (coste.otra_frase || []).length;
+    if (otra) toast(textoOtraFrase(otra));
     const lanzar = () => lanzarTandaLight('render', 'pendientes', false, como);
     const modo = { tipo: 'video', pid, diferir: true };
     const est = estadoAjustes(modo);

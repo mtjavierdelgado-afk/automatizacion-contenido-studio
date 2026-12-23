@@ -196,13 +196,40 @@ def prueba_cortar():
     pr, es, p, uids = _dibujado()
     ctx = Ctx(pr, es)
     with _con_motor(pr, es) as visto:
-        # la voz se regraba en su sitio (sin tocar params): los planos no se ensucian solos
+        # EN EL ORDEN DE VERDAD: primero se pide el cambio, después se regraba la voz
+        _ensuciar(es, p, uids[0])
+        igual([v["id"] for v in servidor._viejas_con_motivo(ctx)], [uids[0].split(":")[1]], "hay una vieja")
         _otra_voz(pr, es)
-        es.adoptar("assets")
-        _ensuciar(es, es.params("assets"), uids[0])
-        ok([v["id"] for v in servidor._viejas_con_motivo(ctx)] == [uids[0].split(":")[1]], "hay una vieja")
         servidor._cortar_sin_dibujar(_nada, ctx)
-        igual(es.unidades_obsoletas("assets"), [uids[0]], "tras cortar, esa y solo esa")
+        igual((es.unidades_obsoletas("assets"), visto["pagadas"]), ([uids[0]], []), "tras cortar, esa y solo esa")
+        _otra_voz(pr, es, cada=1.12)
+        servidor._cortar_sin_dibujar(_nada, ctx)
+        igual(es.unidades_obsoletas("assets"), [uids[0]], "y con otra voz más, también")
+
+    print("\n[3b2] una vieja, otra voz y una que falta (la tanda de «solo las que faltan»)")
+    pr, es, p, uids = _dibujado()
+    ctx = Ctx(pr, es)
+    with _con_motor(pr, es) as visto:
+        _ensuciar(es, p, uids[0])
+        _otra_voz(pr, es)
+        _borrar(pr, uids[1].split(":")[1])
+        _f, args = servidor._que_hace("assets", ctx, {"conservar_viejas": True})
+        servidor._correr_paso(_nada, ctx, "assets", args[1], args[2])
+        igual((len(visto["pagadas"]), es.unidades_obsoletas("assets")), (1, [uids[0]]), "se paga la que falta y la vieja sigue vieja")
+
+    print("\n[3b3] la voz dice otra frase: se dice antes, y después sale en el aviso")
+    pr, es, p, uids = _dibujado()
+    ctx = Ctx(pr, es)
+    with _con_motor(pr, es) as visto:
+        otra = [BLOQUES[0], ("B002", "Pide siempre tres presupuestos por escrito antes de firmar nada. Los electricistas serios te visitan primero.")]
+        _otra_voz(pr, es, otra)
+        antes = _coste(ctx)
+        ok(antes["otra_frase"] and not antes["faltan"], f"se dice antes de montar ({antes['otra_frase']})")
+        servidor._cortar_sin_dibujar(_nada, ctx)
+        viejas = servidor._viejas_con_motivo(ctx)
+        igual([v["id"] for v in viejas], antes["otra_frase"], "y después esos, y solo esos, están en el aviso")
+        ok(all("otra frase" in v["motivo"] for v in viejas), "con su motivo")
+        igual(visto["pagadas"], [], "sin pagar nada")
 
     print("\n[3c] si la voz nueva pide un plano que no existe, no se toca nada")
     pr, es, p, uids = _dibujado()
@@ -231,6 +258,12 @@ def prueba_cortar():
         igual(_coste(ctx)["faltan"], 0, "no falta ninguna")
         servidor._cortar_sin_dibujar(_nada, ctx)
         igual(visto["pasadas"], [], "y no se vuelve a cortar")
+        _borrar(pr, uids[1].split(":")[1])
+        dicho = _coste(ctx)
+        _f, args = servidor._que_hace("assets", ctx, {"conservar_viejas": True})
+        servidor._correr_paso(_nada, ctx, "assets", args[1], args[2])
+        igual(len(visto["pagadas"]), dicho["faltan"], "si además falta una, se paga justo lo que se dijo")
+        igual(dicho["usd_por_generar"], round(dicho["faltan"] * dicho["usd_por_imagen"], 3), "con su precio")
 
     print("\n[3e] una vieja y una que falta: cada una por su lado")
     pr, es, p, uids = _dibujado()
@@ -258,6 +291,25 @@ def prueba_cortar():
         igual([v["id"] for v in servidor._viejas_con_motivo(ctx)], [vieja], "que sigue diciéndose vieja")
         servidor._sellar_como_buenas(ctx, [vieja])
         ok(es.al_dia("assets"), "y al darla por buena no queda nada por poner al día")
+
+
+def prueba_hoja():
+    print("\n[3g] la hoja de un personaje con un cambio pendiente")
+    fichas = {"asset:ana": {"tipo": "reparto", "origen": "conservado"}, "asset:mapa": {"tipo": "mapa"},
+              "escena:S001": {"origen": "conservado"}, "escena:S002": {"origen": "conservado"},
+              "escena:S003": {"origen": "conservado", "obsoleta": True}, "escena:S004": {"origen": "generada"}}
+    quedan = P6._sin_lo_viejo(fichas, ["asset:ana", "escena:S001", "escena:S004"], {"S001": "S002", "S002": "S001"},
+                              {"escena:S001", "escena:S002", "escena:S003", "escena:S004"})
+    igual(sorted(quedan), ["asset:mapa", "escena:S001", "escena:S004"],
+          "ni la hoja ni el dibujo viejo (que ahora es S002) ni el de otra frase se dan por hechos")
+    pr, es, _p, _uids = _dibujado()
+    guardado = es.unidades_cambiadas
+    es.unidades_cambiadas = lambda _paso: ["asset:ana"]
+    try:
+        _f, args = servidor._que_hace("piezas", Ctx(pr, es), {"conservar_viejas": True})
+        igual((args[1], args[2]["dejar_viejas"]), (None, ["asset:ana"]), "y la tarea de los personajes lo sabe")
+    finally:
+        es.unidades_cambiadas = guardado
 
 
 def prueba_nada_de_mas():
@@ -295,7 +347,7 @@ def prueba_tanda():
 
 
 def main():
-    for prueba in (prueba_viejas_y_buenas, prueba_cortar, prueba_nada_de_mas, prueba_tanda):
+    for prueba in (prueba_viejas_y_buenas, prueba_cortar, prueba_hoja, prueba_nada_de_mas, prueba_tanda):
         prueba()
     M.shutil.rmtree(CARPETA, ignore_errors=True)
     print(f"\n{_cuenta[0]} comprobaciones, {len(_fallos)} fallos")

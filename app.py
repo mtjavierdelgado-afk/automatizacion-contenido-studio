@@ -14310,16 +14310,14 @@ def _correr_assets_de_tanda(avisar, ctx, unidades, opciones):
     return resultado
 
 
-def _sin_las_viejas(ctx, args, receta, planos=False):
+def _sin_las_viejas(ctx, args, receta):
     """Los argumentos de una pasada de imagenes que dibuja SOLO lo que falta
     (`conservar_viejas`, 23-12-2026): sin pedir ninguna unidad, p6 conserva todo
     lo que existe. Las viejas se quedan como estan y siguen diciendose viejas."""
     if not (receta or {}).get("conservar_viejas"):
         return args
     _ctx, _unidades, opciones = args
-    if planos:
-        opciones = dict(opciones, dejar_viejas=_textos_de_viejas(ctx))
-    return _ctx, None, opciones
+    return _ctx, None, dict(opciones, dejar_viejas=_unidades_viejas(ctx))
 
 
 def _que_hace(tarea_id, ctx, receta, modo="pendientes", solo_montar=False,
@@ -14374,7 +14372,7 @@ def _que_hace(tarea_id, ctx, receta, modo="pendientes", solo_montar=False,
         funcion, args = _un_paso(ctx, "assets", modo, {"replantear": False,
                                                        **({"conservar_piezas": True}
                                                           if conservar else {})})
-        return funcion, _sin_las_viejas(ctx, args, receta, planos=True)
+        return funcion, _sin_las_viejas(ctx, args, receta)
     if tarea_id == "callouts":
         return _un_paso(ctx, "callouts", modo)
     if tarea_id == "banda_sonora":
@@ -20770,13 +20768,11 @@ def _viejas_con_motivo(ctx):
     return salida
 
 
-def _textos_de_viejas(ctx):
-    """Las frases de los planos viejos de ahora: por su frase y no por su
-    numero, que el corte puede cambiar."""
-    ids = {v["id"] for v in _viejas_con_motivo(ctx)}
-    plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
-    return [str(e.get("narracion_imagen") or e.get("narracion") or "")
-            for e in plan.get("escenas") or [] if str(e.get("id")) in ids]
+def _unidades_viejas(ctx):
+    """Las unidades de `assets` que alguien ha cambiado y no se han vuelto a
+    dibujar, TAMBIEN cuando la voz nueva las ha ensuciado todas (ahi la tanda no
+    pide ninguna y `_viejas_con_motivo` sale vacio). -> [uid]"""
+    return sorted(set(_unidades_que_rehara(ctx) or ()) | set(ctx.estado.unidades_cambiadas("assets")))
 
 
 def _marcas_de(ruta):
@@ -20815,27 +20811,30 @@ def _voz_movida(ctx):
     return antes != despues
 
 
-def _huecos_con_la_voz_de_ahora(ctx):
-    """Los planos que se quedarian sin imagen al volver a cortar con la voz de
-    ahora. -> [id]. Corta en seco: no escribe ni paga. Con memoria, que el
+def _corte_en_seco(ctx):
+    """Que pasaria con las imagenes al volver a cortar con lo de ahora: lo de
+    `p6_assets.ensayar_recolocado`. No escribe ni paga. Con memoria, que el
     precio se pide en cada repintado."""
     try:
         p6 = PASOS_MODULOS.p6_assets
-        params = ctx.estado.params("assets") or {}
-        carpeta = os.path.join(ctx.proyecto.ruta_paso("assets", ctx.proyecto.version_activa("assets")), "escenas")
-        clave = (str(ctx.proyecto.raiz), ctx.proyecto.version_activa("assets"),
-                 ctx.proyecto.version_activa("voz"), ctx.estado.firma("assets"),
-                 os.path.getmtime(carpeta) if os.path.isdir(carpeta) else 0)
-        if clave not in _HUECOS_EN_SECO:
-            if len(_HUECOS_EN_SECO) > 64:
-                _HUECOS_EN_SECO.clear()
-            _HUECOS_EN_SECO[clave] = p6.planos_sin_dibujo(p6.planificar(ctx.proyecto, params) or {}, carpeta)
-        return list(_HUECOS_EN_SECO[clave])
+        version = ctx.proyecto.version_activa("assets")
+        carpeta = os.path.join(ctx.proyecto.ruta_paso("assets", version), "escenas")
+        sueltos = [os.path.join(str(ctx.proyecto.raiz), n)
+                   for n in ("planos_insertados.json", "planos_quitados.json")]
+        clave = (str(ctx.proyecto.raiz), version, ctx.proyecto.version_activa("voz"),
+                 ctx.estado.firma("assets"),
+                 tuple(os.path.getmtime(r) if os.path.exists(r) else 0 for r in [carpeta] + sueltos))
+        if clave not in _CORTES_EN_SECO:
+            if len(_CORTES_EN_SECO) > 64:
+                _CORTES_EN_SECO.clear()
+            plan = p6.planificar(ctx.proyecto, ctx.estado.params("assets") or {}) or {}
+            _CORTES_EN_SECO[clave] = p6.ensayar_recolocado(plan, carpeta)
+        return _CORTES_EN_SECO[clave]
     except Exception:                                       # noqa: BLE001
-        return []
+        return {"sin_imagen": [], "de": {}, "otra_frase": []}
 
 
-_HUECOS_EN_SECO = {}
+_CORTES_EN_SECO = {}
 
 
 def _coste_sin_dibujar(ctx, coste):
@@ -20854,12 +20853,17 @@ def _coste_sin_dibujar(ctx, coste):
     hojas, al_dia = _hojas_de_reparto(ctx, rehara)
     sin_hoja = hojas - _hojas_de_reparto(ctx)[1]
     faltan = len(pagan)
-    if _voz_movida(ctx):
-        faltan = max(faltan, len(_huecos_con_la_voz_de_ahora(ctx)))
-    elif ctx.estado.entradas_movidas("assets") and \
-            (coste.get("planos") or {}).get("origen") == "el guion visual aprobado":
+    movidas = ctx.estado.entradas_movidas("assets")
+    voz = _voz_movida(ctx)
+    if voz:
+        faltan = max(faltan, len(_corte_en_seco(ctx)["sin_imagen"]))
+    elif movidas and (coste.get("planos") or {}).get("origen") == "el guion visual aprobado":
         # lineas «Visual:» nuevas: planos que el corte de ahora no tiene
         faltan = max(faltan, (coste.get("imagenes_por_generar") or 0) - len(viejas) - (hojas - al_dia))
+    if faltan and movidas:
+        # DIBUJAR UNA VUELVE A CORTAR con lo de ahora (otro ritmo tambien): se
+        # dice lo que se va a pagar de verdad, no los huecos del corte viejo
+        faltan = max(faltan, len(_corte_en_seco(ctx)["sin_imagen"]))
     # la hoja de un personaje solo hace falta si hay un plano que dibujar
     a_pagar = faltan + (sin_hoja if faltan else 0)
     usd = round(a_pagar * usd_imagen, 3)
@@ -20871,6 +20875,9 @@ def _coste_sin_dibujar(ctx, coste):
     ficha["viejas"] = {"imagenes": len(viejas), "planos": viejas,
                        "usd": round((len(viejas) + (hojas - al_dia if viejas else 0)
                                      - (sin_hoja if viejas and faltan else 0)) * usd_imagen, 3)}
+    # con la voz de ahora, los planos cuyo dibujo se hizo para otra frase: se
+    # monta con ellos, pero se dice antes
+    ficha["otra_frase"] = _corte_en_seco(ctx)["otra_frase"] if voz else []
     return ficha
 
 
@@ -20895,7 +20902,7 @@ def _cortar_sin_dibujar(avisar, ctx):
             con_la_voz = "con la voz de ahora, "
             avisar = _avisar_del_corte(avisar)
             _correr_paso(avisar, ctx, "assets", [], {
-                "solo_cortar": True, "sin_huecos": True, "dejar_viejas": _textos_de_viejas(ctx)})
+                "solo_cortar": True, "sin_huecos": True, "dejar_viejas": _unidades_viejas(ctx)})
         libres = _planos_sin_su_imagen(ctx)[1]
         if libres:
             _correr_paso(_avisar_del_corte(avisar), ctx, "assets", [f"escena:{s}" for s in libres],

@@ -138,7 +138,7 @@ def prueba_tope(servidor, raiz):
             servidor._piloto_tope_antes_de_dibujar(None, raiz, "p1", aj)
             ok(False, "C: con imágenes que no caben se tenía que parar")
         except servidor._PilotoPara as parada:
-            ok("0.60" in str(parada) and "0.40" in str(parada), f"y si las imágenes no caben, para ({parada})")
+            ok("0,60" in str(parada) and "0,40" in str(parada), f"y si las imágenes no caben, para ({parada})")
         # D: el paso 0 suma lo ya gastado
         servidor._piloto_gastado = lambda _ctx: 0.50
         try:

@@ -744,6 +744,29 @@ class Estado:
                 sucias.append(unidad)
         return sucias
 
+    def unidades_cambiadas(self, paso_id):
+        """Las unidades en las que ha cambiado algo SUYO desde que se hicieron.
+
+        Una voz regrabada mueve la firma global y ensucia todas: entre ellas,
+        `unidades_obsoletas` ya no distingue la imagen que alguien habia pedido
+        cambiar. `propia` guarda la huella de los datos de la unidad sola (no
+        entra en ninguna firma). Lo sellado antes de que existiera se compara
+        con los params que guardo la version activa."""
+        self._validar(paso_id)
+        self._sincronizar()
+        datos = self._doc["pasos"][paso_id]
+        version = next((v for v in datos.get("versiones", []) if v.get("n") == datos.get("activa")), {})
+        de_la_version = (version.get("params") or {}).get(CLAVE_UNIDADES) or {}
+        invalidadas = set(datos.get("invalidadas", []))
+        cambiadas = []
+        for unidad, registro in sorted((datos.get("unidades") or {}).items()):
+            if not isinstance(registro, dict):
+                continue
+            antes = registro.get("propia") or _huella(de_la_version.get(unidad))
+            if unidad in invalidadas or antes != _huella(self._datos_unidad(paso_id, unidad)):
+                cambiadas.append(unidad)
+        return cambiadas
+
     def unidades_producidas(self, paso_id):
         """Ids de unidad de las que el paso guarda algo producido.
 
@@ -1218,6 +1241,7 @@ class Estado:
                     # firma nueva la daria por hecha sin haberla hecho
                     continue
                 registro["firma"] = self._firma_unidad(paso_id, unidad)
+                registro["propia"] = _huella(self._datos_unidad(paso_id, unidad))
                 registro["conservada"] = ahora()
                 mapa[unidad] = registro
                 conservadas.append(unidad)
@@ -1402,6 +1426,8 @@ class Estado:
                     salidas_unidad = copy.deepcopy(previo.get("salidas", {}))
                 mapa[unidad] = {
                     "firma": firmas_arranque.get(unidad) or self._firma_unidad(paso_id, unidad),
+                    # solo lo SUYO, sin lo del paso entero (`unidades_cambiadas`)
+                    "propia": _huella((params_version.get(CLAVE_UNIDADES) or {}).get(unidad)),
                     "fecha": ahora(),
                     "salidas": salidas_unidad,
                 }

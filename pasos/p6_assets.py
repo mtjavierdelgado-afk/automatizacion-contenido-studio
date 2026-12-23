@@ -4605,13 +4605,15 @@ class SinImagenes(RuntimeError):
         super().__init__("el corte nuevo deja sin imagen " + ", ".join(self.planos[:8]))
 
 
-def planos_sin_dibujo(plan, carpeta):
-    """Los planos de `plan` que se quedarian sin imagen con las de `carpeta`,
-    una vez recolocadas (`_recolocar_escenas`). -> [id]. No toca nada.
+def ensayar_recolocado(plan, carpeta):
+    """Que dibujo de `carpeta` se llevaria cada plano de `plan`. No toca nada.
+
+    -> {"sin_imagen": [ids], "de": {plano: de que numero viene su dibujo},
+        "otra_frase": [ids con un dibujo hecho para otra frase]}
 
     Se ensaya en una carpeta aparte con ficheros vacios en lugar de los PNG: la
-    regla que decide que dibujo va a que plano es UNA, y copiarla aqui seria
-    tener dos."""
+    regla que decide que dibujo va a que plano es UNA (`_recolocar_escenas`), y
+    copiarla aqui seria tener dos."""
     escenas = plan.get("escenas") or []
     ensayo = tempfile.mkdtemp(prefix="corte_en_seco_")
     try:
@@ -4619,15 +4621,47 @@ def planos_sin_dibujo(plan, carpeta):
             if nombre.endswith(".json"):
                 medios.copiar(os.path.join(carpeta, nombre), os.path.join(ensayo, nombre))
             elif nombre.endswith(".png"):
-                open(os.path.join(ensayo, nombre), "wb").close()
+                # dentro va su numero: es lo que dice despues de donde vino
+                medios.escribir_texto(os.path.join(ensayo, nombre), nombre[:-4])
         _recolocar_escenas(ensayo, escenas)
-        hay = {n[:-4] for n in os.listdir(ensayo) if n.endswith(".png")}
+        de, otra = {}, []
+        for escena in escenas:
+            sid = str(escena["id"])
+            ruta = os.path.join(ensayo, f"{sid}.png")
+            if not os.path.exists(ruta):
+                continue
+            with open(ruta, encoding="utf-8") as fh:
+                de[sid] = fh.read()
+            if _dibujo_de_otra_frase(medios.leer_json(os.path.join(ensayo, f"{sid}.json"), {}) or {}, escena):
+                otra.append(sid)
     finally:
         shutil.rmtree(ensayo, ignore_errors=True)
     # la segunda mitad de un plano largo copia la primera: no le falta
-    return [str(e["id"]) for e in escenas
-            if not cartelas.sin_imagen(e) and str(e["id"]) not in hay
-            and str(e.get("sigue_a") or "") not in hay]
+    return {"sin_imagen": [str(e["id"]) for e in escenas
+                           if not cartelas.sin_imagen(e) and str(e["id"]) not in de
+                           and str(e.get("sigue_a") or "") not in de],
+            "de": de, "otra_frase": otra}
+
+
+def _sin_lo_viejo(resultados, viejas, de_que_dibujo=None, pagan=()):
+    """De lo que ha salido de una pasada, lo que se puede sellar: todo menos lo
+    CONSERVADO que ya estaba viejo (por el dibujo que lleva, no por su numero ni
+    por su frase, que el corte cambia) o que se dibujo para otra frase (de los
+    que `pagan`: una cartela o una continuacion no tienen dibujo que cambiar)."""
+    viejas, de = set(viejas), de_que_dibujo or {}
+
+    def vieja(uid, ficha):
+        clase, _, nombre = uid.partition(":")
+        return (ficha or {}).get("origen") == "conservado" and (
+            (f"{clase}:{de.get(nombre, nombre)}" if clase == "escena" else uid) in viejas
+            or (uid in pagan and bool(ficha.get("obsoleta"))))
+    return {uid: ficha for uid, ficha in resultados.items() if not vieja(uid, ficha)}
+
+
+def _dibujo_de_otra_frase(ficha, escena):
+    """Si lo dibujado no es de lo que se dice aqui y nadie lo dio por bueno."""
+    return (not _mismo_dicho(_texto_clave(ficha), _texto_clave(escena))
+            and (medios.normalizar_texto(ficha.get("vale_para") or "") != _texto_clave(escena)))
 
 
 def _generar_escenas(plan, dirs, p, trabajo, toca, unidades, resultados, avisar,
@@ -4761,10 +4795,7 @@ def _generar_escenas(plan, dirs, p, trabajo, toca, unidades, resultados, avisar,
                 # lo que dice AHORA»; guardarlo como un booleano haria que la
                 # proxima vez que cambiara la frase la imagen siguiera
                 # aprobada, que es justo lo que no se quiere.
-                ficha["obsoleta"] = (
-                    not _mismo_dicho(_texto_clave(ficha), _texto_clave(escena))
-                    and (medios.normalizar_texto(ficha.get("vale_para") or "")
-                         != _texto_clave(escena)))
+                ficha["obsoleta"] = _dibujo_de_otra_frase(ficha, escena)
                 with cerrojo:
                     resultados[uid] = ficha
                 continue
@@ -5981,9 +6012,9 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
 
     MONTAR CON LO QUE HAY (23-12-2026) usa dos opciones. `sin_huecos`, con
     `solo_cortar`: si el corte nuevo deja un plano sin imagen, se para ANTES de
-    escribir nada. `dejar_viejas`: las frases de los planos que ya estaban
-    viejos; todo lo demas que se conserva se sella y esos siguen diciendose
-    viejos. Con `solo_cortar` y sin esta opcion no se sella nada, como siempre.
+    escribir nada. `dejar_viejas`: las unidades que ya estaban viejas (con
+    los numeros de ANTES de cortar): todo lo demas que se conserva se sella, y
+    esas --y los dibujos hechos para otra frase-- siguen diciendose viejas. Con `solo_cortar` y sin esta opcion no se sella nada, como siempre.
     """
     arranque_paso = time.time()
     p = _con_defectos(params)
@@ -6014,7 +6045,7 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
     plan = planificar(proyecto, p, replantear=replantear, previo=previo)
     necesarios = plan["assets"]
     if solo_cortar and sin_huecos:
-        huecos = planos_sin_dibujo(plan, dirs["escenas"])
+        huecos = ensayar_recolocado(plan, dirs["escenas"])["sin_imagen"]
         if huecos:
             raise SinImagenes(huecos)
     _avisar_conservacion(plan, avisar)
@@ -6233,7 +6264,10 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
         # y tocar un set dejaba de ensuciar los planos rodados en el
         medios.escribir_json(os.path.join(trabajo, "dependencias.json"),
                              plan["dependencias"])
-        return _salidas_parciales(plan, resultados, inventario, necesarios, avisar)
+        parcial = _salidas_parciales(plan, resultados, inventario, necesarios, avisar)
+        if dejar_viejas is not None:
+            parcial["unidades"] = _sin_lo_viejo(resultados, dejar_viejas)
+        return parcial
     if not solo_cortar:
         iguales = _saldrian_iguales(plan, dirs, p, unidades=unidades, forzar=rehacer,
                                     notas=_notas_del_repaso(proyecto),
@@ -6248,6 +6282,7 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
                    f"ejemplo con otro encuadre" if linea else
                    ". Escribe una nota en uno de ellos (paso Imágenes) o cambia su frase en el guion")
                 + ", y vuelve a generar")
+    de_que_dibujo = ensayar_recolocado(plan, dirs["escenas"])["de"] if dejar_viejas else {}
     coste = _generar_escenas(plan, dirs, p, trabajo, toca, unidades,
                              resultados, avisar, forzar=rehacer,
                              notas_repaso=_notas_del_repaso(proyecto),
@@ -6296,10 +6331,9 @@ def ejecutar(proyecto, params, avisar=None, unidades=None, solo_assets=False,
     # mientras fuera todo, pero la primera nota en un plano lo volvia «parcial»
     # y la tanda siguiente repagaba las demas (arbitro, 23-12-2026).
     if dejar_viejas is not None and (solo_cortar or pedidas is None):
-        viejas = {medios.normalizar_texto(t) for t in dejar_viejas}
-        de_vieja = {f"escena:{e.get('id')}" for e in escenas if _texto_clave(e) in viejas}
-        rehechas = {uid: ficha for uid, ficha in resultados.items()
-                    if not (uid in de_vieja and (ficha or {}).get("origen") == "conservado")}
+        rehechas = _sin_lo_viejo(
+            resultados, dejar_viejas, de_que_dibujo,
+            {f"escena:{e['id']}" for e in escenas if not cartelas.sin_imagen(e) and not e.get("sigue_a")})
     # LO QUE SE DEVUELVE TRAS «QUITAR» (unir-planos): su imagen ya estaba
     # dibujada para ESA frase y se conserva, pero al retirarla el estado
     # olvido su registro. Se sella aqui --por su frase, nunca por su numero--

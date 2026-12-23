@@ -127,6 +127,16 @@ def con_una_vieja_se_dibuja_solo_la_que_falta(navegador, datos):
         ok(ahora.get(vieja) == huellas[vieja], "y la vieja es la misma de antes")
         ok(len(pg.dialogos) == dialogos, "sin preguntar de más: el precio iba en el botón")
         ok([x["id"] for x in _plan(api, pid)["coste"]["viejas"]["planos"]] == [vieja], "y sigue en su aviso")
+        # y si se decide redibujarla, se pregunta, y se hace esa y ninguna mas
+        ok(pg.esperar(".imagenes-viejas button", "Redibujarla y montar", 15), "se puede redibujar, con su precio")
+        dialogos = len(pg.dialogos)
+        pg.pulsar(".imagenes-viejas button", "Redibujarla y montar")
+        pg.p.wait_for_timeout(2500)
+        api.libre(pid)
+        ok(any("se cambia por otra" in str(d) for d in pg.dialogos[dialogos:]), f"antes pregunta ({pg.dialogos[dialogos:]})")
+        luego = _huellas(datos, pid, api)
+        ok([s for s in sorted(luego) if luego[s] != ahora.get(s)] == [vieja], "y cambia esa imagen y ninguna más")
+        ok(not _plan(api, pid)["coste"]["viejas"]["imagenes"], "sin dejar ninguna vieja")
         pg.sin_errores("con una vieja se dibuja solo la que falta")
     finally:
         api.put(f"/api/proyectos/{pid}/pasos/assets/params", {"params": {"unidades": de_antes}})

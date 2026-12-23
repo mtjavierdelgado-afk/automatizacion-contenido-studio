@@ -660,7 +660,7 @@ def _correr_paso_marcado(avisar, ctx, paso_id, modulo, unidades, opciones):
     # eso es del estado. Solo en pasada completa: con unidades sueltas, el plan
     # que se acaba de calcular no es la ultima palabra sobre que planos hay.
     plan_nuevo = resultado.get("plan") if isinstance(resultado, dict) else None
-    if isinstance(plan_nuevo, dict) and not unidades:
+    if isinstance(plan_nuevo, dict) and (not unidades or "dejar_viejas" in extra):
         vivos = {f"escena:{e.get('id')}" for e in (plan_nuevo.get("escenas") or [])
                  if e.get("id")}
         huerfanas = [u for u in ctx.estado.unidades_declaradas(paso_id)
@@ -8760,6 +8760,12 @@ def _sellar_como_buenas(ctx, planos):
     if todo_sucio:
         siguen = {f"escena:{v['id']}" for v in _viejas_con_motivo(ctx)} | set(_unidades_viejas(ctx))
         unidades |= set(declaradas) - siguen
+    # y la hoja del personaje que cambio, si ya no queda ningun plano suyo por
+    # rehacer: sola, dejaba «Poner al dia 1 imagen» que no cambiaba nada
+    quedan = {f"escena:{v['id']}" for v in _viejas_con_motivo(ctx)} - unidades
+    datos_u = (ctx.estado.params("assets") or {}).get("unidades") or {}
+    usadas = {a for u in quedan for a in ((datos_u.get(u) or {}).get("assets") or [])}
+    unidades |= {u for u in _unidades_viejas(ctx) if not u.startswith("escena:") and u not in usadas}
     abajo = {}
     for paso in ("callouts", "render"):
         if ctx.proyecto.version_activa(paso):
@@ -14306,10 +14312,8 @@ def _retirar_lo_de_otro_texto(ctx, en_cola=()):
     return cambiados
 
 
-def _correr_assets_de_tanda(avisar, ctx, unidades, opciones):
-    """Las imagenes de una tanda: antes, fuera las notas de una frase que ya no
-    se dice (`_retirar_lo_de_otro_texto`). La cola de notas NO pasa por aqui:
-    alli la nota es justo lo que se quiere dibujar."""
+def _mudar_notas(ctx):
+    """`_retirar_lo_de_otro_texto` sin tocar las notas que estan en la cola."""
     try:
         with _COLA_LOCK:
             estado = _COLA_NOTAS.get(ctx.id) or {}
@@ -14318,6 +14322,72 @@ def _correr_assets_de_tanda(avisar, ctx, unidades, opciones):
         _retirar_lo_de_otro_texto(ctx, en_cola=vivas)
     except Exception as fallo:                              # noqa: BLE001
         ctx.bitacora.anotar("notas_de_otro_texto_fallo", "assets", {"error": str(fallo)[:300]})
+
+
+def _mudar_direcciones(ctx):
+    """La direccion y el parrafo escritos para una FRASE se van con ella cuando
+    un corte nuevo le cambia el numero. Sin esto, lo que alguien habia pedido
+    cambiar en S003 se quedaba en el S003 nuevo, que dice otra cosa.
+
+    De que frase es: `direccion_de` si la lleva; si no, la que tenia ese numero
+    en el corte de antes. La que ya no se dice se queda donde esta."""
+    p6 = PASOS_MODULOS.p6_assets
+    unidades = (ctx.estado.params("assets") or {}).get("unidades") or {}
+    viejo = p6.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
+    nuevo = _plan_de_planos(ctx) or {}
+    antes = {f"escena:{e.get('id')}": p6.huella_de_frase(e) for e in viejo.get("escenas") or []}
+    ahora = {f"escena:{e.get('id')}": p6.huella_de_frase(e) for e in nuevo.get("escenas") or []}
+    donde = {}
+    for uid, frase in ahora.items():
+        if frase:
+            donde.setdefault(frase, uid)
+    cambios = {}
+    for campos in (("direccion", "direccion_de"), ("redactado", "redactado_set")):
+        mudan = {}
+        for uid, datos in unidades.items():
+            if not (isinstance(datos, dict) and datos.get(campos[0])):
+                continue
+            de = " ".join(str(datos.get("direccion_de") or "").split()).lower() if campos[0] == "direccion" else ""
+            frase = de or antes.get(uid)
+            if frase and ahora.get(uid) != frase and donde.get(frase):
+                mudan[uid] = donde[frase]
+        for uid in mudan:
+            base = cambios.setdefault(uid, dict(unidades[uid]))
+            for campo in campos:
+                base.pop(campo, None)
+        for uid, destino in mudan.items():
+            base = cambios.setdefault(destino, dict(unidades.get(destino) or {}))
+            if not base.get(campos[0]):
+                base.update({k: unidades[uid][k] for k in campos if k in unidades[uid]})
+    if cambios:
+        ctx.estado.actualizar_params("assets", {"unidades": cambios}, del_propio_paso=True)
+
+
+def _cortar_gratis(avisar, ctx, **opciones):
+    """Vuelve a cortar con lo de ahora sin dibujar, y lo que se pidio para una
+    frase (notas, subtitulo, descripcion) se va con ella a su numero nuevo. Si
+    no sale, los numeros son los de antes y todo se queda donde estaba."""
+    viejas = _unidades_viejas(ctx)          # con los numeros de ANTES
+    previos = {p: copy.deepcopy((ctx.estado.params(p) or {}).get("unidades") or {}) for p in ("assets", "callouts")}
+    _mudar_notas(ctx)
+    _mudar_direcciones(ctx)
+    try:
+        return _correr_paso(_avisar_del_corte(avisar), ctx, "assets", [],
+                            dict(opciones, solo_cortar=True, dejar_viejas=viejas))
+    except BaseException:
+        for paso, unidades in previos.items():
+            tocadas = {u: unidades.get(u, {}) for u, d in
+                       ((ctx.estado.params(paso) or {}).get("unidades") or {}).items() if d != unidades.get(u, {})}
+            if tocadas:
+                ctx.estado.actualizar_params(paso, {"unidades": tocadas}, del_propio_paso=True)
+        raise
+
+
+def _correr_assets_de_tanda(avisar, ctx, unidades, opciones):
+    """Las imagenes de una tanda: antes, fuera las notas de una frase que ya no
+    se dice (`_retirar_lo_de_otro_texto`). La cola de notas NO pasa por aqui:
+    alli la nota es justo lo que se quiere dibujar."""
+    _mudar_notas(ctx)
     if (opciones or {}).get("tipos"):
         # las hojas y las piezas: el revisor solo mira planos
         return _correr_paso(avisar, ctx, "assets", unidades, opciones)
@@ -20893,6 +20963,8 @@ def _corte_en_seco(ctx):
                 if isinstance(f, dict) and f.get("tipo") == "reparto"
                 and not any(os.path.exists(os.path.join(c, f"{f.get('nombre') or uid.split(':', 1)[-1]}.png"))
                             for c in hojas)])
+            pagan = {str(e["id"]) for e in _escenas_que_pagan(plan)}
+            _CORTES_EN_SECO[clave]["otra_frase"] = [s for s in _CORTES_EN_SECO[clave]["otra_frase"] if s in pagan]
         return _CORTES_EN_SECO[clave]
     except Exception:                                       # noqa: BLE001
         return {"sin_imagen": [], "de": {}, "otra_frase": [], "sin_hoja": []}
@@ -20914,6 +20986,7 @@ def _coste_sin_dibujar(ctx, coste):
     viejas = _viejas_con_motivo(ctx)
     usd_imagen = float(coste.get("usd_por_imagen") or 0)
     rehara = set(_unidades_viejas(ctx))
+    ids_viejas = {v["id"] for v in viejas}
     total, al_dia = _hojas_de_reparto(ctx, rehara)
     con_hoja = _hojas_de_reparto(ctx)[1]
     sin_hoja, hojas_viejas = total - con_hoja, con_hoja - al_dia
@@ -20941,6 +21014,12 @@ def _coste_sin_dibujar(ctx, coste):
     # REDIBUJAR LAS VIEJAS rehace tambien la hoja que haya cambiado y, con otro
     # ritmo pendiente, dibuja los planos nuevos del corte: va en su precio
     nuevas = len(seco["sin_imagen"]) if seco and not faltan else 0
+    if seco and seco["de"]:
+        # se redibuja sobre el corte NUEVO: la que ya no se dice no se paga, y
+        # las que ahora dicen otra frase si
+        siguen = set(seco["de"].values())
+        viejas = [v for v in viejas if v["id"] in siguen]
+        nuevas += len([s for s in seco["otra_frase"] if seco["de"].get(s) not in ids_viejas])
     mas = nuevas + hojas_viejas + (0 if faltan else sin_hoja)
     ficha["viejas"] = {"imagenes": len(viejas), "planos": viejas, "ademas": mas if viejas else 0,
                        "usd": round((len(viejas) + mas) * usd_imagen, 3) if viejas else 0.0}
@@ -20969,9 +21048,7 @@ def _cortar_sin_dibujar(avisar, ctx):
     try:
         if _voz_movida(ctx):
             con_la_voz = "con la voz de ahora, "
-            avisar = _avisar_del_corte(avisar)
-            _correr_paso(avisar, ctx, "assets", [], {
-                "solo_cortar": True, "sin_huecos": True, "dejar_viejas": _unidades_viejas(ctx)})
+            _cortar_gratis(avisar, ctx, sin_huecos=True)
         libres = _planos_sin_su_imagen(ctx)[1]
         if libres:
             _correr_paso(_avisar_del_corte(avisar), ctx, "assets", [f"escena:{s}" for s in libres],
@@ -21045,11 +21122,11 @@ def _correr_cadena(avisar, ctx, pestanas, modo, datos, plan):
     datos = dict(datos or {})
     if datos.get("sin_dibujar"):
         _cortar_sin_dibujar(avisar, ctx)
-    if datos.get("redibujar_viejas"):
+    if datos.get("redibujar_viejas") or datos.get("conservar_viejas"):
         # primero se corta (gratis): con los numeros de ahora se sabe cuales son
-        if ctx.estado.entradas_movidas("assets"):
-            _correr_paso(_avisar_del_corte(avisar), ctx, "assets", [],
-                         {"solo_cortar": True, "dejar_viejas": _unidades_viejas(ctx)})
+        if ctx.proyecto.version_activa("assets") and ctx.estado.entradas_movidas("assets"):
+            _cortar_gratis(avisar, ctx)
+    if datos.get("redibujar_viejas"):
         datos["redibujar_viejas"] = _que_se_redibuja(ctx)
     for ficha in plan["fases"]:
         pestana = ficha["pestana"]

@@ -8,7 +8,8 @@ Sin pagar ni salir a la red, con el motor de imágenes de mentira:
      montar; si a un plano le falta su imagen se para sin tocar la versión de
      ahora; y con una vieja y una que falta se dibuja solo la que falta;
   4] `sin_dibujar` solo vale en la tanda del MP4 y quita todo lo que dibuja;
-  5 a 7] lo mismo con personajes, con todo sucio y con una tanda cortada a medias.
+  5 a 8] lo mismo con personajes, con todo sucio, con una tanda cortada a medias
+     y cuando la voz nueva corre la numeración de los planos.
 
     python pasos/prueba_medios_montar.py
 """
@@ -140,20 +141,19 @@ def _con_motor(pr, es):
     reales = (servidor._correr_paso, P6._producir_imagen, M.medios.motor("imagen_openai/imagen.py").generar,
               servidor._notas_de_imagenes)
 
-    def correr(_avisar, _ctx, paso, unidades, opciones=None):
+    def correr(avisar, ctx, paso, unidades, opciones=None):
         visto["pasadas"].append(sorted(opciones or {}))
-        opciones = servidor._sin_ensuciar_las_demas(_ctx, unidades, opciones)
-        es.marcar_ejecutando(paso)
-        r = P6.ejecutar(pr, es.params(paso), lambda *a, **k: None, unidades=unidades, **(opciones or {}))
-        P6.propagar_dependencias(es, r["dependencias"])
-        es.completar(paso, r["salidas"], r["unidades"])
-        return r
+        return reales[0](avisar, ctx, paso, unidades, opciones)
     servidor._correr_paso = correr
     servidor._notas_de_imagenes = lambda _c: []
     P6._producir_imagen, M.medios.motor("imagen_openai/imagen.py").generar = V._motor_de_mentira(visto["pagadas"])
+    # la app carga su propia copia de p6 (`pasos.p6_assets`): la misma envoltura
+    suyo = servidor.modulo_de("assets")
+    producir, suyo._producir_imagen = suyo._producir_imagen, P6._producir_imagen
     try:
         yield visto
     finally:
+        suyo._producir_imagen = producir
         (servidor._correr_paso, P6._producir_imagen, M.medios.motor("imagen_openai/imagen.py").generar,
          servidor._notas_de_imagenes) = reales
 
@@ -350,7 +350,7 @@ def _pasada(ctx, receta):
 def _redibujar(ctx):
     """«Redibujar» del aviso, como `_correr_cadena`: corta gratis y pide esas."""
     if ctx.estado.entradas_movidas("assets"):
-        servidor._correr_paso(_nada, ctx, "assets", [], {"solo_cortar": True, "dejar_viejas": servidor._unidades_viejas(ctx)})
+        servidor._cortar_gratis(_nada, ctx)
     _pasada(ctx, {"redibujar_viejas": servidor._que_se_redibuja(ctx)})
 
 
@@ -412,8 +412,7 @@ def prueba_todo_sucio():
         _cambiar(es, uids[1], direccion="otra cosa")
         _otra_voz(pr, es, [BLOQUES[0], BLOQUES[1], CUARTA])
         coste = _coste(ctx)
-        servidor._correr_paso(_nada, ctx, "assets", [], {"solo_cortar": True, "dejar_viejas": servidor._unidades_viejas(ctx)})
-        _pasada(ctx, {"redibujar_viejas": servidor._que_se_redibuja(ctx)})
+        _redibujar(ctx)
         igual((len(visto["pagadas"]), es.al_dia("assets")), (coste["imagenes_por_generar"] + coste["viejas"]["imagenes"], True),
               "redibujar con planos que faltan paga las dos cosas que decía")
 
@@ -472,6 +471,55 @@ def prueba_lo_que_falta():
               "lo pagado en una tanda cortada ni se cobra ni se anuncia otra vez")
 
 
+def prueba_numeros():
+    print("\n[8] la voz nueva corre la numeración: lo pedido va con su frase")
+    sin_la_primera = [("B001", "Una sola lámpara en el techo crea sombras duras."), BLOQUES[1]]
+    frase = "La segunda es la luz de tarea, justo encima de la encimera."
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es) as visto:
+        _cambiar(es, uids[2], feedback="quiero madera", direccion="la encimera de roble", direccion_de=frase.lower())
+        es.set_params("callouts", {"unidades": {uids[2]: {"subtitulo_texto": "La SEGUNDA", "subtitulo_ancla": frase}}})
+        _otra_voz(pr, es, sin_la_primera)
+        servidor._cortar_sin_dibujar(_nada, ctx)
+        suyo, otro = (es.params("assets")["unidades"][u] for u in (uids[1], uids[2]))
+        igual((suyo.get("feedback"), suyo.get("direccion")), ("quiero madera", "la encimera de roble"),
+              "la nota y la descripción pasan de S003 a S002")
+        ok(not otro.get("feedback") and otro.get("direccion") != "la encimera de roble", "y S003, que ya es otra frase, no las hereda")
+        igual(es.params("callouts")["unidades"][uids[1]].get("subtitulo_texto"), "La SEGUNDA", "la corrección del subtítulo también")
+        igual((es.unidades_obsoletas("assets"), visto["pagadas"]), ([uids[1]], []), "sin pagar, y sigue pendiente solo esa")
+        _redibujar(ctx)
+        igual((visto["pagadas"], es.unidades_declaradas("assets"), es.al_dia("assets")), (["S002"], uids[:3], True),
+              "redibujar hace esa y no deja nada pendiente")
+
+    pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+    with _con_motor(pr, es) as visto:
+        _cambiar(es, uids[2], feedback="quiero madera")
+        antes = copy.deepcopy(es.params("assets")["unidades"])
+        _otra_voz(pr, es, sin_la_primera + [CUARTA])
+        try:
+            servidor._cortar_sin_dibujar(_nada, ctx)
+            ok(False, "sin una imagen no se monta")
+        except RuntimeError:
+            igual(es.params("assets")["unidades"], antes, "si no se puede cortar, lo pedido se queda donde estaba")
+
+    otra = [BLOQUES[0], ("B002", "Pide siempre tres presupuestos por escrito antes de firmar nada. Los electricistas serios te visitan primero.")]
+    for bloques, texto in ((otra, "con otra frase cambiada"), (sin_la_primera, "si la frase de la vieja ya no se dice")):
+        pr, es, uids, ctx = _con_reparto(BLOQUES[0])
+        with _con_motor(pr, es) as visto:
+            _cambiar(es, uids[0], direccion="otra cosa")
+            _cambiar(es, uids[1], direccion="otra cosa")
+            _otra_voz(pr, es, bloques)
+            coste = _coste(ctx)
+            _redibujar(ctx)
+            igual(round(coste["viejas"]["usd"] / coste["usd_por_imagen"]), len(visto["pagadas"]), f"redibujar cuesta lo que decía {texto}")
+
+    pr, es, _uids, ctx = _con_reparto()
+    with _con_motor(pr, es) as visto:
+        _cambiar(es, "asset:estibadores", feedback="con gorra roja")
+        servidor._sellar_como_buenas(ctx, [v["id"] for v in servidor._viejas_con_motivo(ctx)])
+        ok(es.al_dia("assets"), "dar por buenos los planos de un personaje no deja su hoja pendiente")
+
+
 def prueba_nada_de_mas():
     print("\n[3f] lo que no es un plano viejo no sale en el aviso")
     pr, es, p, uids = _dibujado()
@@ -508,7 +556,7 @@ def prueba_tanda():
 
 def main():
     for prueba in (prueba_viejas_y_buenas, prueba_cortar, prueba_hoja, prueba_personajes, prueba_todo_sucio,
-                   prueba_lo_que_falta, prueba_nada_de_mas, prueba_tanda):
+                   prueba_lo_que_falta, prueba_numeros, prueba_nada_de_mas, prueba_tanda):
         prueba()
     M.shutil.rmtree(CARPETA, ignore_errors=True)
     print(f"\n{_cuenta[0]} comprobaciones, {len(_fallos)} fallos")

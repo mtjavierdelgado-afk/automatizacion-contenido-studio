@@ -660,7 +660,7 @@ def _cortes_interiores(palabras, duracion, tope, minimo):
 
 _TEXTO_EN_LA_IMAGEN = re.compile(
     r"\b(?:mapas?|infograf[ií]as?|diagramas?|gr[aá]fic[oa]s?|esquemas?|r[oó]tulos?|"
-    r"letreros?|cartel(?:es)?|p[oó]sters?|pizarras?|croquis|calendarios?|recibos?|facturas?|"
+    r"letreros?|cartel(?:es|itos?)?|p[oó]sters?|pizarras?|croquis|calendarios?|recibos?|facturas?|"
     r"men[uú]s?|hojas?\s+de\s+c[aá]lculo|chats?\s+de|cintas?\s+m[eé]tricas?|se[nñ]al(?:es)?|etiquetas?|cotas?|medidas|textos?|"
     r"palabras?|escrit[oa]s?|frases?|que\s+(?:dice|pone)|"
     r"tablas?\s+(?:de\s+(?:datos|precios|medidas|horarios)|comparativas?|con)|"
@@ -669,10 +669,10 @@ _TEXTO_EN_LA_IMAGEN = re.compile(
     r"maps?|infographics?|diagrams?|charts?|labels?|labell?ed|captions?|text|"
     r"signs?|billboards?|price\s+tags?|graphs?|written|words?|reads|screenshots?|whiteboards?|blackboards?|floor\s?plans?|"
     r"blueprints?)\b|[«“\"][^»”\"]*\w[^»”\"]*[»”\"]", re.I)
-_ROTULOS = (r"(?:textos?|r[oó]tulos?|letreros?|cartel(?:es)?|etiquetas?|palabras?|text|labels?|"
+_ROTULOS = (r"(?:textos?|r[oó]tulos?|letreros?|cartel(?:es|itos?)?|etiquetas?|palabras?|text|labels?|"
             r"captions?|words?|signs?)")
 _SIN_TEXTO = re.compile(
-    r"\b(?:sin|ning[uú]n|no|without)\s+(?:(?!con\b|with\b)\w+\s+){0,2}?" + _ROTULOS
+    r"\b(?:sin|ning[uú]n|no|without)\s+(?:(?!(?:con|with|y|and)\b)\w+\s+){0,2}?" + _ROTULOS
     + r"(?:\s*(?:,|\b(?:ni|nor|or|y|and|o)\b)\s*(?:no\s+|sin\s+)?" + _ROTULOS + r")*\b", re.I)
 
 

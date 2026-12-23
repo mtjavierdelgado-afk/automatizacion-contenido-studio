@@ -190,7 +190,8 @@ def prueba_con_texto():
                   "Plano de planta con medidas", "Captura de pantalla de la app", "Una señal que dice PARE",
                   "Un post de Instagram que dice «50 %»", "Precios escritos en etiquetas",
                   "Tabla de precios de tres sofás", "Cartel de SE VENDE en la fachada",
-                  "Pared sin adornos con letrero de SE VENDE", "Cinta métrica marcando 84 cm", "A wooden sign on the door"):
+                  "Pared sin adornos con letrero de SE VENDE", "Cinta métrica marcando 84 cm", "Sala sin muebles y cartel en la pared",
+                  "Un cartelito en la puerta", "A wooden sign on the door"):
         ok(camara.tiene_texto_dibujado({"linea_gv": {"visual": texto}}), f"«{texto}» lleva texto")
     for texto in ("Sala con una lámpara de pie, sin texto ni letreros", "A cozy room, no text, no labels",
                   "Una tabla de cortar sobre la mesa", "Suelo de tablas de madera clara",
@@ -225,7 +226,9 @@ def prueba_lo_que_se_respeta():
             peor = max([peor] + [escala(camara.ventana_cruda_en(tray, 12.2 * k / 120)) for k in range(121)])
     ok(peor <= 1.5, f"dinamico: contando los golpes, casi no pasa del detalle (x{peor:.2f})")
     ok(elementos_video.senala([{"tipo": "flecha"}]) and elementos_video.senala([{"tipo": "circulo"}])
-       and not elementos_video.senala([{"tipo": "icono"}]) and not elementos_video.senala([]),
+       and elementos_video.senala([{"tipo": "icono", "x": 0.41, "y": 0.63}])
+       and not elementos_video.senala(elementos_video.de_marca({"linea_gv": {"marca": "no"}}))
+       and not elementos_video.senala(elementos_video.de_marca({"linea_gv": {"marca": "si"}}, True)) and not elementos_video.senala([]),
        "una flecha o un círculo señalan; la cruz y el check de la «Marca:», no")
     for nivel in NIVELES:
         se_va = 0.0

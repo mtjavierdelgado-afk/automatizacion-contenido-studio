@@ -154,8 +154,15 @@ TIPOS_QUE_SENALAN = ("flecha", "circulo", "subrayado", "etiqueta")
 
 
 def senala(elementos):
-    """Si alguno de estos elementos apunta a un sitio de la imagen."""
-    return any(isinstance(e, dict) and e.get("tipo") in TIPOS_QUE_SENALAN for e in elementos or [])
+    """Si alguno de estos elementos apunta a un sitio de la imagen. Un icono (una
+    cruz, un check) solo si alguien lo arrastro encima de algo: en su esquina o
+    en otra posicion con nombre no senala nada de la foto."""
+    def en_su_sitio(e):
+        return any(abs(float(e.get("x") or 0) - x) < 0.005 and abs(float(e.get("y") or 0) - y) < 0.005
+                   for tabla in POSICIONES.values() for x, y in tabla.values())
+    return any(isinstance(e, dict) and (e.get("tipo") in TIPOS_QUE_SENALAN
+                                        or (e.get("tipo") == "icono" and not en_su_sitio(e)))
+               for e in elementos or [])
 
 
 def momento(el, escena, duracion):

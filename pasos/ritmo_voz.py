@@ -37,35 +37,57 @@ _FUNDIDO = 200                       # muestras a cada lado de un empalme
 _BREAK = re.compile(r"<break\b[^>]*>", re.I)
 
 
-def _pausas_escritas(texto):
-    """Cuantas palabras se han dicho antes de cada <break> del texto."""
+def _letras(texto):
+    """Cuantas letras y cifras lleva: lo unico que cuentan igual guion y marcas."""
+    return sum(1 for c in str(texto or "") if c.isalnum())
+
+
+def _huecos_escritos(texto, palabras):
+    """[(fin, inicio)] en segundos: el hueco de cada <break> del texto.
+
+    POR LETRAS Y NO POR PALABRAS: Cartesia a veces une o parte una palabra, y una
+    raya suelta cuenta como palabra en el guion y no en las marcas. Contando
+    palabras el desvio se acumula y se recortaba la pausa que tocaba respetar.
+    """
     trozos = _BREAK.split(str(texto or ""))
-    cuenta, salida = 0, []
+    if len(trozos) < 2 or len(palabras) < 2:
+        return []
+    dichas = np.cumsum([_letras(p["w"]) for p in palabras])
+    escritas, huecos = 0, []
     for trozo in trozos[:-1]:
-        cuenta += len(marcas_tts.limpiar(trozo).split())
-        salida.append(cuenta)
-    return salida
+        escritas += _letras(marcas_tts.limpiar(trozo))
+        i = int(np.argmin(np.abs(dichas - escritas)))
+        # la de al lado tambien: una cifra puede volver escrita de otra forma
+        cerca = [(palabras[j]["e"], palabras[j + 1]["s"])
+                 for j in (i - 1, i, i + 1) if 0 <= j < len(palabras) - 1]
+        if escritas and cerca:
+            huecos.append(max(cerca, key=lambda h: h[1] - h[0]))
+    return huecos
 
 
-def _que_se_queda(x, sr, protegidos):
-    """Mascara de muestras que se quedan, con los silencios largos recortados."""
-    ventana = max(1, int(sr * 0.02))
-    # sumas acumuladas y no np.convolve: una toma de diez minutos son 26 millones
-    suma = np.concatenate(([0.0], np.cumsum(np.square(x, dtype=np.float64))))
-    i = np.arange(len(x))
-    a = np.maximum(0, i - ventana // 2)
-    b = np.minimum(len(x), i + ventana // 2 + 1)
-    callado = (suma[b] - suma[a]) / ventana < UMBRAL ** 2
+def _lo_que_sobra(crudo, sr, protegidos):
+    """[(desde, hasta)] en muestras: el centro de cada silencio demasiado largo.
+
+    El nivel se mide en pasos de 5 ms, no muestra a muestra: en una toma de
+    quince minutos son 40 millones y se iban 2 GB de memoria.
+    """
+    paso = max(1, int(sr * 0.005))
+    n = len(crudo) // paso
+    if not n:
+        return []
+    energia = np.empty(n)
+    for i in range(0, n, 20000):
+        trozo = crudo[i * paso:min(n, i + 20000) * paso].reshape(-1, paso)
+        energia[i:i + len(trozo)] = np.mean(np.square(trozo / 32768.0), axis=1)
+    media = np.convolve(energia, np.ones(4) / 4, "same")      # 20 ms
+    callado = media < UMBRAL ** 2
     bordes = np.flatnonzero(np.diff(np.concatenate(([0], callado.astype(np.int8), [0]))))
-    queda = np.ones(len(x), bool)
-    lado = int(HUECO_MAX_S * sr / 2)
-    for desde, hasta in bordes.reshape(-1, 2):
-        if hasta - desde <= 2 * lado:
-            continue
-        if any(ini < hasta / sr and fin > desde / sr for ini, fin in protegidos):
-            continue
-        queda[desde + lado:hasta - lado] = False
-    return queda
+    lado, sobra = int(HUECO_MAX_S * sr / 2), []
+    for desde, hasta in bordes.reshape(-1, 2) * paso:
+        if hasta - desde > 2 * lado and not any(
+                ini < hasta / sr and fin > desde / sr for ini, fin in protegidos):
+            sobra.append((int(desde) + lado, int(hasta) - lado))
+    return sobra
 
 
 def _estirar(pcm, sr, tempo):
@@ -87,38 +109,30 @@ def _estirar(pcm, sr, tempo):
 def igualar(pcm, sr, palabras, texto):
     """(pcm nuevo, palabras con sus tiempos nuevos). Lanza si algo no cuadra."""
     crudo = np.frombuffer(pcm[:len(pcm) & ~1], dtype="<i2")
-    x = crudo.astype(np.float32) / 32768.0
-    # el hueco de cada <break>, de la palabra de antes a la de despues; con una
-    # de margen, porque Cartesia a veces une o parte una palabra
-    protegidos = []
-    for n in _pausas_escritas(texto):
-        cerca = [(palabras[i - 1]["e"], palabras[i]["s"])
-                 for i in (n - 1, n, n + 1) if 0 < i < len(palabras)]
-        if cerca:
-            protegidos.append(max(cerca, key=lambda h: h[1] - h[0]))
-    queda = _que_se_queda(x, sr, protegidos)
-    if not queda.any():
-        raise RuntimeError("la toma no tiene voz")
-    y = x.copy()
-    for q in np.flatnonzero(np.diff(queda.astype(np.int8))):
-        if queda[q]:
-            n = min(_FUNDIDO, q + 1)
-            y[q - n + 1:q + 1] *= np.linspace(1, 0, n)
-        else:
-            n = min(_FUNDIDO, len(y) - q - 1)
-            y[q + 1:q + 1 + n] *= np.linspace(0, 1, n)
-    corto = y[queda]
+    protegidos = _huecos_escritos(texto, palabras)
+    sobra = _lo_que_sobra(crudo, sr, protegidos)
+    trozos, desde = [], 0
+    for ini, fin in sobra + [(len(crudo), len(crudo))]:
+        trozo = crudo[desde:ini].astype(np.float32)
+        n = min(_FUNDIDO, len(trozo) // 2)
+        if n and desde:
+            trozo[:n] *= np.linspace(0, 1, n)
+        if n and ini < len(crudo):
+            trozo[-n:] *= np.linspace(1, 0, n)
+        trozos.append(np.round(trozo).astype("<i2"))
+        desde = fin
+    corto = np.concatenate(trozos)
     en_pausas = sum(max(0.0, fin - ini) for ini, fin in protegidos)
     hablado_s = max(0.1, len(corto) / sr - en_pausas)
     ritmo = len(marcas_tts.limpiar(texto)) / hablado_s
     tempo = float(np.clip((CARACTERES_S / max(1.0, ritmo)) ** 0.85, TEMPO_MIN, TEMPO_MAX))
-    nuevo = _estirar(np.clip(np.round(corto * 32768.0), -32768, 32767)
-                     .astype("<i2").tobytes(), sr, tempo)
+    nuevo = _estirar(corto.tobytes(), sr, tempo)
     cuanto = (len(nuevo) / 2) / len(corto)
-    reloj = np.concatenate(([0], np.cumsum(queda))) * (cuanto / sr)
 
     def mudar(segundo):
-        return round(float(reloj[min(len(x), max(0, int(float(segundo) * sr)))]), 3)
+        t = min(len(crudo), max(0.0, float(segundo) * sr))
+        quitado = sum(min(t, fin) - ini for ini, fin in sobra if ini < t)
+        return round((t - quitado) * cuanto / sr, 3)
     return nuevo, [dict(p, s=mudar(p["s"]), e=mudar(p["e"])) for p in palabras]
 
 
@@ -132,5 +146,11 @@ def aplicar(toma, texto, cfg, motor, avisar=None):
         return motor.wav_desde_pcm(pcm), len(pcm) / (motor.SR * 2), nuevas
     except Exception as fallo:                              # noqa: BLE001
         if callable(avisar):
-            avisar(0.99, f"AVISO: la voz sale sin el ritmo igualado ({fallo})")
+            try:
+                avisar(0.99, f"AVISO: la voz sale sin el ritmo igualado ({fallo})")
+            except Exception:                               # noqa: BLE001
+                # `avisar` lanza si se ha pulsado «Parar». Aqui no: la toma ya
+                # esta cobrada y tiene que volver para que se apunte su gasto; el
+                # siguiente aviso para igual.
+                pass
         return wav, duracion, palabras

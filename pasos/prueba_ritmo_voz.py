@@ -86,6 +86,14 @@ def probar_ritmo():
     ok(m[4]["s"] - m[3]["e"] > .7, "la pausa que pide el guion con <break> se respeta")
     ok(m[2]["s"] - m[1]["e"] < .28, "y los demas silencios se recortan igual")
 
+    # Cartesia une dos parejas de palabras y el guion lleva rayas sueltas
+    w0, d0, m0 = original
+    unidas = ([dict(m0[0], w="palabra0palabra1", e=m0[1]["e"]), m0[2],
+               m0[3]] + m0[4:])
+    raro = con_pausa.replace("palabra1 ", "palabra1 — … — ")
+    _w, _d, m = ritmo_voz.aplicar((w0, d0, unidas), raro, {"velocidad": "energica"}, p4_voz.motor)
+    ok(m[3]["s"] - m[2]["e"] > .7, "y tambien si las marcas y el guion no cuentan igual")
+
     # con diez veces mas texto que audio el ritmo no se dispara
     _w, d2, _m = ritmo_voz.aplicar(original, "x" * 2000, {"velocidad": "energica"}, p4_voz.motor)
     ok(d2 / dura < 1.35, "el estiron tiene tope")
@@ -100,8 +108,12 @@ def probar_que_no_rompe():
 
     def rota(*_a):
         raise RuntimeError("sin ffmpeg")
+    def parado(*_a):
+        raise RuntimeError("Cancelado")
     ritmo_voz._estirar = rota
     try:
+        ok(ritmo_voz.aplicar(original, "a b c", {"velocidad": "energica"}, p4_voz.motor, parado)
+           == original, "«Parar» en ese momento no pierde una toma que ya esta cobrada")
         salida = ritmo_voz.aplicar(original, "a b c", {"velocidad": "energica"}, p4_voz.motor,
                                    lambda _v, m="": avisos.append(m))
     finally:
@@ -110,8 +122,24 @@ def probar_que_no_rompe():
        "si el ajuste falla, la toma pagada se conserva y se dice")
 
 
+def probar_la_cadencia_no_se_contagia():
+    de_antes = cadencia.estadisticas.historial
+    ficha = lambda vel, val: {"tamano": 200, "idioma": "es", "detalle": {   # noqa: E731
+        "cadencia_palabras_s": val, "velocidad": vel, "voz_id": "x"}}
+    try:
+        cadencia.estadisticas.historial = lambda *_a, **_k: [ficha("normal", 1.9)] * 3
+        base = cadencia.cadencia_medida("es", "x")
+        cadencia.estadisticas.historial = lambda *_a, **_k: (
+            [ficha("normal", 1.9)] * 3 + [ficha("energica", 3.4)] * 9)
+        ok(cadencia.cadencia_medida("es", "x") == base == 1.9,
+           "las tomas a ritmo igualado no cambian lo que se estima a otras velocidades")
+    finally:
+        cadencia.estadisticas.historial = de_antes
+
+
 if __name__ == "__main__":
-    for prueba in (probar_mandos, probar_ritmo, probar_que_no_rompe):
+    for prueba in (probar_mandos, probar_ritmo, probar_que_no_rompe,
+                   probar_la_cadencia_no_se_contagia):
         print(f"\n[ritmo_voz] {prueba.__name__}")
         prueba()
     print(f"\n{len(BIEN) + len(MAL)} comprobaciones, {len(MAL)} fallos")

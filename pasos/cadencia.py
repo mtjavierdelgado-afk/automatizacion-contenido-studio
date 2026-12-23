@@ -250,6 +250,10 @@ def cadencia_medida(idioma=None, voz=None):
         detalle = registro.get("detalle") or {}
         if detalle.get("simulado"):
             continue
+        # «energica» lleva cualquier voz al mismo ritmo (`ritmo_voz`): no dice
+        # nada de como habla esa voz a las demas velocidades
+        if detalle.get("velocidad") == "energica":
+            continue
         cadencia = detalle.get("cadencia_palabras_s")
         if not cadencia:
             continue

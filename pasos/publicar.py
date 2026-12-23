@@ -3193,7 +3193,7 @@ def enviar(raiz, info, ajustes, cuerpo, en_hilo=True):
     perfil = str(ajustes.get("perfil") or "").strip()
     if modo != "pendiente" and not perfil:
         raise ErrorPublicar("este proyecto no tiene perfil de Upload-Post: ponlo en "
-                            "Publicar → Cuentas y ajustes (o publica a mano)", 409)
+                            "Publicar → Ajustes → Conexión (o publica a mano)", 409)
     if modo != "pendiente":
         cliente(raiz)                      # sin clave, se dice ANTES de apuntar nada
     errores = [f"{NOMBRE_RED[r]}: {encaje(r, info.get('formato'), info.get('duracion_s'))['texto']}"
@@ -3211,7 +3211,7 @@ def enviar(raiz, info, ajustes, cuerpo, en_hilo=True):
         if sin_cuenta:
             raise ErrorPublicar(
                 ", ".join(sin_cuenta) + " no tiene cuenta conectada en Upload-Post. Conéctala "
-                "(Cuentas y ajustes → Conectar y después «Ver cuentas») o quítala de este envío.", 409)
+                "(Publicar → Ajustes → Conexión → «Conectar» y después «Ver cuentas») o quítala de este envío.", 409)
     with _lock(pid):
         datos = _leer_video(raiz, pid)
         if not cuerpo.get("repetir"):
@@ -4535,7 +4535,7 @@ RESPIRO_META_S = float(os.environ.get("ESTUDIO_META_RESPIRO") or RESPIRO_METRICA
 #: Como dice cada motivo a quien mira la pantalla
 AVISOS_META = {
     "sin_token": "Instagram y Facebook: para ver cuánto se vio cada vídeo, pon el token de "
-                 "Meta en Configuración → Cuentas que te gustan",
+                 "Meta en Configuración → Analizar cuentas",
     "sin_permiso": "Instagram y Facebook: al token de Meta le falta un permiso (read_insights "
                    "para Facebook, instagram_manage_insights para Instagram); genera uno nuevo",
     "caducado": "Instagram y Facebook: el token de Meta ha caducado; genera uno nuevo y "
@@ -5116,7 +5116,7 @@ def actualizar_seguidores(raiz, cid):
         raise ErrorPublicar("este proyecto todavía no tiene perfil de Upload-Post", 409)
     cuentas = ajustes.get("cuentas") or {}
     if not ajustes.get("cuentas_vistas"):
-        raise ErrorPublicar("pulsa antes «Ver cuentas» en Cuentas y ajustes: así se sabe "
+        raise ErrorPublicar("pulsa antes «Ver cuentas» en Publicar → Ajustes → Conexión: así se sabe "
                             "qué cuentas tiene conectadas", 409)
     conectadas = [r for r in REDES if cuentas.get(r) and r in UP.CON_SEGUIDORES]
     pagina = ajustes.get("facebook_pagina") or None

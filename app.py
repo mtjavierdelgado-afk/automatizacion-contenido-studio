@@ -4444,7 +4444,7 @@ def exportar_por_partes(pid: str, cuerpo: dict = Body(default=None)):
     # MAS la voz, el plan y la mezcla de ahora, y con algo cambiado sin montar
     # (una voz regrabada) saldrían desincronizadas
     if ctx.estado.estado_de("render") != "listo":
-        raise ErrorApi(409, "el vídeo tiene cambios sin montar: «Regenerar Vídeo» primero "
+        raise ErrorApi(409, "el vídeo tiene cambios sin montar: «Montar el vídeo» primero "
                             "y después descárgalo por partes")
     # UNA A LA VEZ por vídeo: comparten la carpeta de los planos sin subtítulos
     if any(str(f.get("nombre") or "") == "exportar" for f in ctx.gestor.listar(activos=True)):
@@ -23873,7 +23873,7 @@ except Exception as _fallo_cuentas:  # noqa: BLE001
 
 def _cuentas():
     if CUENTAS is None:
-        raise ErrorApi(503, f"«Analizar una cuenta» no se ha podido cargar: {ERROR_CUENTAS}")
+        raise ErrorApi(503, f"«Cuentas que te gustan» no se ha podido cargar: {ERROR_CUENTAS}")
     return CUENTAS
 
 

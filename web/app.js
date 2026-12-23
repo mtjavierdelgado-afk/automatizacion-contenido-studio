@@ -19457,7 +19457,7 @@ function laminasDelEstilo(ficha) {
   }
   caja.appendChild(h('div', { clase: 'meta' },
     'Cambiar las láminas no toca los vídeos ya creados: lo llevan los vídeos nuevos, '
-    + 'y en un vídeo ya hecho, «Su estilo» en el Encargo te deja traerlo.'));
+    + 'y en un vídeo ya hecho, «Su estilo», en el paso Estilo, te deja traerlo.'));
   return caja;
 }
 
@@ -25817,7 +25817,7 @@ function pintarBarraModulos() {
   [['inicio', 'Inicio', 'Tu panel: lo que pasa hoy y lo que te necesita'],
     ['crear', 'Crear', 'Tus estilos y tus vídeos'],
     ['publicar', 'Publicar', 'Calendario, vídeos por publicar, resultados y ajustes'],
-    ['automatizar', 'Automatizar', 'La Parrilla de guiones y Analizar cuentas']]
+    ['automatizar', 'Automatizar', 'Parrilla, guiones, cuentas que te gustan y marca del cliente']]
     .forEach(([id, texto, ayuda]) => enlaces.appendChild(h('a', {
       href: '#', clase: `boton-modulo${MODULOS.actual === id ? ' activo' : ''}`, title: ayuda,
       'aria-current': MODULOS.actual === id ? 'page' : null,
@@ -31780,7 +31780,7 @@ function accionPuntoSeoPublicar(red, punto) {
 
 /* El nombre de verdad de la pantalla donde está lo SEO del proyecto (antes
    unos textos decían «Lo fijo → SEO» y otros «Cuentas y ajustes → SEO»). */
-const DONDE_SEO_PROYECTO = 'Cuentas y ajustes → SEO de este proyecto';
+const DONDE_SEO_PROYECTO = 'Publicar → Ajustes → SEO';
 
 /* Lleva al campo (por su `data-foco`) y le pone el cursor. */
 function irACampoPublicar(foco) {

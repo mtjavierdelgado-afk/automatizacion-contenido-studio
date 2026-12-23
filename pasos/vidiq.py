@@ -571,6 +571,7 @@ def lanzar_titulo(raiz, pid, datos, proyecto=None, en_hilo=True):
 
 def _titulo(raiz, pid, datos, proyecto):
     anterior = _leer(_ruta_video(raiz, pid), {})
+    llamado = False
     try:
         tipo = "short" if datos.get("formato") == "short" else "long"
         paso_actual = (f"vidiq_score_title con title «{datos['titulo']}» y type «{tipo}»: su nota. "
@@ -587,17 +588,26 @@ def _titulo(raiz, pid, datos, proyecto):
         if simulado():
             respuesta, _sobre = _simulado_titulo(datos)
         else:
+            llamado = True                                  # desde aquí vidIQ pudo cobrar
             respuesta, _sobre = _llamar(instruccion, PARA_TITULO, "mejorar el título con vidIQ",
                                         proyecto=proyecto)
         resultado = normalizar_titulo(comun.extraer_json(respuesta, "la respuesta de vidIQ"))
+        llamado = False
+        _apuntar(raiz, "titulo", resultado["saldo"], pid)
         if not resultado["palabra"] and not resultado["alternativas"]:
             raise RuntimeError("vidIQ no ha devuelto nada que se pueda usar"
                                + (": " + "; ".join(resultado["avisos"]) if resultado["avisos"] else ""))
-        _apuntar(raiz, "titulo", resultado["saldo"], pid)
         _escribir(_ruta_video(raiz, pid), {"al": _ahora(), "palabra": datos["palabra"],
                                            "donde": SR.texto_publico(datos.get("publico")),
                                            "resultado": resultado, "error": ""})
     except Exception as fallo:                              # noqa: BLE001
+        if llamado and not isinstance(fallo, ErrorVidiq):
+            # como la portada: vidIQ pudo cobrar aunque la respuesta no sirva
+            try:
+                _apuntar(raiz, "titulo", None, pid,
+                         dudosa=isinstance(fallo, cli_claude.LimiteAgotado))
+            except Exception:                               # noqa: BLE001
+                pass
         # el resultado bueno de antes se queda: un fallo no borra lo que ya había
         _escribir(_ruta_video(raiz, pid), {"al": anterior.get("al") or "",
                                            "palabra": anterior.get("palabra") or "",

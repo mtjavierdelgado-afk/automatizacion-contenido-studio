@@ -167,7 +167,7 @@ def _tachar(texto, clave):
     return re.sub(r"(?i)(apikey|bearer)\s+[A-Za-z0-9._\-]{8,}", r"\1 …", texto)
 
 
-def _mensaje_de(cuerpo, codigo):
+def _mensaje_de(cuerpo, codigo, al_subir=False):
     cuerpo = cuerpo if isinstance(cuerpo, dict) else {}
     texto = (cuerpo.get("message") or cuerpo.get("error") or cuerpo.get("detail")
              or "")
@@ -178,7 +178,10 @@ def _mensaje_de(cuerpo, codigo):
         401: "Upload-Post no acepta la clave (no es válida o ha caducado)",
         403: "tu plan de Upload-Post no permite esto",
         404: "Upload-Post no encuentra lo pedido",
-        429: "has llegado al límite de subidas de este mes en Upload-Post",
+        # el cupo del mes solo lo gasta subir; en una consulta es ir muy seguido
+        429: ("has llegado al límite de subidas de este mes en Upload-Post" if al_subir else
+              "Upload-Post pide ir más despacio (demasiadas consultas seguidas): espera un momento "
+              "y vuelve a intentarlo"),
     }
     base = por_codigo.get(int(codigo or 0), f"Upload-Post contestó {codigo}")
     return f"{base}: {texto}" if texto else base
@@ -301,7 +304,8 @@ class ClienteUploadPost:
             # delante, con su 524 a los ~100 s) puede haber recibido el video y
             # seguir procesandolo. Para una subida eso es «no se sabe», nunca
             # «fallo»: reenviar podria publicarlo dos veces.
-            raise ErrorUploadPost(_tachar(_mensaje_de(cuerpo_error, fallo.code), self.clave),
+            raise ErrorUploadPost(_tachar(_mensaje_de(cuerpo_error, fallo.code, ruta == "/api/upload"),
+                                          self.clave),
                                   fallo.code, cuerpo_error,
                                   sin_respuesta=fallo.code >= 500) from None
         except (urllib.error.URLError, OSError, TimeoutError,
@@ -319,7 +323,7 @@ class ClienteUploadPost:
             raise ErrorUploadPost("Upload-Post devolvió algo que no es JSON",
                                   codigo, sin_respuesta=True) from None
         if isinstance(respuesta, dict) and respuesta.get("success") is False:
-            raise ErrorUploadPost(_tachar(_mensaje_de(respuesta, codigo), self.clave),
+            raise ErrorUploadPost(_tachar(_mensaje_de(respuesta, codigo, ruta == "/api/upload"), self.clave),
                                   codigo, respuesta)
         return respuesta if isinstance(respuesta, dict) else {"datos": respuesta}
 

@@ -921,6 +921,18 @@ def _medir_claude(operacion):
     return fabrica
 
 
+def _medir_cli_suelta(original):
+    """La copia de `cli_claude` que usa app.py: solo cuenta lo que se PAGA."""
+    medida = _medir_cli(lambda sobre_y_texto, **_k: sobre_y_texto)
+
+    def medido(*args, **kwargs):
+        texto, sobre = original(*args, **kwargs)
+        if isinstance(sobre, dict) and sobre.get("_pago_por_uso"):
+            return medida((texto, sobre), para=kwargs.get("para"))
+        return texto, sobre
+    return medido
+
+
 def _medir_cli(original):
     """TODA llamada al CLI de Claude pasa por `cli_claude.ejecutar`: se mide ahi.
 
@@ -1082,6 +1094,14 @@ def instrumentar(pasos=None):
     cli = getattr(pasos, "cli_claude", None)
     if cli is not None:
         _envolver(cli, "ejecutar", _medir_cli, informe, "cli_claude.ejecutar")
+    # EL MISMO FICHERO ESTA CARGADO DOS VECES: los pasos usan `pasos.cli_claude` y
+    # lo que app.py importa suelto (revisor, portadas, guion visual, parrilla),
+    # `cli_claude`. Esa copia no la media nadie: con suscripcion sigue igual, y
+    # con clave de API su dolar tambien es del video (A2 del 22-12-2026)
+    import sys
+    suelta = sys.modules.get("cli_claude")
+    if suelta is not None and suelta is not cli:
+        _envolver(suelta, "ejecutar", _medir_cli_suelta, informe, "cli_claude.ejecutar (app)")
     voz = getattr(pasos, "p4_voz", None)
     if voz is not None:
         _envolver(voz, "_toma_real", _medir_toma_real, informe, "voz.toma_real")

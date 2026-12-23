@@ -6250,7 +6250,7 @@ def publicar_notas_del_19_10(navegador, datos):
         _red_ficha(pg, "instagram")
         ok(pg.visible(f"{nota} .pista-punto-seo", "NÚMERO del Lugar"), "sin ubicación: la pista de qué poner")
         texto = pg.p.evaluate("() => document.querySelector('#modulo').innerText")
-        ok("Lo fijo → SEO" not in texto and "Cuentas y ajustes → SEO de este proyecto" in texto,
+        ok("Lo fijo → SEO" not in texto and "Publicar → Ajustes → SEO" in texto,
            "dónde está cada cosa, con el nombre de verdad de la pantalla")
         # la palabra que propone Claude, con su «Usar»
         tocar_ficha(lambda g: g.update(palabra_propuesta="consolas en Lima"))

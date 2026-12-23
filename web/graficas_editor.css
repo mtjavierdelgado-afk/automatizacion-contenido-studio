@@ -432,6 +432,8 @@ body.ce-abierto { overflow: hidden; }
   .gc-que-dibujo { height: 56px; margin: 0; flex: none; }
   .gc-dibujo-publicacion, .gc-dibujo-carrusel { width: 45px; }
   .gc-dibujo-historia { width: 32px; }
+  /* sus dos láminas de detrás asoman 20 px a la derecha: sin este hueco pisan la palabra */
+  .gc-dibujo-carrusel { margin-right: 14px; }
   .gc-dos { grid-template-columns: 1fr; }
   .gc-pista-crear { text-align: left; flex: 1 1 100%; order: 3; }
   .gc-crear { flex: 1 1 auto; }

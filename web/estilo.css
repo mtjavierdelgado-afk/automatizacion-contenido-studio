@@ -2886,10 +2886,12 @@ body.burbuja-minimizada .pestana-asistente { display: flex; }
 /* minutos y segundos: cajas pequenas tambien en el movil (la regla general del
    telefono pone todo campo a lo ancho) */
 .campo .duracion-campos input.duracion-num { width: 76px; flex: 0 0 76px; }
+/* con Configuración abierta la burbuja tapa sus botones, en el móvil y en el
+   ordenador (E14b, 22-12-2026) */
+body.config-abierta .burbuja-asistente,
+body.config-abierta .minimizar-burbuja,
+body.config-abierta .pestana-asistente { display: none; }
 @media (max-width: 620px) {
-  body.config-abierta .burbuja-asistente,
-  body.config-abierta .minimizar-burbuja,
-  body.config-abierta .pestana-asistente { display: none; }
   /* U1 (13-10-2026): en el movil el chat abierto ocupa la pantalla entera y
      el «–» quedaba ENCIMA (z-index 67 contra 66), tapando texto; pulsarlo
      escondia el asistente. Con el chat abierto no hay burbuja que minimizar. */
@@ -4950,6 +4952,10 @@ button.mas-del-dia:hover { border-color: var(--acento); }
 .opcion-modo-publicar[aria-checked="true"] { border-color: var(--acento); background: var(--marcado); }
 .paso-envios-publicar .bloque > .fila:first-child h3 { display: none; }
 .barra-publicar { margin-top: 6px; }
+/* hueco para que lo último de cada paso se pueda subir por encima de la burbuja del asistente (E14b) */
+.publicar-ficha-carril .paso-publicar { padding-bottom: 72px; }
+.contador-texto { text-align: right; }
+.contador-texto.pasado { color: var(--malo); font-weight: 600; }
 .texto-pregunta-publicar { white-space: pre-line; color: var(--texto); }
 
 /* ---- Resultados */
@@ -5032,6 +5038,10 @@ body.en-modulo:has(#modulo .barra-publicar) #toast { bottom: calc(var(--alto-pie
 .franja-necesitan .cab-necesitan > b, .estado-conexiones-cuentas b { color: inherit; }
 /* la barra de la ficha, pegada al borde de abajo (sin el respiro de #modulo) */
 body.en-modulo #modulo:has(.barra-publicar) { padding-bottom: 0; }
+/* LO QUE FALTA, EN SU PROPIA LÍNEA (E12b, 22-12-2026): a 1300 px los botones lo
+   apretaban en diez líneas y en el móvil se quedaba en «Falt…» */
+.barra-accion.barra-publicar.con-motivo .estado { grid-column: 1 / -1; }
+.barra-accion.barra-publicar.con-motivo .estado .texto-estado { white-space: normal; overflow: visible; text-overflow: clip; }
 
 /* ===================================================== PROYECTOS · TARJETAS
  *

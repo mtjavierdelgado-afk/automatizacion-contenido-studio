@@ -44,18 +44,20 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_login_events_at ON login_events(at DESC);
 
-  -- EL BLOQUEO DEL ACCESO, UNA SOLA FILA. Desde que el login no pide usuario
-  -- (10-09-2026) un intento fallido no es de ninguna cuenta --la contrasena no
-  -- cuadro con ninguna--, asi que los fallos se cuentan para la instalacion
-  -- entera. Las columnas de bloqueo de la tabla users se quedan (las usa el
-  -- CLI y no hacen dano), pero el login ya no las mira.
-  CREATE TABLE IF NOT EXISTS bloqueo (
-    id              INTEGER PRIMARY KEY CHECK (id = 1),
+  -- LOS FALLOS, POR DIRECCION DE ORIGEN (23-12-2026). El login no pide usuario
+  -- (10-09-2026), asi que un fallo no es de ninguna cuenta. Hasta ahora se
+  -- contaban todos en UNA fila y a los 8 se cerraba la puerta para la
+  -- instalacion entera: cualquiera desde internet dejaba fuera al dueno
+  -- mandando ocho contrasenas malas cada cuarto de hora. Ahora se cierra la
+  -- puerta a la direccion que falla, y el conjunto de fallos solo FRENA (ver
+  -- frenoMs). La tabla vieja (bloqueo) se queda en las bases ya creadas, sin
+  -- que nadie la mire.
+  CREATE TABLE IF NOT EXISTS fallos_origen (
+    origen          TEXT    PRIMARY KEY,
     failed_attempts INTEGER NOT NULL DEFAULT 0,
     locked_until    TEXT,
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
   );
-  INSERT OR IGNORE INTO bloqueo (id) VALUES (1);
 `);
 
 const stmt = {
@@ -97,25 +99,29 @@ const stmt = {
   ),
   // Las cuentas contra las que se comprueba la contrasena (ver lib/acceso.js).
   listActive: db.prepare('SELECT * FROM users WHERE is_active = 1 ORDER BY id'),
-  // El bloqueo del acceso entero.
-  bloqueoLeer:  db.prepare('SELECT * FROM bloqueo WHERE id = 1'),
-  bloqueoFallo: db.prepare(`
-    UPDATE bloqueo SET failed_attempts = failed_attempts + 1, updated_at = datetime('now')
-    WHERE id = 1
+  // Los fallos por direccion de origen.
+  origenLeer:  db.prepare('SELECT * FROM fallos_origen WHERE origen = ?'),
+  origenFallo: db.prepare(`
+    INSERT INTO fallos_origen (origen, failed_attempts) VALUES (?, 1)
+    ON CONFLICT(origen) DO UPDATE SET failed_attempts = failed_attempts + 1,
+                                      updated_at = datetime('now')
   `),
-  // Un bloqueo que ya vencio: se empieza a contar de cero (este fallo es el 1).
-  bloqueoReiniciar: db.prepare(`
-    UPDATE bloqueo SET failed_attempts = 1, locked_until = NULL, updated_at = datetime('now')
-    WHERE id = 1
+  origenBloquear: db.prepare(`
+    UPDATE fallos_origen SET locked_until = datetime('now', ?), updated_at = datetime('now')
+    WHERE origen = ?
   `),
-  bloqueoBloquear: db.prepare(`
-    UPDATE bloqueo SET locked_until = datetime('now', ?), updated_at = datetime('now')
-    WHERE id = 1
+  origenLimpiar: db.prepare('DELETE FROM fallos_origen WHERE origen = ?'),
+  origenLimpiarTodos: db.prepare('DELETE FROM fallos_origen'),
+  // Una racha se olvida cuando lleva parada lo que dura un bloqueo y no hay
+  // ninguno vivo: la tabla tampoco crece sin fin.
+  origenCaducar: db.prepare(`
+    DELETE FROM fallos_origen
+    WHERE updated_at <= datetime('now', ?)
+      AND (locked_until IS NULL OR locked_until <= datetime('now'))
   `),
-  bloqueoLimpiar: db.prepare(`
-    UPDATE bloqueo SET failed_attempts = 0, locked_until = NULL, updated_at = datetime('now')
-    WHERE id = 1
-  `),
+  fallosRecientes: db.prepare(
+    "SELECT COALESCE(SUM(failed_attempts), 0) AS n FROM fallos_origen WHERE updated_at > datetime('now', ?)"
+  ),
 };
 
 /** Devuelve los minutos que le quedan de bloqueo, o 0 si no esta bloqueado. */
@@ -128,37 +134,64 @@ function lockRemainingMinutes(user) {
 }
 
 /* ------------------------------------------------ el bloqueo del acceso ----
- * Una sola cuenta de fallos para toda la instalacion (ver la tabla `bloqueo`).
- * Es el mismo comportamiento que tenia el bloqueo por cuenta --N fallos, M
- * minutos, configurables en el .env-- aplicado a la unica puerta que hay. */
+ * A quien se le cierra la puerta es a la DIRECCION que falla (N fallos, M
+ * minutos, configurables en el .env). Lo que suman las demas no cierra nada:
+ * hace esperar unos segundos a cada intento, tambien al bueno. */
 
-/** Minutos que le quedan al bloqueo del acceso, o 0. */
-function minutosDeBloqueo() {
-  return lockRemainingMinutes(stmt.bloqueoLeer.get());
-}
-
-/** Apunta un fallo y devuelve cuantos van seguidos. */
-function registrarFallo() {
-  const fila = stmt.bloqueoLeer.get() || {};
-  // Si habia un bloqueo y ya ha vencido, la racha anterior no cuenta: esto es
-  // el primer fallo de la nueva.
-  if (fila.locked_until && lockRemainingMinutes(fila) === 0) {
-    stmt.bloqueoReiniciar.run();
-    return 1;
+/** La direccion a la que se le apuntan los fallos. En IPv6 es su red /64: quien
+ *  tiene una suele tener la red entera, y cambiando de direccion dentro de ella
+ *  empezaria de cero cada vez. */
+function origenDe(ip) {
+  const s = String(ip || '').trim().toLowerCase().split('%')[0];
+  const v4 = /^(?:::ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
+  if (v4) return v4[1];
+  if (!s.includes(':')) return s || 'desconocida';
+  const [izq, der] = s.split('::');
+  const partes = izq ? izq.split(':') : [];
+  if (der !== undefined) {
+    const cola = der ? der.split(':') : [];
+    while (partes.length + cola.length < 8) partes.push('0');
+    partes.push(...cola);
   }
-  stmt.bloqueoFallo.run();
-  return (stmt.bloqueoLeer.get() || {}).failed_attempts || 0;
+  return partes.slice(0, 4).map(x => (parseInt(x, 16) || 0).toString(16)).join(':') + '::/64';
 }
 
-function bloquearAcceso(minutos) {
-  stmt.bloqueoBloquear.run(`+${Number(minutos) || 15} minutes`);
+/** Minutos que le quedan al bloqueo de esa direccion, o 0. */
+function minutosDeBloqueo(origen) {
+  return lockRemainingMinutes(stmt.origenLeer.get(origen));
 }
 
-function limpiarBloqueo() {
-  stmt.bloqueoLimpiar.run();
+/** Apunta un fallo de esa direccion y devuelve cuantos lleva seguidos. */
+function registrarFallo(origen) {
+  stmt.origenCaducar.run(`-${Number(config.lockoutMinutes) || 15} minutes`);
+  const fila = stmt.origenLeer.get(origen);
+  // Si tenia un bloqueo y ya ha vencido, la racha anterior no cuenta: este es
+  // el primer fallo de la nueva.
+  if (fila && fila.locked_until && lockRemainingMinutes(fila) === 0) stmt.origenLimpiar.run(origen);
+  stmt.origenFallo.run(origen);
+  return (stmt.origenLeer.get(origen) || {}).failed_attempts || 0;
+}
+
+function bloquearAcceso(origen, minutos) {
+  stmt.origenBloquear.run(`+${Number(minutos) || 15} minutes`, origen);
+}
+
+/** Con direccion, olvida los fallos de esa; sin ella, los de todas (el CLI). */
+function limpiarBloqueo(origen) {
+  if (origen === undefined) stmt.origenLimpiarTodos.run();
+  else stmt.origenLimpiar.run(origen);
+}
+
+/** Lo que se hace esperar a un intento por los fallos de TODAS las direcciones:
+ *  nada hasta maxFailedAttempts, y de ahi medio segundo mas por fallo, con diez
+ *  segundos de tope. Es un freno, no un cierre: con la contrasena buena se
+ *  entra siempre. */
+function frenoMs() {
+  const n = stmt.fallosRecientes.get(`-${Number(config.lockoutMinutes) || 15} minutes`).n || 0;
+  return Math.min(10000, Math.max(0, n - config.maxFailedAttempts + 1) * 500);
 }
 
 module.exports = {
-  db, stmt, lockRemainingMinutes,
+  db, stmt, lockRemainingMinutes, origenDe, frenoMs,
   minutosDeBloqueo, registrarFallo, bloquearAcceso, limpiarBloqueo,
 };

@@ -2430,8 +2430,8 @@ function conmutarConfig(abrir) {
   const cajon = $('#config');
   const quiero = abrir === undefined ? cajon.classList.contains('plegado') : !!abrir;
   cajon.classList.toggle('plegado', !quiero);
-  // en el movil la burbuja se esconde mientras Configuracion esta abierta:
-  // si no, tapa los botones del fondo del cajon
+  // la burbuja se esconde mientras Configuracion esta abierta, tambien en el
+  // ordenador: si no, tapa los botones del cajon («Entrar», «Probar»)
   document.body.classList.toggle('config-abierta', quiero);
   if (quiero) cargarClaves().then(repintarClaves);
   /* Al cerrar el cajón se para el latido: un sondeo que sigue corriendo detrás

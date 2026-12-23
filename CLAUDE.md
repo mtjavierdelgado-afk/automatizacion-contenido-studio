@@ -106,6 +106,11 @@ une nada más a esa rama. Quien pruebe su rama en el servidor hace antes
 `git merge origin/main`: una rama sin «Sin personas» repagaría todas las
 imágenes de un vídeo sin personas.
 
+**El servidor corre `foto-explicada` desde el 22-12-2026 (noche)**, cargada con
+el sí del dueño para su prueba real: es `main` + la foto explicada. `asvs
+actualizar` a secas solo quitaría la foto explicada (nada de lo demás); quien
+cargue otra rama, que haga antes `git merge origin/main` y avise en su hilo.
+
 **`v2-fase-3` (vídeos sin voz) está EN PAUSA desde el 14-10-2026, por decisión
 del dueño.** Sus ficheros no están reservados (`arreglos-voz`, que los tomó, ya está unida).
 Quien la retome hace antes `git merge origin/main` (la voz habrá cambiado) y la

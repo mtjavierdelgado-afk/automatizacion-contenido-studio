@@ -196,11 +196,36 @@ def prueba_cotizador():
             setattr(donde, nombre, real)
 
 
+def prueba_tope_del_piloto():
+    print("\n[4] El tope del piloto cuenta con que salga gente si aún no se sabe")
+    guardado = {n: getattr(servidor, n) for n in ("_coste_previsto", "_piloto_usd_portada_pendiente", "_piloto_gastado")}
+    servidor._piloto_usd_portada_pendiente = lambda *_a: 0.0
+    servidor._piloto_gastado = lambda _c: 0.0
+
+    def para(coste, tope):
+        servidor._coste_previsto = lambda *_a: coste
+        try:
+            servidor._piloto_tope_antes_de_dibujar(None, "", "", {"tope_usd": tope})
+            return ""
+        except servidor._PilotoPara as fallo:
+            return str(fallo)
+
+    try:
+        coste = {"usd_por_generar": 0.28, "usd_con_personajes": 0.50}
+        ok("0,50 $ si salen personajes" in para(coste, 0.40), "0,28 $ que pueden ser 0,50 $: con tope de 0,40 $ se para y lo dice")
+        ok(not para(coste, 0.60), "con tope de 0,60 $ sigue")
+        ok(not para({"usd_por_generar": 0.28}, 0.40), "y sabiendo que no sale nadie, también")
+    finally:
+        for nombre, real in guardado.items():
+            setattr(servidor, nombre, real)
+
+
 def main():
     prueba_precio()
     prueba_adjuntas()
     prueba_corte_de_prueba()
     prueba_cotizador()
+    prueba_tope_del_piloto()
     print()
     if _fallos:
         print(f"FALLAN {len(_fallos)} de {_cuenta[0]} comprobaciones: " + "; ".join(_fallos))

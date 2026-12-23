@@ -1781,8 +1781,8 @@ def _estimacion_otro_idioma(ctx, datos, idioma):
     modo = PASOS_MODULOS.p6_assets.modo_de(assets.get("estilo"))
     try:
         return OTRO_IDIOMA.estimar(datos, idioma, tarifa_caracter=COSTE.tarifa_caracter(),
-                                   usd_por_imagen=PASOS_MODULOS.presets_light.usd_por_imagen(
-                                       calidad, modo=modo))
+                                   usd_por_imagen=AJUSTES.usd_por_imagen(
+                                       calidad, modo=modo, **_con_referencias(ctx)))
     except OTRO_IDIOMA.ErrorOtroIdioma as fallo:
         raise ErrorApi(400, str(fallo))
 
@@ -5637,7 +5637,7 @@ def _cambios_del_espacio(ctx):
     # ~730 por referencia: `coste.TOKENS_POR_REFERENCIA`). La mediana de lo
     # cobrado no la lleva todavia en un video que nunca la adjunto.
     extra = 0.0
-    if espacio.get("imagen"):
+    if espacio.get("imagen") and not _con_referencias(ctx):     # con personajes ya va contada
         try:
             tarifa = float((COSTE.tarifa_tokens() or {}).get("entrada_imagen") or 0.0)
             extra = round(COSTE.TOKENS_POR_REFERENCIA * tarifa, 4)
@@ -19969,8 +19969,8 @@ def _que_rehace(ctx, parte, cambios):
     calidad = ((cambios.get("assets") or {}).get("calidad") or calidad_antes)
     estilo_nuevo = (cambios.get("assets") or {}).get("estilo") \
         or (ctx.estado.params("assets") or {}).get("estilo")
-    usd_imagen = _light().usd_por_imagen(
-        str(calidad), modo=PASOS_MODULOS.p6_assets.modo_de(estilo_nuevo))
+    usd_imagen = float(AJUSTES.usd_por_imagen(
+        str(calidad), modo=PASOS_MODULOS.p6_assets.modo_de(estilo_nuevo), **_con_referencias(ctx)))
     if parte == "rotulos":
         return {"rehace": "rehace solo el montaje del vídeo", "usd": 0.0}
     if parte == "voz":
@@ -26268,7 +26268,10 @@ def _piloto_tope_antes_de_dibujar(ctx, raiz, vid, aj):
     `queda` es lo que el revisor puede gastar rehaciendo; `portada`, lo que
     falta pagar de portada. Lanza `_PilotoPara` si lo que falta pasa el tope."""
     try:
-        por_dibujar = float(_coste_previsto(ctx, ["video"]).get("usd_por_generar") or 0.0)
+        previsto = _coste_previsto(ctx, ["video"])
+        por_dibujar = float(previsto.get("usd_por_generar") or 0.0)
+        # sin saber aun quien sale, el tope se mira con lo que costaria con gente
+        con_gente = max(por_dibujar, float(previsto.get("usd_con_personajes") or 0.0))
         portada = _piloto_usd_portada_pendiente(raiz, vid, aj)
     except Exception as fallo:                              # noqa: BLE001
         raise _PilotoPara(f"no se ha podido calcular lo que costarían las imágenes "
@@ -26278,8 +26281,10 @@ def _piloto_tope_antes_de_dibujar(ctx, raiz, vid, aj):
     # dibujado, lo que falta (montar) es gratis y no se para (G01, tren del
     # 12-11). La portada de IA mira el tope en su paso: si no cabe, no se hace
     # sin la portada (punto C del tren): si no cabe, se queda la del plano en su paso
-    if por_dibujar > 0 and gastado + por_dibujar > aj["tope_usd"]:
-        raise _PilotoPara(f"las imágenes que faltan costarían unos {AJUSTES.dinero(por_dibujar)}, ya van "
+    if por_dibujar > 0 and gastado + con_gente > aj["tope_usd"]:
+        dicho = AJUSTES.dinero(por_dibujar) + (
+            f" ({AJUSTES.dinero(con_gente)} si salen personajes)" if con_gente > por_dibujar else "")
+        raise _PilotoPara(f"las imágenes que faltan costarían unos {dicho}, ya van "
                           f"{AJUSTES.dinero(gastado)} y tu tope es {AJUSTES.dinero(aj['tope_usd'])}",
                           "Piloto → Ajustes", "tope")
     return max(0.0, aj["tope_usd"] - gastado - por_dibujar - portada), portada

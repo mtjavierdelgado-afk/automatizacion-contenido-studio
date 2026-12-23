@@ -8702,8 +8702,16 @@ async function leerAudioLight() {
 function videoObsoletoLight() {
   const v = videoAbierto();
   if (!hayMp4Light()) return false;
-  return ['assets', 'callouts', 'render']
-    .some(paso => (v.fichas[paso] || {}).estado === 'obsoleto');
+  const viejo = paso => (v.fichas[paso] || {}).estado === 'obsoleto';
+  if (viejo('callouts') || viejo('render')) return true;
+  if (!viejo('assets')) return false;
+  /* SOLO LAS IMÁGENES SON DE ANTES (cambió su descripción o su rótulo) y el
+     plan dice que no queda nada por montar: el vídeo YA lleva las que hay. Decir
+     aquí «es de antes de tus cambios» dejaba el aviso mandando pulsar un botón
+     apagado (visto en C6M01, 23-12-2026); de las viejas ya habla su aviso. */
+  if (viejo('guion') || viejo('voz')) return true;
+  const plan = (v.planes || {}).render;
+  return !(plan && Number(plan.tareas) === 0 && !(((plan.coste || {}).otra_frase) || []).length);
 }
 
 /* La pastilla «OBSOLETO» del pie se fue con el rediseño de Crear: lo dicen el

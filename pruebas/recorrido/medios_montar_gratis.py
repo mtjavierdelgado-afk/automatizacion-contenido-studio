@@ -74,6 +74,9 @@ def montar_es_gratis_con_lo_que_hay(navegador, datos):
         ok(_plan(api, pid)["tareas"] == 0, "el vídeo queda al día")
 
         ok(pg.esperar(".imagenes-viejas button", "por buena", 15), "el aviso sigue, por si se quiere redibujar")
+        # el vídeo ya lleva esas imágenes: ni «es de antes» ni un «Montar» apagado (C6M01, 23-12)
+        ok(pg.esperar(".barra-accion button", "Enviar a Publicar", 15), "la barra da el vídeo por hecho, aunque haya viejas")
+        ok(not pg.visible(".light-video", "es de ANTES de tus"), "y nadie dice que el vídeo es de antes")
         montajes = _versiones(api, pid, "render")
         pg.pulsar(".imagenes-viejas button", "por buena")
         pg.p.wait_for_timeout(2500)

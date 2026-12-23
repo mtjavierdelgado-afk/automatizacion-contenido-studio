@@ -815,9 +815,122 @@ def rafaga(el, W, H):
             f'opacity="{_num(el.get("opacidad"), 0.18, 0.02, 1):.2f}"/>')
 
 
+# ------------------------------------------------------------------ la foto explicada
+# (rama foto-explicada, 22-12-2026). Trazos de delineante sobre una foto: una
+# cota con su medida, el arco por donde abre una puerta y una zona marcada.
+# Las coordenadas llegan YA en el cuadro (0-1): `foto_explicada.al_cuadro` las
+# pasa desde la foto antes de dibujar.
+
+def _pastilla(contenido, x, y, base, letra, fid="montserrat"):
+    """Un rotulo pequeno sobre fondo oscuro, centrado en (x,y)."""
+    tam = base * 0.042
+    ancho = medir(contenido, fid, tam) + tam * 0.9
+    alto = tam * 1.45
+    return (f'<rect x="{x - ancho / 2:.1f}" y="{y - alto / 2:.1f}" width="{ancho:.1f}" height="{alto:.1f}" '
+            f'rx="{alto * 0.3:.1f}" fill="#0d0d0d" fill-opacity="0.82" stroke="{letra}" '
+            f'stroke-width="{max(1.5, tam * 0.05):.1f}"/>'
+            f'<text x="{x:.1f}" y="{y + tam * 0.36:.1f}" text-anchor="middle" '
+            f'font-family="{familia_css(fid)}" font-weight="700" font-size="{tam:.1f}" '
+            f'fill="{letra}">{escapar(contenido)}</text>')
+
+
+def cota(el, W, H):
+    """Una linea de medida de (x,y) a (x2,y2) con topes en los extremos,
+    flechitas hacia dentro de cada tope y la cifra en el centro."""
+    base = min(W, H)
+    x1, y1 = _num(el.get("x"), 0.3, 0, 1) * W, _num(el.get("y"), 0.5, 0, 1) * H
+    x2, y2 = _num(el.get("x2"), 0.7, 0, 1) * W, _num(el.get("y2"), 0.5, 0, 1) * H
+    trazo = color(el.get("color"), "#ffd84d")
+    largo = math.hypot(x2 - x1, y2 - y1) or 1.0
+    ux, uy = (x2 - x1) / largo, (y2 - y1) / largo
+    nx, ny = -uy, ux
+    g = max(2.5, base * 0.0055)
+    tope = base * 0.022
+    punta = min(base * 0.022, largo * 0.18)
+    lineas = [(x1, y1, x2, y2),
+              (x1 - nx * tope, y1 - ny * tope, x1 + nx * tope, y1 + ny * tope),
+              (x2 - nx * tope, y2 - ny * tope, x2 + nx * tope, y2 + ny * tope)]
+    puntas = []
+    for (px, py, sx) in ((x1, y1, 1), (x2, y2, -1)):
+        bx, by = px + ux * punta * sx, py + uy * punta * sx
+        puntas.append(f"M{px:.1f},{py:.1f} L{bx + nx * punta * 0.45:.1f},{by + ny * punta * 0.45:.1f} "
+                      f"L{bx - nx * punta * 0.45:.1f},{by - ny * punta * 0.45:.1f} Z")
+    def _lineas(color_, ancho):
+        return "".join(f'<line x1="{a:.1f}" y1="{b:.1f}" x2="{c:.1f}" y2="{d:.1f}" stroke="{color_}" '
+                       f'stroke-width="{ancho:.1f}" stroke-linecap="round"/>' for a, b, c, d in lineas)
+    cuerpo = (_lineas("#000000", g * 2.4).replace("<line", '<line opacity="0.55"')
+              + "".join(f'<path d="{p}" fill="#000000" opacity="0.55" stroke="#000000" '
+                        f'stroke-width="{g * 1.4:.1f}" stroke-linejoin="round"/>' for p in puntas)
+              + _lineas(trazo, g)
+              + "".join(f'<path d="{p}" fill="{trazo}"/>' for p in puntas))
+    contenido = str(el.get("texto") or "").strip()
+    if contenido:
+        cuerpo += _pastilla(contenido, (x1 + x2) / 2, (y1 + y2) / 2, base, trazo)
+    return cuerpo
+
+
+def arco(el, W, H):
+    """Por donde abre una puerta: bisagra en (x,y), punta de la hoja cerrada en
+    (x2,y2); la hoja abierta a 90 grados (hacia `curva` +1 horario, -1
+    antihorario, visto en pantalla) y el arco discontinuo que barre."""
+    base = min(W, H)
+    hx, hy = _num(el.get("x"), 0.4, 0, 1) * W, _num(el.get("y"), 0.7, 0, 1) * H
+    px, py = _num(el.get("x2"), 0.6, 0, 1) * W, _num(el.get("y2"), 0.7, 0, 1) * H
+    sentido = 1.0 if _num(el.get("curva"), 1.0, -1, 1) >= 0 else -1.0
+    trazo = color(el.get("color"), "#ffd84d")
+    r = math.hypot(px - hx, py - hy) or 1.0
+    a0 = math.atan2(py - hy, px - hx)
+    a1 = a0 + sentido * math.pi / 2
+    ox, oy = hx + r * math.cos(a1), hy + r * math.sin(a1)
+    g = max(2.5, base * 0.005)
+    barrido = 1 if sentido > 0 else 0
+    camino = f"M{px:.1f},{py:.1f} A{r:.1f},{r:.1f} 0 0 {barrido} {ox:.1f},{oy:.1f}"
+    guion = f"{g * 3:.1f} {g * 2.2:.1f}"
+    return (f'<path d="M{hx:.1f},{hy:.1f} L{px:.1f},{py:.1f} L{ox:.1f},{oy:.1f} Z" fill="{trazo}" '
+            f'fill-opacity="0.13"/>'
+            f'<path d="{camino}" fill="none" stroke="#000000" opacity="0.5" stroke-width="{g * 2.2:.1f}" '
+            f'stroke-dasharray="{guion}"/>'
+            f'<path d="{camino}" fill="none" stroke="{trazo}" stroke-width="{g:.1f}" '
+            f'stroke-dasharray="{guion}"/>'
+            f'<line x1="{hx:.1f}" y1="{hy:.1f}" x2="{ox:.1f}" y2="{oy:.1f}" stroke="#000000" opacity="0.5" '
+            f'stroke-width="{g * 2.6:.1f}" stroke-linecap="round"/>'
+            f'<line x1="{hx:.1f}" y1="{hy:.1f}" x2="{ox:.1f}" y2="{oy:.1f}" stroke="{trazo}" '
+            f'stroke-width="{g * 1.4:.1f}" stroke-linecap="round"/>'
+            f'<circle cx="{hx:.1f}" cy="{hy:.1f}" r="{g * 1.8:.1f}" fill="{trazo}" stroke="#000000" '
+            f'stroke-width="{g * 0.6:.1f}"/>')
+
+
+def zona(el, W, H):
+    """Un rectangulo marcado de (x,y) a (x2,y2): relleno tenue, borde
+    discontinuo y un rotulo opcional arriba a la izquierda."""
+    base = min(W, H)
+    xa, ya = _num(el.get("x"), 0.3, 0, 1) * W, _num(el.get("y"), 0.3, 0, 1) * H
+    xb, yb = _num(el.get("x2"), 0.7, 0, 1) * W, _num(el.get("y2"), 0.7, 0, 1) * H
+    x0, x1 = sorted((xa, xb))
+    y0, y1 = sorted((ya, yb))
+    trazo = color(el.get("color"), "#ffd84d")
+    g = max(2.5, base * 0.005)
+    opacidad = _num(el.get("opacidad"), 0.2, 0.05, 0.6)
+    cuerpo = (f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{x1 - x0:.1f}" height="{y1 - y0:.1f}" '
+              f'fill="{trazo}" fill-opacity="{opacidad:.2f}" stroke="#000000" stroke-opacity="0.5" '
+              f'stroke-width="{g * 2.2:.1f}" stroke-dasharray="{g * 4:.1f} {g * 2.5:.1f}"/>'
+              f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{x1 - x0:.1f}" height="{y1 - y0:.1f}" '
+              f'fill="none" stroke="{trazo}" stroke-width="{g:.1f}" '
+              f'stroke-dasharray="{g * 4:.1f} {g * 2.5:.1f}"/>')
+    contenido = str(el.get("texto") or "").strip()
+    if contenido:
+        tam = base * 0.042
+        ancho = medir(contenido, "montserrat", tam) + tam * 0.9
+        cx = min(max(x0 + ancho / 2 + g * 2, ancho / 2), W - ancho / 2)
+        cy = max(y0 + tam * 0.95, tam)
+        cuerpo += _pastilla(contenido, cx, cy, base, trazo)
+    return cuerpo
+
+
 _DIBUJANTES = {"estrellas": estrellas, "cinta": cinta, "rafaga": rafaga, "texto": texto, "insignia": insignia, "flecha": flecha, "circulo": circulo,
                "rayo": rayo, "icono": icono, "etiqueta": etiqueta, "banda": banda,
-               "marco": marco, "subrayado": subrayado}
+               "marco": marco, "subrayado": subrayado,
+               "cota": cota, "arco": arco, "zona": zona}
 
 
 def elemento(el, W, H):
@@ -835,12 +948,12 @@ def elemento(el, W, H):
 
 #: Los elementos que llevan letra (los demas no necesitan ninguna fuente
 #: dentro del SVG: una flecha no tiene por que cargar 150 KB de Anton).
-CON_LETRA = ("texto", "insignia", "etiqueta", "banda", "cinta", "icono")
+CON_LETRA = ("texto", "insignia", "etiqueta", "banda", "cinta", "icono", "cota", "zona")
 
 
 def fuentes_de(elementos):
-    return {e.get("fuente") or "anton" for e in elementos or []
-            if isinstance(e, dict) and e.get("tipo") in CON_LETRA}
+    return {e.get("fuente") or ("montserrat" if e.get("tipo") in ("cota", "zona") else "anton")
+            for e in elementos or [] if isinstance(e, dict) and e.get("tipo") in CON_LETRA}
 
 
 # ------------------------------------------------------------------ validar
@@ -859,7 +972,10 @@ _CAMPOS = {"tipo": str, "texto": str, "x": float, "y": float, "x2": float, "y2":
            "propio": bool, "orig": dict,
            # qué papel de la paleta pinta cada color ({"color": "acento"}):
            # cambiar de paleta repinta por papel, no por valor
-           "papeles": "papeles"}
+           "papeles": "papeles",
+           # foto-explicada (22-12): `en: "foto"` = coordenadas de la foto, no
+           # del cuadro; `huella` = la foto sobre la que se propusieron
+           "en": str, "huella": str}
 
 PAPELES_PALETA = ("fondo", "acento", "alerta", "texto", "contorno")
 CAMPOS_COLOR = ("color", "contorno", "acento", "color_texto")

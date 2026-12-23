@@ -3458,6 +3458,10 @@ button.coste-light { cursor: pointer; font: inherit; color: inherit; }
 .elemento-plano input[type="text"] { flex: 1; min-width: 120px; }
 .elemento-plano select { max-width: 210px; }
 .vista-elementos { max-width: 100%; max-height: 320px; border-radius: 8px; align-self: flex-start; }
+/* la foto explicada (rama foto-explicada): una propuesta por imagen, con su vista */
+.foto-explicada { display: flex; flex-direction: column; gap: 8px; }
+.foto-explicada-plano { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-top: 1px solid var(--linea); }
+.foto-explicada-plano label.fila { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .elementos-video { border-top: 1px solid var(--linea); padding-top: 6px; margin-top: 2px; }
 
 /* ================================================================ PORTADAS

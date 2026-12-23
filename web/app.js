@@ -8832,7 +8832,7 @@ const BLOQUES_EXTRA_DEL_PASO = {
   voz: [c => (sinPlanosTodavia(c) ? bloqueBaseEnImagenes(c) : null),
     c => (sinPlanosTodavia(c) ? editorGuionVisual() : null)],
   // la imagen base del tipo de relato y el guion visual, a mano donde se generan los planos
-  imagenes: [c => bloqueBaseEnImagenes(c), c => editorGuionVisual()],
+  imagenes: [c => bloqueBaseEnImagenes(c), c => editorGuionVisual(), c => bloqueFotoExplicada(c)],
   video: [],
 };
 
@@ -8849,6 +8849,189 @@ function bloqueBaseEnImagenes(c) {
   if (!f.edita || f.listo) return null;
   return bloqueLight('La imagen base', 'apruébala antes de generar los planos: cada plano la edita',
     imagenBaseDelRelato(est, !!trabajoVideoLight()));
+}
+
+/* LA FOTO EXPLICADA (rama foto-explicada, 22-12-2026). En un vídeo de FOTO,
+   los planos cuya voz dice una medida («ochenta centímetros») pueden llevar
+   encima una cota con su cifra, el arco de una puerta o una zona, dibujados por
+   código: Claude mira las fotos y dice dónde, ninguna imagen se rehace. Solo a
+   mano, aquí. Pintar no escribe nada (regla 1): se guarda al pulsar «Aplicar». */
+function explicadasDelVideo() {
+  const v = APP.light.video;
+  if (v.explicadas && v.explicadas.pid === v.pid) return v.explicadas;
+  const pid = v.pid;
+  v.explicadas = { pid, cargado: false, datos: null, error: '', pensando: false, ficha: null,
+    elegidos: new Set(), vistas: {}, aplicando: false, saltados: [] };
+  pedir(`${API.proyecto(pid)}/explicadas`).then(d => {
+    const est = APP.light.video.explicadas;
+    if (!est || est.pid !== pid) return;
+    est.cargado = true; est.datos = d; pintarLight();
+  }).catch(err => {
+    const est = APP.light.video.explicadas;
+    if (!est || est.pid !== pid) return;
+    est.cargado = true; est.error = err.message; pintarLight();
+  });
+  return v.explicadas;
+}
+
+function bloqueFotoExplicada(c) {
+  if (!c.v || !c.v.pid || sinPlanosTodavia(c)) return null;
+  const est = explicadasDelVideo();
+  if (!est.cargado || est.error || !est.datos || !est.datos.foto) return null;
+  const d = est.datos;
+  const conTrazos = Object.entries(d.planos || {}).filter(([, f]) => (f.trazos || []).length);
+  if (!(d.candidatos || []).length && !conTrazos.length) return null;
+  const ocupado = !!trabajoVideoLight() || est.pensando || est.aplicando;
+  const caja = h('div', { clase: 'foto-explicada' });
+  const dichas = (d.candidatos || []).slice(0, 6).map(sid => `${sid} «${((d.planos[sid] || {}).medidas || []).join(', ')}»`);
+  caja.appendChild(h('p', { clase: 'meta' },
+    `${(d.candidatos || []).length} imagen(es) dicen una medida: ${dichas.join(' · ')}`
+    + ((d.candidatos || []).length > 6 ? '…' : '') + '. Claude mira cada foto y marca dónde va; '
+    + 'el plano queda quieto para que la medida no se mueva. Gratis: no se rehace ninguna imagen.'));
+  conTrazos.filter(([, f]) => f.sin_dibujar).forEach(([sid, f]) =>
+    caja.appendChild(h('div', { clase: 'caja-aviso' }, `${sid}: sus medidas no saldrán en el vídeo (${f.sin_dibujar}).`)));
+  if (conTrazos.length) {
+    caja.appendChild(h('div', { clase: 'herramientas' },
+      h('span', { clase: 'meta' }, `Ya puestas: ${conTrazos.map(([sid, f]) => `${sid} (${f.trazos.length})`).join(', ')}`),
+      h('button', { clase: 'mini fantasma', disabled: ocupado,
+        onclick: () => aplicarFotoExplicada(c.v.pid, Object.fromEntries(conTrazos.map(([sid]) => [sid, []])),
+          'quitadas') }, 'Quitar todas')));
+  }
+  const ficha = est.ficha;
+  if (!ficha || ficha.estado !== 'listo') {
+    caja.appendChild(h('div', { clase: 'herramientas' },
+      h('button', { clase: 'mini primario', disabled: ocupado || !(d.candidatos || []).length,
+        onclick: () => proponerFotoExplicada(c.v.pid) },
+      est.pensando ? 'Claude está mirando las fotos…' : `📐 Proponer medidas (hasta ${d.maximo} imágenes)`),
+      h('span', { clase: 'meta' }, 'usa tu membresía de Claude, no se paga ninguna imagen')));
+    return bloqueLight('📐 Medidas sobre las fotos', 'cotas, puertas y zonas dibujadas encima, con la cifra que dice la voz', caja);
+  }
+  const propuesta = ficha.propuesta || {};
+  const ids = Object.keys(propuesta);
+  if (!ids.length) {
+    caja.appendChild(h('div', { clase: 'caja-aviso' },
+      'Claude no ha visto con claridad dónde poner ninguna medida. Mejor sin medida que con una mal puesta.'));
+  }
+  ids.forEach(sid => {
+    const marcado = est.elegidos.has(sid);
+    const fila = h('div', { clase: 'foto-explicada-plano' },
+      h('label', { clase: 'fila' },
+        h('input', { type: 'checkbox', checked: marcado, onchange: ev => {
+          if (ev.target.checked) est.elegidos.add(sid); else est.elegidos.delete(sid);
+          pintarLight();
+        } }),
+        h('b', {}, sid),
+        h('span', { clase: 'meta' }, propuesta[sid].map(t => `${NOMBRES_ELEMENTO[t.tipo] || t.tipo}${t.texto ? ` «${t.texto}»` : ''}`).join(' · '))));
+    if (est.vistas[sid]) fila.appendChild(h('img', { clase: 'vista-elementos', src: est.vistas[sid], alt: `Cómo queda ${sid}` }));
+    else verFotoExplicada(c.v.pid, sid, propuesta[sid]);
+    if ((est.avisosVista || {})[sid]) fila.appendChild(h('p', { clase: 'meta' }, `No saldría: ${est.avisosVista[sid]}`));
+    caja.appendChild(fila);
+  });
+  (ficha.descartes || []).slice(0, 6).forEach(x =>
+    caja.appendChild(h('p', { clase: 'meta' }, `${x.plano}: descartada (${x.por_que})`)));
+  Object.entries(ficha.razones || {}).slice(0, 8).forEach(([sid, por]) =>
+    caja.appendChild(h('p', { clase: 'meta' }, `${sid}: sin medida. ${por}`)));
+  (est.saltados || []).forEach(x =>
+    caja.appendChild(h('p', { clase: 'meta' }, `${x.plano}: no aplicada (${x.por_que})`)));
+  const elegidos = ids.filter(sid => est.elegidos.has(sid));
+  caja.appendChild(h('div', { clase: 'herramientas' },
+    ids.length ? h('button', { clase: 'mini primario', disabled: ocupado || !elegidos.length,
+      onclick: () => aplicarFotoExplicada(c.v.pid, Object.fromEntries(elegidos.map(sid => [sid, propuesta[sid]])), 'puestas') },
+    est.aplicando ? 'Aplicando…' : `Aplicar en ${elegidos.length} imagen(es)`) : null,
+    h('button', { clase: 'mini fantasma', disabled: ocupado, onclick: () => {
+      Object.values(est.vistas).forEach(u => URL.revokeObjectURL(u));
+      est.ficha = null; est.vistas = {}; est.avisosVista = {}; est.elegidos = new Set(); est.saltados = []; pintarLight();
+    } }, ids.length ? 'Descartar' : 'Cerrar')));
+  return bloqueLight('📐 Medidas sobre las fotos', 'cotas, puertas y zonas dibujadas encima, con la cifra que dice la voz', caja);
+}
+
+async function proponerFotoExplicada(pid) {
+  const est = explicadasDelVideo();
+  est.pensando = true; est.saltados = [];
+  pintarLight();
+  try {
+    const lanzada = await pedir(`${API.proyecto(pid)}/explicadas/proponer`, { method: 'POST', cuerpo: {} });
+    let ficha = { estado: 'pensando' };
+    for (let i = 0; i < 400 && ficha.estado === 'pensando'; i += 1) {
+      await new Promise(r => setTimeout(r, 2000));
+      ficha = await pedir(`${API.proyecto(pid)}/explicadas/proponer/${lanzada.id}`);
+    }
+    if (ficha.estado === 'error') throw new Error(ficha.error);
+    if (ficha.estado !== 'listo') throw new Error('tarda demasiado: vuelve a pedirlo en un momento');
+    const ahora = explicadasDelVideo();
+    if (ahora.pid !== pid) return;
+    ahora.ficha = ficha;
+    ahora.elegidos = new Set(Object.keys(ficha.propuesta || {}));
+    ahora.vistas = {};
+  } catch (err) {
+    toast(`no se han podido proponer las medidas: ${err.message}`, true);
+  }
+  const fin = explicadasDelVideo();
+  if (fin.pid === pid) fin.pensando = false;
+  pintarLight();
+}
+
+async function verFotoExplicada(pid, sid, trazos) {
+  const est = explicadasDelVideo();
+  if (est.vistas[sid] !== undefined) return;
+  est.vistas[sid] = '';
+  try {
+    const pases = typeof cabeceraDePases === 'function' ? cabeceraDePases() : '';
+    const r = await fetch(`${API.proyecto(pid)}/planos/${encodeURIComponent(sid)}/explicadas/vista`, {
+      method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, pases ? { 'X-Estudio-Abiertos': pases } : {}),
+      body: JSON.stringify({ elementos: trazos }) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const blob = await r.blob();
+    const ahora = explicadasDelVideo();
+    if (ahora.pid !== pid || !ahora.ficha) return;
+    ahora.vistas[sid] = URL.createObjectURL(blob);
+    // lo que el montaje no dibujaría (fuera de lo que se ve, en el subtítulo…)
+    const avisos = decodeURIComponent(r.headers.get('X-Avisos') || '');
+    ahora.avisosVista = Object.assign({}, ahora.avisosVista || {}, { [sid]: avisos });
+    pintarLight();
+  } catch (err) {
+    const ahora = explicadasDelVideo();
+    if (ahora.pid === pid) delete ahora.vistas[sid];
+  }
+}
+
+async function aplicarFotoExplicada(pid, planos, que) {
+  const est = explicadasDelVideo();
+  est.aplicando = true;
+  pintarLight();
+  try {
+    const r = await pedir(`${API.proyecto(pid)}/explicadas/aplicar`, { method: 'POST', cuerpo: { planos } });
+    const ahora = explicadasDelVideo();
+    if (ahora.pid === pid) {
+      ahora.datos = r;
+      ahora.saltados = r.saltados || [];
+      if (!ahora.saltados.length) {
+        Object.values(ahora.vistas).forEach(u => u && URL.revokeObjectURL(u));
+        ahora.ficha = null; ahora.vistas = {}; ahora.elegidos = new Set();
+      }
+    }
+    toast(`${(r.cambiados || []).length} imagen(es) con las medidas ${que}: se aplica al montar el vídeo (gratis)`
+      + ((r.saltados || []).length ? ` · ${(r.saltados || []).length} sin aplicar, mira por qué` : ''));
+    if ((r.cambiados || []).length && ELEMENTOS_PLANOS.pid === pid) {
+      // un borrador viejo de «✨ Elementos» de esos planos no trae la medida:
+      // guardarlo la borraría. Se descarta.
+      const conBorrador = (r.cambiados || []).filter(sid => ELEMENTOS_PLANOS.borrador[sid]);
+      (r.cambiados || []).forEach(sid => { delete ELEMENTOS_PLANOS.borrador[sid]; delete ELEMENTOS_PLANOS.vista[sid]; });
+      // y la propuesta pendiente de Elementos de esos planos: «Aplicar
+      // sumando» sin su borrador mandaría solo lo propuesto y borraría la medida
+      const pend = ELEMENTOS_PLANOS.propuesta;
+      if (pend && pend.propuesta) {
+        (r.cambiados || []).forEach(sid => { delete pend.propuesta[sid]; });
+        if (!Object.keys(pend.propuesta).length) ELEMENTOS_PLANOS.propuesta = null;
+      }
+      if (conBorrador.length) toast(`En ${conBorrador.join(', ')} había cambios sin guardar en «✨ Elementos»: se han descartado`, true);
+      ELEMENTOS_PLANOS.datos = null;
+    }
+    if ((r.cambiados || []).length) await recargarVideoAbierto();
+  } catch (err) { toast(err.message, true); }
+  const fin = explicadasDelVideo();
+  if (fin.pid === pid) fin.aplicando = false;
+  pintarLight();
 }
 
 /* Un vídeo con voz y sin ninguna tanda de imágenes todavía. */
@@ -23026,7 +23209,8 @@ async function cambiarMontajeDelPlano(pid, sid, cambio) {
       { method: 'PUT', cuerpo });
     if (MONTAJE_PLANOS.pid === pid) MONTAJE_PLANOS.datos = r;
     if (r.cambiado) {
-      toast(`${sid}: se aplicará al montar el vídeo (gratis)`);
+      if (APP.light.video && APP.light.video.explicadas) APP.light.video.explicadas = null;
+      toast(r.aviso ? `${sid}: ${r.aviso}` : `${sid}: se aplicará al montar el vídeo (gratis)`, !!r.aviso);
       // el botón «Montar el vídeo» sale cuando el vídeo se queda pendiente
       await recargarVideoAbierto();
     }
@@ -23110,6 +23294,7 @@ const NOMBRES_ELEMENTO = {
   texto: 'Palabra que salta', insignia: 'Insignia', flecha: 'Flecha', circulo: 'Círculo',
   rayo: 'Rayo (versus)', icono: 'Icono', etiqueta: 'Etiqueta / precio', banda: 'Banda',
   subrayado: 'Subrayado', estrellas: 'Estrellas', cinta: 'Cinta',
+  cota: '📐 Medida', arco: '📐 Abre la puerta', zona: '📐 Zona',
 };
 /* Los colores de un elemento, por papel: se resuelven con la paleta del vídeo. */
 const COLORES_ELEMENTO = { acento: 'Color del vídeo', alerta: 'Rojo (alerta)', bien: 'Verde (bien)', texto: 'Blanco', negro: 'Negro' };
@@ -23207,6 +23392,17 @@ function elementosDelPlano(e) {
     };
     const fila = h('div', { clase: 'elemento-plano' },
       h('b', {}, NOMBRES_ELEMENTO[el.tipo] || el.tipo));
+    /* UNA MEDIDA SOBRE LA FOTO (rama foto-explicada): sus coordenadas son de la
+       foto, no del cuadro, y moverla aquí la sacaría de su sitio. Solo se quita;
+       se vuelve a poner con «📐 Medidas sobre las fotos». */
+    if (el.rol === 'explica') {
+      fila.appendChild(h('span', { clase: 'meta crece' },
+        `${el.texto ? `«${el.texto}» · ` : ''}sobre la foto; el plano queda quieto para que no se mueva`));
+      fila.appendChild(h('button', { clase: 'mini fantasma', disabled: ocupado,
+        onclick: () => { const nueva = elementosEnEdicion(sid).slice(); nueva.splice(i, 1); tocarElementos(sid, nueva, true); } }, 'Quitar'));
+      caja.appendChild(fila);
+      return;
+    }
     if (['texto', 'insignia', 'etiqueta', 'banda', 'cinta'].includes(el.tipo)) {
       fila.appendChild(h('input', { type: 'text', value: el.texto || '', maxlength: 40, 'aria-label': 'Texto',
         datos: { foco: `elemento-${sid}-${i}` }, oninput: ev => cambiar({ texto: ev.target.value }) }));
@@ -23353,6 +23549,8 @@ async function guardarElementosDelPlano(pid, sid) {
       delete ELEMENTOS_PLANOS.borrador[sid];
     }
     if (r.cambiado) {
+      // las medidas sobre la foto se leen aparte: que se relean
+      if (APP.light.video && APP.light.video.explicadas) APP.light.video.explicadas = null;
       toast(`${sid}: se aplicará al montar el vídeo (gratis)`);
       await recargarVideoAbierto();
     }
@@ -23428,6 +23626,8 @@ async function aplicarPropuestaElementos(pid, reemplazar) {
     ELEMENTOS_PLANOS.datos = r;
     ELEMENTOS_PLANOS.propuesta = null;
     Object.keys(planos).forEach(sid => { delete ELEMENTOS_PLANOS.borrador[sid]; });
+    // las medidas de «📐 Medidas» de esos planos pueden haberse ido
+    if ((r.cambiados || []).length && APP.light.video) APP.light.video.explicadas = null;
     toast(`${(r.cambiados || []).length} imagen(es) con elementos: se aplican al montar el vídeo (gratis)`
       + ((r.recortados || []).length ? ` · en ${r.recortados.length} solo caben los 6 primeros` : ''));
     await recargarVideoAbierto();

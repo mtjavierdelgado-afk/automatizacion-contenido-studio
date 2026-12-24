@@ -137,9 +137,53 @@ def probar_la_cadencia_no_se_contagia():
         cadencia.estadisticas.historial = de_antes
 
 
+class _Estado:
+    def __init__(self, params):
+        self.datos = params
+
+    def params(self, paso):
+        return self.datos.get(paso) or {}
+
+    def actualizar_params(self, paso, valores):
+        self.datos.setdefault(paso, {}).update(valores)
+
+
+def probar_un_video_con_esta_voz():
+    """24-12-2026: guardar la voz de un video daba 400 (el modelo se miraba como
+    si fuera de Claude) y un corto nacia con el doble de pausa que su estilo."""
+    import tempfile
+    from types import SimpleNamespace as N
+    carpeta = tempfile.mkdtemp(prefix="ritmo_voz_")
+    for clave, nombre in (("ESTUDIO_SECRETOS", "secretos"), ("ESTUDIO_AJUSTES", "ajustes.json"),
+                          ("ESTUDIO_BITACORA_GLOBAL", "bitacora.jsonl")):
+        os.environ[clave] = os.path.join(carpeta, nombre)
+    import app as servidor
+
+    def ctx(voz):
+        return N(estado=_Estado({"voz": voz, "assets": {"max_s": 9}}), bitacora=N(anotar=lambda *_a: None),
+                 proyecto=N(config={}, guardar_config=lambda: None))
+    ok(not lanza(lambda: servidor._validar_params("voz", {"modelo": "sonic-3.6"}, ctx({}))),
+       "un video puede guardar el modelo de voz sonic-3.6")
+    ok(lanza(lambda: servidor._validar_params("voz", {"modelo": "opus"}, ctx({}))),
+       "un modelo que no es de voz se rechaza en la voz")
+    ok(lanza(lambda: servidor._validar_params("guion", {"modelo": "sonic-3.6"}, ctx({}))),
+       "y en el guion se siguen exigiendo los de Claude")
+
+    def aire(voz):
+        c = ctx(voz)
+        servidor._montaje_al_crear(c, {"duracion_objetivo_s": 30},
+                                   {"montaje": None, "transiciones": None, "ritmo": None})
+        return c.estado.params("voz").get("hueco_minimo")
+    ok(aire({"velocidad": "energica", "hueco_minimo": 0.35}) == 0.35,
+       "un corto con la voz energica conserva las pausas de su estilo")
+    ok(aire({"velocidad": "fastest", "hueco_minimo": 1.0}) == 0.7
+       and aire({"velocidad": "fastest", "hueco_minimo": 0.35}) == 0.7,
+       "con las demas velocidades, el aire del ritmo rapido, como siempre")
+
+
 if __name__ == "__main__":
     for prueba in (probar_mandos, probar_ritmo, probar_que_no_rompe,
-                   probar_la_cadencia_no_se_contagia):
+                   probar_la_cadencia_no_se_contagia, probar_un_video_con_esta_voz):
         print(f"\n[ritmo_voz] {prueba.__name__}")
         prueba()
     print(f"\n{len(BIEN) + len(MAL)} comprobaciones, {len(MAL)} fallos")

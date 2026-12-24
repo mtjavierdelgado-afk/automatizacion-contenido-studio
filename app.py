@@ -2501,6 +2501,14 @@ def _validar_params(paso_id, nuevos, ctx=None):
         valor = nuevos[clave]
         if valor in (None, ""):
             continue
+        # EL `modelo` DE LA VOZ ES DE CARTESIA, no de Claude (24-12-2026): con un
+        # estilo en sonic-3.6, guardar la voz de un video daba 400.
+        if clave == "modelo" and paso_id == "voz":
+            modelos = PASOS_MODULOS.p4_voz.MODELOS if PASOS_MODULOS is not None else ()
+            if modelos and valor not in modelos and valor != guardados.get("modelo"):
+                raise ErrorApi(400, f"modelo de voz desconocido: {valor!r}. "
+                                    f"Usa uno de {', '.join(modelos)}")
+            continue
         try:
             if es_modelo:
                 CLI_CLAUDE.normalizar_modelo(valor)
@@ -21839,7 +21847,14 @@ def _montaje_al_crear(ctx, datos, pedido):
         assets = ctx.estado.params("assets") or {}
         ritmo = light.ritmo_para_video_nuevo(segundos, assets.get("max_s"))
         if ritmo:
+            voz = ctx.estado.params("voz") or {}
             for paso, valores in light.params_de_ritmo(ritmo).items():
+                # LA VOZ «ENERGICA» TRAE SU PROPIO AIRE (voz-sofia-rapida): el del
+                # ritmo rapido (0,7 s) le doblaria las pausas a su estilo
+                if (paso == "voz" and voz.get("velocidad") == "energica"
+                        and voz.get("hueco_minimo") is not None):
+                    valores = {"hueco_minimo": min(float(voz["hueco_minimo"]),
+                                                   float(valores["hueco_minimo"]))}
                 ctx.estado.actualizar_params(paso, valores)
             ctx.proyecto.config[CONFIG_RITMO_DEL_VIDEO] = ritmo
             ctx.proyecto.guardar_config()

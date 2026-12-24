@@ -20353,6 +20353,15 @@ def _planos_previstos(ctx):
             lineas, [b["id"] for b in _bloques_del_guion(ctx)]):
         return {"total": len(lineas), "con_imagen": len(lineas),
                 "origen": "el guion visual aprobado"}
+    # SIN GUION AUN, LAS LINEAS «VISUAL:» DE LA PARRILLA (23-12-2026): no hay
+    # bloques con que casarlas y se contaba por la duracion. D17 y D18 traian 5
+    # lineas, se cotizaron 15 imagenes (1,29 y 1,37 $) y el piloto se paro en su
+    # tope de 1,20 $. Con el guion escrito el piloto lo vuelve a mirar antes de
+    # dibujar (`_piloto_tope_antes_de_dibujar`), con los planos de verdad.
+    previas = _lineas_de_la_parrilla(ctx)
+    if previas:
+        return {"total": previas, "con_imagen": previas,
+                "origen": "las líneas «Visual:» del guion de la Parrilla"}
     plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
     escenas = plan.get("escenas") or []
     if escenas:
@@ -20380,6 +20389,24 @@ def _planos_previstos(ctx):
     total = max(1, int(round(segundos / media))) if segundos else 0
     return {"total": total, "con_imagen": total,
             "origen": "estimado por la duración y el ritmo"}
+
+
+def _lineas_de_la_parrilla(ctx):
+    """Cuantas lineas «Visual:» trajo la Parrilla, SOLO mientras no hay guion con
+    que casarlas y sin un guion visual guardado. -> int (0: que se cuente como siempre)"""
+    try:
+        if _bloques_del_guion(ctx):
+            return 0
+        gv = _guion_visual()
+        params = ctx.estado.params("assets") or {}
+        if gv.modo_de(params) != "guion":
+            return 0
+        guardado = gv.normalizar(params.get("guion_visual"))
+        if guardado.get("planos") or guardado.get("origen") != "parrilla":
+            return 0
+        return sum(len(e.get("visual") or []) for e in guardado.get("visuales") or [])
+    except Exception:                                       # noqa: BLE001
+        return 0
 
 
 #: Cortes de prueba ya hechos, por video: la clave cambia si cambia la toma de

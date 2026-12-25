@@ -327,6 +327,9 @@ def probar_envios():
           "«Cambiar fecha» con TikTok ya fuera: dice que YouTube sigue pendiente")
     igual(A.sincronizar(dict(auto, hueco="2026-11-30T21:00"), [dict(luego, cuando="2026-11-29T21:00:00")])
           .get("hueco"), "2026-11-29T21:00", "y la hora que se enseña es la de verdad")
+    igual(A.sincronizar(dict(auto, hueco="2026-11-28T18:00"), [dict(luego, cuando="2026-11-25T17:00:00")],
+                        A.de_texto("2026-11-25T17:30")).get("hueco"), "2026-11-26T03:20",
+          "si su hora ya pasó, la de la subida que queda pendiente")
     ok("ya pasó" in A.estado_vivo({"auto": dict(auto, paso="no_publicar")},
                                            [envio("youtube", "publicado")])["texto"], "si acaba saliendo, se ve")
 

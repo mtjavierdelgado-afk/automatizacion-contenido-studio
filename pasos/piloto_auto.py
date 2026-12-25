@@ -757,6 +757,19 @@ def en_youtube(e):
         e.get("estado") in ("programado", "publicando") and bool(e.get("vuelve")))
 
 
+def hora_de_salida(e):
+    """«AAAA-MM-DDTHH:MM» de Lima en que se verá: la suya, o la de la subida que
+    Upload-Post dejó para después del cupo (`vuelve`, en UTC) si es más tarde."""
+    suya = str(e.get("cuando") or "")[:16]
+    try:
+        m = dt.datetime.fromisoformat(str(e.get("vuelve") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return suya
+    m = m if m.tzinfo else m.replace(tzinfo=dt.timezone.utc)
+    lima = m.astimezone(dt.timezone(dt.timedelta(hours=-5))).strftime("%Y-%m-%dT%H:%M")
+    return max(suya, lima)
+
+
 def resumen_envios(auto, envios):
     """Cómo están las redes del vídeo en Upload-Post. -> dict"""
     propios = envios_del_intento(auto, envios)
@@ -876,9 +889,9 @@ def sincronizar(auto, envios, ahora_=None, orden=None):
         cambios["redes"] = redes
     # solo horas FUTURAS: un envío viejo sin refrescar no cuenta
     limite = _sin_zona(ahora_) if ahora_ is not None else None
-    horas = sorted(str(e.get("cuando") or "")[:16] for e in vivos
-                   if (e.get("estado") == "programado" or en_youtube(e)) and de_texto(str(e.get("cuando") or "")[:16])
-                   and (limite is None or de_texto(str(e.get("cuando"))[:16]) > limite))
+    horas = sorted(hora_de_salida(e) for e in vivos
+                   if (e.get("estado") == "programado" or en_youtube(e)) and de_texto(hora_de_salida(e))
+                   and (limite is None or de_texto(hora_de_salida(e)) > limite))
     if horas and horas[0] != (auto or {}).get("hueco"):
         cambios["hueco"] = horas[0]
         cambios["hueco_fijado"] = True
@@ -962,7 +975,7 @@ def aviso_en_youtube(envios, borrar=True):
     if e.get("vuelve") and not e.get("subido"):
         return ("YouTube no tenía cupo y Upload-Post lo sube solo más tarde: "
                 + ("cancélalo en app.upload-post.com, o bórralo en YouTube Studio cuando aparezca"
-                   if borrar else "saldrá con la hora de antes; cámbiala en app.upload-post.com"))
+                   if borrar else f"saldrá el {bonito(hora_de_salida(e))}; cámbiala en app.upload-post.com"))
     texto = (f"YouTube ya lo tiene en privado y lo publica el {bonito(str(e.get('cuando') or '')[:16])}: "
              + ("bórralo en YouTube Studio" if borrar else "cambia la hora en YouTube Studio"))
     return texto + (f" ({e['url']})" if e.get("url") else "")

@@ -265,9 +265,18 @@ def _es_cupo_youtube(fila):
 
 
 def _con_cupo(respuesta, redes=("youtube",)):
-    """El limite dicho en la RAIZ de la respuesta (o en un HTTP 429) y no por red.
+    """El limite en una respuesta que se da por error (HTTP 429, o `success: false`
+    en la raiz): dicho en la raiz o en la fila de YouTube.
     -> los resultados como lista de filas, o None si no va de eso."""
-    if not isinstance(respuesta, dict) or respuesta.get("results") or tuple(redes) != ("youtube",):
+    if not isinstance(respuesta, dict):
+        return None
+    filas = respuesta.get("results")
+    if isinstance(filas, dict):
+        filas = [dict(v, platform=k) for k, v in filas.items() if isinstance(v, dict)]
+    if filas:
+        filas = [f for f in filas if isinstance(f, dict)] if isinstance(filas, list) else []
+        return filas if any(_es_cupo_youtube(f) for f in filas) else None
+    if tuple(redes) != ("youtube",):
         return None
     fila = {"platform": "youtube", "success": False}
     fila.update({k: respuesta[k] for k in ("error_code", "error", "error_message", "message", "retry_at")

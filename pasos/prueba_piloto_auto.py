@@ -323,7 +323,11 @@ def probar_envios():
           "si Upload-Post lo sube luego: ni se atasca ni dice que ya salió")
     igual(A.reconciliar(rep, [envio("tiktok", "cancelado"), luego])["accion"], "programar",
           "y «Cambiar fecha» sigue con las demás")
-    ok("salió en YouTube" in A.estado_vivo({"auto": dict(auto, paso="no_publicar")},
+    igual(A.reconciliar(rep, [envio("tiktok", "publicado"), luego])["aviso"], "sigue_en_youtube",
+          "«Cambiar fecha» con TikTok ya fuera: dice que YouTube sigue pendiente")
+    igual(A.sincronizar(dict(auto, hueco="2026-11-30T21:00"), [dict(luego, cuando="2026-11-29T21:00:00")])
+          .get("hueco"), "2026-11-29T21:00", "y la hora que se enseña es la de verdad")
+    ok("ya pasó" in A.estado_vivo({"auto": dict(auto, paso="no_publicar")},
                                            [envio("youtube", "publicado")])["texto"], "si acaba saliendo, se ve")
 
     print("\n  PROGRAMADO A MANO DESDE PUBLICAR (el piloto se pone al día)")

@@ -200,6 +200,27 @@ def prueba_ya():
     igual((envio("v3")["estado"], envio("v3")["subido"]), ("programado", True), "y queda subido hasta su hora")
 
 
+def prueba_ya_con_trabajo():
+    print("\n[4b] subido ya y con número de trabajo: ni se cancela a ciegas ni se deja de mirar")
+    programar("v5", ["youtube"])
+    e = envio("v5")
+    cambiar("v5", "youtube", sube="", estado="programado", job_id=e["job_id"] or "t5")
+    cli, borrados = type(PUB.cliente(RAIZ)), []
+    antes = cli.cancelar, cli.estado
+    cli.cancelar = lambda self, job_id: borrados.append(job_id) or {"ok": True}
+    cli.estado = lambda self, request_id=None, job_id=None: {
+        "estado": "completed", "job_id": "", "mensaje": "",
+        "redes": {"youtube": {"estado": "publicado", "url": "https://youtu.be/x", "error": "", "texto": ""}}}
+    try:
+        PUB.cancelar(RAIZ, "v5", e["id"])
+        ok(False, "tenía que decir que ya está en YouTube")
+    except PUB.ErrorPublicar as fallo:
+        ok("YouTube Studio" in str(fallo), "dice que se borra en YouTube Studio")
+    finally:
+        cli.cancelar, cli.estado = antes
+    igual((borrados, envio("v5")["subido"]), ([], True), "y no lo da por cancelado")
+
+
 def prueba_motivo():
     print("\n[5] el motivo del fallo no se pierde")
     r = PUB.UP.ClienteUploadPost._resultados([{"platform": "youtube", "success": False,
@@ -223,6 +244,19 @@ def prueba_motivo():
     http._pedir = falla
     r = http.estado(job_id="x")["redes"]["youtube"]
     igual((r["estado"], bool(r.get("vuelve"))), ("procesando", True), "también dicho en un HTTP 429")
+    def falla_por_red(*_a, **_k):
+        raise PUB.UP.ErrorUploadPost("límite", 429, {"success": False, "results": {"youtube": dict(
+            cupo, retry_at="2026-12-26T08:20:00Z")}})
+    http._pedir = falla_por_red
+    igual(http.estado(job_id="x")["redes"]["youtube"]["estado"], "procesando", "y con la fila de YouTube dentro")
+    def falla_otra(*_a, **_k):
+        raise PUB.UP.ErrorUploadPost("sin cupo del plan", 429, {"message": "monthly limit"})
+    http._pedir = falla_otra
+    try:
+        http.estado(job_id="x")
+        ok(False, "otro 429 sigue siendo un error")
+    except PUB.UP.ErrorUploadPost:
+        ok(True, "otro 429 sigue siendo un error")
     r = lee([dict(cupo, platform="tiktok")])["tiktok"]
     ok("cupo" not in r["error"], "solo en YouTube")
     igual(lee([{"platform": "youtube", "success": True, "retry_at": "x"}])["youtube"]["estado"], "publicado",
@@ -248,7 +282,7 @@ def prueba_motivo():
 
 
 if __name__ == "__main__":
-    for prueba in (prueba_plan, prueba_envio, prueba_fallo, prueba_ya, prueba_motivo):
+    for prueba in (prueba_plan, prueba_envio, prueba_fallo, prueba_ya, prueba_ya_con_trabajo, prueba_motivo):
         prueba()
     print(f"\n{_cuenta[0]} comprobaciones, {len(_fallos)} fallos")
     sys.exit(1 if _fallos else 0)

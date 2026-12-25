@@ -3834,6 +3834,15 @@ def reintentar(raiz, info, ajustes, eid, en_hilo=True):
     return {"lote": envio["lote"]}
 
 
+def _ya_se_sube(e, ahora=None):
+    """Un envío de `youtube_cupo` que ya tocaba subir (o se subió al momento, sin
+    `sube`): puede estar en YouTube aunque falte mucho para su hora."""
+    if not e.get("a_su_hora"):
+        return False
+    sube = _leer_momento(e["sube"]) if e.get("sube") else None
+    return sube is None or sube <= (ahora or ahora_lima())
+
+
 YA_EN_YOUTUBE = ("ya está subido a YouTube, en privado hasta su hora: cámbialo o bórralo en "
                  "YouTube Studio")
 
@@ -3890,8 +3899,7 @@ def cancelar(raiz, pid, eid):
         if not envio.get("job_id"):
             raise ErrorPublicar("Upload-Post todavía no le ha dado número de trabajo a este "
                                 "envío: espera un momento y vuelve a intentarlo", 409)
-        sube = _leer_momento(envio["sube"]) if envio.get("sube") else None
-        if _su_hora_paso(envio) or (sube and sube <= ahora_lima()):
+        if _su_hora_paso(envio) or _ya_se_sube(envio):
             _comprobar_vencido(raiz, pid, envio)
             datos = _leer_video(raiz, pid)       # alguna red de ese envío pudo salir ya
         hermanos = [e for e in datos["envios"] if e.get("lote") == envio.get("lote")
@@ -4012,7 +4020,7 @@ def _refrescar(raiz, limite, solo=None):
                 # el que se sube antes de su hora se mira desde que se sube: si
                 # falla, se sabe de madrugada y no cuando ya tenía que verse
                 momento = _leer_momento(e.get("sube") or e.get("cuando"))
-                if momento and momento > ahora:
+                if momento and momento > ahora and not _ya_se_sube(e, ahora):
                     continue
             pendientes.setdefault(e["lote"], (pid, e))
     if not pendientes:

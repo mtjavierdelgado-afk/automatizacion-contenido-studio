@@ -818,7 +818,8 @@ def reconciliar(auto, envios):
             return {"paso": "no_publicar", "aviso": "", "accion": ""}
         # reprogramando: todo cancelado o salido -> programar la fecha nueva
         if r["salidos"]:
-            return {"paso": "programado", "aviso": "ya_salio", "accion": ""}
+            return {"paso": "programado", "accion": "",
+                    "aviso": "sigue_en_youtube" if r["en_youtube"] else "ya_salio"}
         return {"paso": None, "aviso": "sigue_en_youtube" if r["en_youtube"] else "",
                 "accion": "programar"}
     if paso == "espera_ok":
@@ -876,7 +877,7 @@ def sincronizar(auto, envios, ahora_=None, orden=None):
     # solo horas FUTURAS: un envío viejo sin refrescar no cuenta
     limite = _sin_zona(ahora_) if ahora_ is not None else None
     horas = sorted(str(e.get("cuando") or "")[:16] for e in vivos
-                   if e.get("estado") == "programado" and de_texto(str(e.get("cuando") or "")[:16])
+                   if (e.get("estado") == "programado" or en_youtube(e)) and de_texto(str(e.get("cuando") or "")[:16])
                    and (limite is None or de_texto(str(e.get("cuando"))[:16]) > limite))
     if horas and horas[0] != (auto or {}).get("hueco"):
         cambios["hueco"] = horas[0]
@@ -947,7 +948,7 @@ def estado_vivo(ficha, envios=()):
         if a.get("devolver_al_retirar"):
             texto += ". " + NO_VUELVE_A_LA_LISTA
     elif paso == "no_publicar" and "youtube" in r["salidos"]:
-        texto += " · ⚠ salió en YouTube: si no lo quieres, bórralo allí"
+        texto += " · ⚠ su hora en YouTube ya pasó: si no lo borraste allí, está publicado"
     return {"clave": clave, "texto": texto, "hueco": hueco, "hueco_texto": bonito(hueco)}
 
 

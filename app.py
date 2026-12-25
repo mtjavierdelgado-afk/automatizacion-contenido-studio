@@ -27347,6 +27347,11 @@ def _auto_seguir(raiz, ficha, ahora_):
     elif aviso == "ya_salio":
         _auto_avisar(raiz, ficha, "publicado", "Ya había salido antes de poder cancelarlo.",
                      clave="ya_salio")
+    elif aviso == "sigue_en_youtube":
+        _auto_avisar(raiz, ficha, "youtube", "Ya había salido en "
+                     + ", ".join(nombre.get(r, r) for r in resumen["salidos"]) + ". "
+                     + AUTO.aviso_en_youtube(resumen["en_youtube"], borrar=False) + ".",
+                     clave="sigue_en_youtube")
     elif aviso == "faltan_redes":
         faltan = ", ".join(nombre.get(r, r) for r in resumen["sin_envio"])
         _auto_avisar(raiz, ficha, "razon", f"Falta publicar en {faltan}: ábrelo para mandarlo.",

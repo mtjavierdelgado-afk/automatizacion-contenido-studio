@@ -27319,10 +27319,10 @@ def _auto_seguir(raiz, ficha, ahora_):
             ficha = _auto_mover(raiz, ficha, ahora_, "la nueva hora pasó mientras se cancelaba")
             if ficha is None:
                 return True
-        _auto_enviar(raiz, ficha, a.get("aprobado_por") or "piloto")
-        if dec["aviso"] == "sigue_en_youtube":
-            _auto_avisar(raiz, PILOTO.leer(raiz, ficha["id"]), "youtube", "Cambié la hora en las demás "
-                         "redes. " + AUTO.aviso_en_youtube(resumen["en_youtube"], borrar=False) + ".",
+        bien, _texto = _auto_enviar(raiz, ficha, a.get("aprobado_por") or "piloto")
+        if bien and dec["aviso"] == "sigue_en_youtube":
+            otras = "Cambié la hora en las demás redes. " if resumen["sin_envio"] else ""
+            _auto_avisar(raiz, PILOTO.leer(raiz, ficha["id"]), "youtube", otras + AUTO.aviso_en_youtube(resumen["en_youtube"], borrar=False) + ".",
                          clave="sigue_en_youtube")
         return True
     if dec["paso"]:
@@ -27353,8 +27353,11 @@ def _auto_seguir(raiz, ficha, ahora_):
                      clave=f"faltan|{faltan}")
     if aviso == "borrar_en_youtube":
         # NO vuelve a la lista de encargos: con la copia en YouTube, saldría dos veces
-        _auto_avisar(raiz, PILOTO.leer(raiz, ficha["id"]), "youtube", "Lo quité de las demás redes. "
-                     + AUTO.aviso_en_youtube(resumen["en_youtube"]) + ".", clave="borrar_en_youtube")
+        _auto_avisar(raiz, PILOTO.leer(raiz, ficha["id"]), "youtube",
+                     ("Ya había salido en " + ", ".join(nombre.get(r, r) for r in resumen["salidos"]) + ". "
+                      if resumen["salidos"] else "")
+                     + AUTO.aviso_en_youtube(resumen["en_youtube"]) + "."
+                     + (f" {AUTO.NO_VUELVE_A_LA_LISTA}." if a.get("devolver_al_retirar") else ""), clave="borrar_en_youtube")
     elif dec["paso"] == "publicado" and aviso != "ya_salio":
         _auto_avisar(raiz, PILOTO.leer(raiz, ficha["id"]), "publicado", clave="publicado")
     elif dec["paso"] == "no_publicar":

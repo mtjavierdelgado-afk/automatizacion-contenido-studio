@@ -3048,7 +3048,7 @@ def _envio_publico_campos(e):
         "id", "red", "estado", "modo", "cuando", "creado", "actualizado", "url",
         "error", "lote", "perfil", "mp4_huella", "nota", "programado_para", "sin_hora",
         "metricas", "enviado", "texto_publicado", "recortado", "tipo", "portada",
-        "subtitulos", "a_su_hora", "sube", "subido")}
+        "subtitulos", "a_su_hora", "sube", "subido", "vuelve")}
 
 
 def redes_visibles(ajustes, datos=None):
@@ -3742,6 +3742,7 @@ def _subir_lote(raiz, info, ajustes, lote, en_hilo=True):
                 e["nota"] = "; ".join([nota_cupo] * bool(nota_cupo) + (r.get("avisos") or []))[:500]
             if (propio or {}).get("vuelve"):
                 e["error"], e["nota"] = "", _nota_vuelve(propio["vuelve"])
+                e["vuelve"] = propio["vuelve"]
             if nombre_sub and e["red"] == "youtube" and e["estado"] != "fallido":
                 e["subtitulos"] = nombre_sub
         _actualizar_lote(raiz, pid, lote, aplicar)
@@ -3833,6 +3834,10 @@ def reintentar(raiz, info, ajustes, eid, en_hilo=True):
     return {"lote": envio["lote"]}
 
 
+YA_EN_YOUTUBE = ("ya está subido a YouTube, en privado hasta su hora: cámbialo o bórralo en "
+                 "YouTube Studio")
+
+
 def _comprobar_vencido(raiz, pid, envio):
     """Antes de cancelar uno cuya hora ya pasó: vuelve solo si Upload-Post dice
     que sigue en cola; si no, ErrorPublicar. Darlo por cancelado cuando ya salió
@@ -3843,6 +3848,8 @@ def _comprobar_vencido(raiz, pid, envio):
     if refrescar(raiz, lote=lote).get("ocupado"):
         raise espera
     ahora_ = next((e for e in _leer_video(raiz, pid)["envios"] if e.get("id") == envio.get("id")), {})
+    if ahora_.get("estado") == "programado" and ahora_.get("subido"):
+        raise ErrorPublicar(YA_EN_YOUTUBE, 409)
     if ahora_.get("estado") != "programado":
         raise ErrorPublicar("su hora ya pasó: el Studio acaba de comprobarlo y ya no está programado; "
                             "mira cómo quedó", 409)
@@ -3879,12 +3886,12 @@ def cancelar(raiz, pid, eid):
     estado = envio.get("estado")
     if estado == "programado":
         if envio.get("subido"):
-            raise ErrorPublicar("ya está subido a YouTube, en privado hasta su hora: cámbialo o "
-                                "bórralo en YouTube Studio", 409)
+            raise ErrorPublicar(YA_EN_YOUTUBE, 409)
         if not envio.get("job_id"):
             raise ErrorPublicar("Upload-Post todavía no le ha dado número de trabajo a este "
                                 "envío: espera un momento y vuelve a intentarlo", 409)
-        if _su_hora_paso(envio):
+        sube = _leer_momento(envio["sube"]) if envio.get("sube") else None
+        if _su_hora_paso(envio) or (sube and sube <= ahora_lima()):
             _comprobar_vencido(raiz, pid, envio)
             datos = _leer_video(raiz, pid)       # alguna red de ese envío pudo salir ya
         hermanos = [e for e in datos["envios"] if e.get("lote") == envio.get("lote")
@@ -4096,6 +4103,7 @@ def _refrescar(raiz, limite, solo=None):
                     x["url"] = propio["url"]
                 if propio.get("vuelve"):
                     x["error"], x["nota"] = "", _nota_vuelve(propio["vuelve"])
+                    x["vuelve"] = propio["vuelve"]
                 elif propio.get("error"):
                     x["error"] = propio["error"]
                 elif nuevo == "publicado":
@@ -4116,6 +4124,8 @@ def _refrescar(raiz, limite, solo=None):
                 x["estado"] = "publicando"
                 x["error"] = ""
             _aun_no_es_su_hora(x, ahora)
+            if x.get("vuelve") and (x.get("subido") or x["estado"] not in ("programado", "publicando")):
+                x["vuelve"] = ""            # ya entró, o ya no va a volver
 
         antes = json.dumps(_leer_video(raiz, pid)["envios"], sort_keys=True)
         _actualizar_lote(raiz, pid, lote, aplicar)

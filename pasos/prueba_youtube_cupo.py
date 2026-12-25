@@ -143,6 +143,16 @@ def prueba_envio():
     igual(json.dumps(PUB._leer_video(RAIZ, "v1"), sort_keys=True), antes, "antes de subirse no se pregunta")
     adelantar(e["lote"])
     cambiar("v1", "youtube", sube="2020-01-01T03:15:00")
+    suyo, borrados = type(cli).cancelar, []
+    type(cli).cancelar = lambda self, job_id: borrados.append(job_id) or {"ok": True}
+    try:
+        PUB.cancelar(RAIZ, "v1", e["id"])
+    except PUB.ErrorPublicar:
+        pass
+    finally:
+        type(cli).cancelar = suyo
+    igual((borrados, envio("v1")["estado"]), ([], "programado"),
+          "si ya tocaba subirlo, «cancelar» pregunta antes y no lo da por cancelado")
     preguntar(e["lote"], 1)
     igual(envio("v1")["estado"], "programado", "mientras se sube, sigue programado")
     preguntar(e["lote"])
@@ -202,6 +212,17 @@ def prueba_motivo():
     ok(r["estado"] == "fallido" and "no es tu canal" in r["error"], "sin cupo: fallido, dicho en español")
     r = lee([dict(cupo, retry_at="2026-12-26T08:20:00Z", status="failed")])["youtube"]
     igual((r["estado"], r["error"]), ("procesando", ""), "si Upload-Post lo sube luego, no es un fallo")
+    for raro in ("rescheduled", "deferred", "error"):
+        r = lee([dict(cupo, retry_at="2026-12-26T08:20:00Z", status=raro)])["youtube"]
+        igual((r["estado"], bool(r.get("vuelve"))), ("procesando", True), f"diga lo que diga el estado ({raro})")
+    igual(lee([dict(cupo, status="rate_limited")])["youtube"]["estado"], "fallido", "y sin hora, fallido")
+    http = PUB.UP.ClienteUploadPost("clave-de-prueba")
+    def falla(*_a, **_k):
+        raise PUB.UP.ErrorUploadPost("límite", 429, {k: v for k, v in dict(
+            cupo, retry_at="2026-12-26T08:20:00Z").items() if k != "platform"})
+    http._pedir = falla
+    r = http.estado(job_id="x")["redes"]["youtube"]
+    igual((r["estado"], bool(r.get("vuelve"))), ("procesando", True), "también dicho en un HTTP 429")
     r = lee([dict(cupo, platform="tiktok")])["tiktok"]
     ok("cupo" not in r["error"], "solo en YouTube")
     igual(lee([{"platform": "youtube", "success": True, "retry_at": "x"}])["youtube"]["estado"], "publicado",
@@ -222,6 +243,7 @@ def prueba_motivo():
         cli.estado = suyo
     e = envio("v4")
     igual((e["estado"], e["error"]), ("publicando", ""), "sigue vivo: el Studio no deja mandarlo otra vez")
+    ok(e["vuelve"], "queda apuntado que vuelve")
     ok("26/12 a las 03:20" in e["nota"] and "dos veces" in e["nota"], f"y dice cuándo lo sube ({e['nota']})")
 
 

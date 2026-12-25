@@ -313,6 +313,18 @@ def probar_envios():
           "«Cambiar fecha»: las demás redes se vuelven a programar (se quedaban sin salir)")
     ok("YouTube Studio" in A.estado_vivo({"auto": dict(auto, paso="no_publicar")}, [yt])["texto"],
        "y se ve también en la pantalla, sin Telegram")
+    r = A.reconciliar(ret, [envio("tiktok", "publicado"), yt])
+    igual((r["paso"], r["aviso"]), ("publicado", "borrar_en_youtube"), "con TikTok ya fuera, también avisa")
+    ok("bórralo" in A.estado_vivo({"auto": dict(auto, paso="publicado")}, [envio("tiktok", "publicado"), yt])["texto"],
+       "y no pone solo «publicado»")
+    luego = dict(envio("youtube", "publicando"), vuelve="2026-11-26T08:20:00Z")
+    r = A.reconciliar(ret, [envio("tiktok", "cancelado"), luego])
+    igual((r["paso"], r["aviso"]), ("no_publicar", "borrar_en_youtube"),
+          "si Upload-Post lo sube luego: ni se atasca ni dice que ya salió")
+    igual(A.reconciliar(rep, [envio("tiktok", "cancelado"), luego])["accion"], "programar",
+          "y «Cambiar fecha» sigue con las demás")
+    ok("salió en YouTube" in A.estado_vivo({"auto": dict(auto, paso="no_publicar")},
+                                           [envio("youtube", "publicado")])["texto"], "si acaba saliendo, se ve")
 
     print("\n  PROGRAMADO A MANO DESDE PUBLICAR (el piloto se pone al día)")
     a = {"paso": "programado", "redes": ["tiktok"], "hueco": "2026-11-24T21:00", "envios_antes": []}

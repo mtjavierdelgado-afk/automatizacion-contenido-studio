@@ -751,8 +751,10 @@ def _de_red(envios, red):
 
 
 def en_youtube(e):
-    """Ya está en YouTube, en privado, y YouTube lo publica solo a su hora."""
-    return e.get("estado") == "programado" and bool(e.get("subido"))
+    """Sale solo y el Studio no lo puede quitar: YouTube ya lo tiene en privado, o
+    no había cupo y Upload-Post lo sube él más tarde (`vuelve`)."""
+    return (e.get("estado") == "programado" and bool(e.get("subido"))) or (
+        e.get("estado") in ("programado", "publicando") and bool(e.get("vuelve")))
 
 
 def resumen_envios(auto, envios):
@@ -765,6 +767,8 @@ def resumen_envios(auto, envios):
         # el más nuevo manda (un reintento de una red fallida es un envío nuevo)
         de_red.sort(key=lambda e: str(e.get("creado") or ""))
         por_red[red] = de_red[-1].get("estado") if de_red else ""
+        if de_red and en_youtube(de_red[-1]):
+            por_red[red] = "programado"         # aún no se ve: no es «ya salió»
     estados = list(por_red.values())
     vivos = ("enviando", "programado", "publicando", "publicado", "comprobar", "a_mano")
     return {
@@ -938,14 +942,26 @@ def estado_vivo(ficha, envios=()):
     texto = ETIQUETAS[clave]
     if clave in ("programado", "espera_ok", "cambiando") and hueco:
         texto += (" para el " if clave == "programado" else " · iría el ") + bonito(hueco)
-    if paso == "no_publicar" and r["en_youtube"]:
+    if paso in ("no_publicar", "publicado") and r["en_youtube"]:
         texto += " · ⚠ " + aviso_en_youtube(r["en_youtube"])
+        if a.get("devolver_al_retirar"):
+            texto += ". " + NO_VUELVE_A_LA_LISTA
+    elif paso == "no_publicar" and "youtube" in r["salidos"]:
+        texto += " · ⚠ salió en YouTube: si no lo quieres, bórralo allí"
     return {"clave": clave, "texto": texto, "hueco": hueco, "hueco_texto": bonito(hueco)}
+
+
+#: con la copia todavía en YouTube, el piloto lo haría (y publicaría) otra vez
+NO_VUELVE_A_LA_LISTA = "El guion no vuelve a la lista, para que no salga dos veces"
 
 
 def aviso_en_youtube(envios, borrar=True):
     """Qué hacer con lo que YouTube ya tiene en privado: aquí no se puede quitar."""
     e = (envios or [{}])[0]
+    if e.get("vuelve") and not e.get("subido"):
+        return ("YouTube no tenía cupo y Upload-Post lo sube solo más tarde: "
+                + ("cancélalo en app.upload-post.com, o bórralo en YouTube Studio cuando aparezca"
+                   if borrar else "saldrá con la hora de antes; cámbiala en app.upload-post.com"))
     texto = (f"YouTube ya lo tiene en privado y lo publica el {bonito(str(e.get('cuando') or '')[:16])}: "
              + ("bórralo en YouTube Studio" if borrar else "cambia la hora en YouTube Studio"))
     return texto + (f" ({e['url']})" if e.get("url") else "")

@@ -301,6 +301,19 @@ def probar_envios():
     igual(A.reconciliar(rep, [envio("tiktok", "comprobar")])["accion"], "refrescar",
           "y con un «comprobar», nunca programa otra vez (saldría dos veces)")
 
+    print("\n  YA SUBIDO A YOUTUBE EN PRIVADO (25-12): aquí no se puede cancelar")
+    yt = dict(envio("youtube", "programado"), subido=True, cuando="2026-11-25T21:00:00")
+    r = A.resumen_envios(ret, [envio("tiktok", "programado"), yt])
+    igual([e["red"] for e in r["cancelables"]], ["tiktok"], "solo se cancela lo que se puede")
+    r = A.reconciliar(ret, [envio("tiktok", "cancelado"), yt])
+    igual((r["paso"], r["aviso"]), ("no_publicar", "borrar_en_youtube"),
+          "«No publicar»: termina y avisa de borrarlo en YouTube (se quedaba «quitándolo» y salía)")
+    r = A.reconciliar(rep, [envio("tiktok", "cancelado"), yt])
+    igual((r["accion"], r["aviso"]), ("programar", "sigue_en_youtube"),
+          "«Cambiar fecha»: las demás redes se vuelven a programar (se quedaban sin salir)")
+    ok("YouTube Studio" in A.estado_vivo({"auto": dict(auto, paso="no_publicar")}, [yt])["texto"],
+       "y se ve también en la pantalla, sin Telegram")
+
     print("\n  PROGRAMADO A MANO DESDE PUBLICAR (el piloto se pone al día)")
     a = {"paso": "programado", "redes": ["tiktok"], "hueco": "2026-11-24T21:00", "envios_antes": []}
     mano = [envio(r, "programado", f"m{r}") for r in ("tiktok", "instagram", "youtube")]
@@ -433,9 +446,11 @@ def probar_con_el_servidor(raiz_padre):
         e = next(x for x in datos["envios"] if x["id"] == eid)
         if e["estado"] == "programado" and hechos_falsos.get("cancelar_espera"):
             raise PUB.ErrorPublicar("Upload-Post todavía no le ha dado número de trabajo", 409)
+        if e.get("subido"):
+            raise PUB.ErrorPublicar("ya está subido a YouTube: bórralo en YouTube Studio", 409)
         lote = e.get("lote")
         for x in datos["envios"]:
-            if x.get("lote") == lote and x["estado"] in ("programado", "espera_ok", "comprobar"):
+            if x.get("lote") == lote and not x.get("subido") and x["estado"] in ("programado", "espera_ok", "comprobar"):
                 x["estado"] = "cancelado"
         PUB._escribir(PUB._ruta_video(base, pid), datos)
         return {}
@@ -445,7 +460,9 @@ def probar_con_el_servidor(raiz_padre):
         for e in datos["envios"]:
             for red, estado in estados:
                 if e["red"] == red:
-                    e["estado"] = estado
+                    # «subido»: programado, y YouTube ya lo tiene en privado
+                    e.update(estado="programado" if estado == "subido" else estado,
+                             subido=estado == "subido")
         PUB._escribir(PUB._ruta_video(base, pid), datos)
 
     def hechos_publicar(raiz, ficha):
@@ -611,6 +628,14 @@ def _escenarios(servidor, base, pet, reloj, llamadas, hechos_falsos, guiones, pi
     vuelta()
     igual(P.leer(base, f2["id"])["auto"]["paso"], "no_publicar",
           "y no resucita en «espera tu OK» (todo cancelado a propósito)")
+
+    print("\n  «NO PUBLICAR» CON EL VÍDEO YA EN YOUTUBE EN PRIVADO")
+    poner_envios(pid2, ("tiktok", "programado"), ("youtube", "subido"))
+    P.cambiar_auto(base, f2["id"], {"paso": "retirando"})
+    vuelta()
+    vuelta()
+    igual(P.leer(base, f2["id"])["auto"]["paso"], "no_publicar", "no se queda esperando para siempre")
+    ok(any("Falta un paso tuyo en YouTube" in t for t in llamadas["telegram"]), "y lo dice")
 
     print("\n  LA RED QUE FALLA")
     poner_envios(pid1, ("youtube", "fallido"))

@@ -27320,6 +27320,10 @@ def _auto_seguir(raiz, ficha, ahora_):
             if ficha is None:
                 return True
         _auto_enviar(raiz, ficha, a.get("aprobado_por") or "piloto")
+        if dec["aviso"] == "sigue_en_youtube":
+            _auto_avisar(raiz, PILOTO.leer(raiz, ficha["id"]), "youtube", "Cambié la hora en las demás "
+                         "redes. " + AUTO.aviso_en_youtube(resumen["en_youtube"], borrar=False) + ".",
+                         clave="sigue_en_youtube")
         return True
     if dec["paso"]:
         f = PILOTO.cambiar_auto(raiz, ficha["id"], {"paso": dec["paso"]}, si_paso=(paso,))
@@ -27347,7 +27351,11 @@ def _auto_seguir(raiz, ficha, ahora_):
         faltan = ", ".join(nombre.get(r, r) for r in resumen["sin_envio"])
         _auto_avisar(raiz, ficha, "razon", f"Falta publicar en {faltan}: ábrelo para mandarlo.",
                      clave=f"faltan|{faltan}")
-    if dec["paso"] == "publicado" and aviso != "ya_salio":
+    if aviso == "borrar_en_youtube":
+        # NO vuelve a la lista de encargos: con la copia en YouTube, saldría dos veces
+        _auto_avisar(raiz, PILOTO.leer(raiz, ficha["id"]), "youtube", "Lo quité de las demás redes. "
+                     + AUTO.aviso_en_youtube(resumen["en_youtube"]) + ".", clave="borrar_en_youtube")
+    elif dec["paso"] == "publicado" and aviso != "ya_salio":
         _auto_avisar(raiz, PILOTO.leer(raiz, ficha["id"]), "publicado", clave="publicado")
     elif dec["paso"] == "no_publicar":
         ficha = PILOTO.leer(raiz, ficha["id"])

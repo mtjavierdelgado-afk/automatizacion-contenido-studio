@@ -3740,6 +3740,8 @@ def _subir_lote(raiz, info, ajustes, lote, en_hilo=True):
                 _aun_no_es_su_hora(e)
             if r.get("avisos") or nota_cupo:
                 e["nota"] = "; ".join([nota_cupo] * bool(nota_cupo) + (r.get("avisos") or []))[:500]
+            if (propio or {}).get("vuelve"):
+                e["error"], e["nota"] = "", _nota_vuelve(propio["vuelve"])
             if nombre_sub and e["red"] == "youtube" and e["estado"] != "fallido":
                 e["subtitulos"] = nombre_sub
         _actualizar_lote(raiz, pid, lote, aplicar)
@@ -3748,6 +3750,19 @@ def _subir_lote(raiz, info, ajustes, lote, en_hilo=True):
         threading.Thread(target=trabajo, name=f"subida-{lote}", daemon=True).start()
     else:
         trabajo()
+
+
+def _nota_vuelve(cuando):
+    """Sin cupo de YouTube y Upload-Post lo sube solo después: que nadie lo mande
+    otra vez, o saldría dos veces."""
+    try:
+        m = dt.datetime.fromisoformat(str(cuando).replace("Z", "+00:00"))
+        m = m if m.tzinfo else m.replace(tzinfo=dt.timezone.utc)
+        hora = m.astimezone(YC.ZoneInfo(ZONA)).strftime(" el %d/%m a las %H:%M (hora de Lima)")
+    except ValueError:
+        hora = " cuando se renueve"
+    return ("sin cupo de YouTube ahora: Upload-Post lo sube solo" + hora
+            + ". No lo mandes otra vez ni lo subas a mano, o saldría dos veces")
 
 
 def _aun_no_es_su_hora(e, ahora=None):
@@ -4079,7 +4094,9 @@ def _refrescar(raiz, limite, solo=None):
                     x["estado"] = nuevo
                 if propio.get("url"):
                     x["url"] = propio["url"]
-                if propio.get("error"):
+                if propio.get("vuelve"):
+                    x["error"], x["nota"] = "", _nota_vuelve(propio["vuelve"])
+                elif propio.get("error"):
                     x["error"] = propio["error"]
                 elif nuevo == "publicado":
                     x["error"] = ""

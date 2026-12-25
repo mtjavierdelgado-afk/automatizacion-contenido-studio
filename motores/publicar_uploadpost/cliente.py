@@ -248,6 +248,22 @@ class _Multipart:
 
 # ---------------------------------------------------------------------- cliente
 
+CUPO_YOUTUBE_AGOTADO = (
+    "hoy YouTube ya no admite más vídeos por Upload-Post: su cupo diario lo comparten todos sus "
+    "clientes (no es tu canal). No se ha publicado ni se reintenta solo: prográmalo para mañana, "
+    "o súbelo tú directamente en YouTube (daily upload limit)")
+
+
+def _es_cupo_youtube(fila):
+    """El limite diario de YouTube que comparten los clientes de Upload-Post."""
+    if str(fila.get("platform") or "") != "youtube":
+        return False
+    if fila.get("error_code"):
+        return str(fila["error_code"]) == "youtube_project_daily_upload_limit"
+    return any("daily upload limit" in str(fila.get(k) or "").lower()
+               for k in ("error", "error_message", "message", "skip_reason"))
+
+
 class ClienteUploadPost:
     """Habla con la API de Upload-Post. Cada metodo es una llamada."""
 
@@ -484,8 +500,16 @@ class ClienteUploadPost:
             url = str(f.get("url") or f.get("post_url") or "")
             if not url.startswith("http"):
                 url = ""
-            error = ""
-            if estado == "fallido":
+            error, vuelve = "", ""
+            if estado in ("fallido", "procesando") and _es_cupo_youtube(f):
+                # EL CUPO DE YOUTUBE (guides/youtube-upload-limit): con `retry_at`
+                # lo sube Upload-Post solo a esa hora y NO hay que mandarlo otra
+                # vez (saldria dos veces); sin el, no se publica
+                vuelve = str(f.get("retry_at") or "").strip()[:40]
+                estado = "procesando" if vuelve else estado
+            if estado == "fallido" and _es_cupo_youtube(f):
+                error = CUPO_YOUTUBE_AGOTADO
+            elif estado == "fallido":
                 error = str(f.get("error") or f.get("error_message") or f.get("message")
                             or f.get("skip_reason") or f.get("error_code")
                             or "la red no lo aceptó")[:400]
@@ -495,6 +519,8 @@ class ClienteUploadPost:
                           if isinstance(f.get(k), str) and f.get(k).strip()), "")
             salida[red] = {"estado": estado, "url": url, "error": error,
                            "texto": str(texto)[:5000]}
+            if vuelve:
+                salida[red]["vuelve"] = vuelve
         return salida
 
     def estado(self, request_id=None, job_id=None):

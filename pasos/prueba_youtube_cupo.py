@@ -195,6 +195,34 @@ def prueba_motivo():
     r = PUB.UP.ClienteUploadPost._resultados([{"platform": "youtube", "success": False,
                                                "error_message": "limit reached"}])
     igual(r["youtube"]["error"], "limit reached", "se lee también de «error_message»")
+    lee = PUB.UP.ClienteUploadPost._resultados
+    cupo = {"platform": "youtube", "success": False, "error_code": "youtube_project_daily_upload_limit",
+            "error_message": "YouTube's daily upload limit has been reached"}
+    r = lee([cupo])["youtube"]
+    ok(r["estado"] == "fallido" and "no es tu canal" in r["error"], "sin cupo: fallido, dicho en español")
+    r = lee([dict(cupo, retry_at="2026-12-26T08:20:00Z", status="failed")])["youtube"]
+    igual((r["estado"], r["error"]), ("procesando", ""), "si Upload-Post lo sube luego, no es un fallo")
+    r = lee([dict(cupo, platform="tiktok")])["tiktok"]
+    ok("cupo" not in r["error"], "solo en YouTube")
+    igual(lee([{"platform": "youtube", "success": True, "retry_at": "x"}])["youtube"]["estado"], "publicado",
+          "lo que salió, salió")
+
+    print("\n[6] Upload-Post lo sube solo más tarde: no se manda dos veces")
+    programar("v4", ["youtube"])
+    e = envio("v4")
+    cambiar("v4", "youtube", sube="2020-01-01T03:15:00", cuando="2026-01-01T17:00:00")
+    cli = type(PUB.cliente(RAIZ))
+    suyo = cli.estado
+    cli.estado = lambda self, request_id=None, job_id=None: {
+        "estado": "failed", "job_id": "", "mensaje": "",
+        "redes": lee([dict(cupo, retry_at="2026-12-26T08:20:00Z")])}
+    try:
+        preguntar(e["lote"], 1)
+    finally:
+        cli.estado = suyo
+    e = envio("v4")
+    igual((e["estado"], e["error"]), ("publicando", ""), "sigue vivo: el Studio no deja mandarlo otra vez")
+    ok("26/12 a las 03:20" in e["nota"] and "dos veces" in e["nota"], f"y dice cuándo lo sube ({e['nota']})")
 
 
 if __name__ == "__main__":

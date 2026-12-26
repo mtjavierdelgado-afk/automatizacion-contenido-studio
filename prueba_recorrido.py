@@ -7593,6 +7593,10 @@ def publicar_arreglos_del_20_10(navegador, datos):
         lotes = {e["lote"] for e in programados}
         for e in programados:
             e["cuando"] = hace
+            # la de YouTube se sube antes de su hora: si aún no son las 3:15, esa
+            # hora está por llegar y también hay que llevarla atrás
+            if e.get("sube"):
+                e["sube"] = hace
         # y uno que Upload-Post no conoce: debería haber salido y nadie lo sabe
         guardada["envios"].append({"id": "fantasma2010", "red": "facebook", "lote": "fa20fa20fa20fa20",
                                    "estado": "programado", "modo": "programado", "job_id": "no_existe",

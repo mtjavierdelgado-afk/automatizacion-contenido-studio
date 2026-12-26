@@ -3770,7 +3770,9 @@ const DURACION_SLIDER_MIN_S = 30;
    tan tranquila. */
 ;
 const VELOCIDADES = ['slowest', 'slow', 'normal', 'fast', 'fastest'];
-const EMOCIONES = ['anger', 'curiosity', 'positivity', 'sadness', 'surprise'];
+/* Las que se eligen a mano: la muestra que aprobó el dueño (`p4_voz`, 23-12-2026). */
+const VELOCIDADES_A_MANO = [{ valor: 'energica', nombre: 'enérgica (rápida y pareja)' }];
+const EMOCIONES = ['anger', 'curiosity', 'positivity', 'sadness', 'surprise', 'determination'];
 ;
 
 async function regrabarSeccion(sid, peticion) {
@@ -20232,7 +20234,7 @@ function mandosDeVozLight(ficha, voz) {
   caja.appendChild(avanzadas);
 
   dentro.appendChild(campoSelect('Velocidad', voz.velocidad || 'normal',
-    VELOCIDADES.map(v => ({ valor: v, nombre: v })),
+    VELOCIDADES.map(v => ({ valor: v, nombre: v })).concat(VELOCIDADES_A_MANO),
     valor => guardar({ velocidad: valor })));
 
   /* Las emociones son de CERO a DOS, y el orden importa: el modelo de voz

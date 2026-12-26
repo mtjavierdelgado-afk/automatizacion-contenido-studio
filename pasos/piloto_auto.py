@@ -750,6 +750,26 @@ def _de_red(envios, red):
     return [e for e in envios if e.get("red") == red]
 
 
+def en_youtube(e):
+    """Sale solo y el Studio no lo puede quitar: YouTube ya lo tiene en privado, o
+    no había cupo y Upload-Post lo sube él más tarde (`vuelve`)."""
+    return (e.get("estado") == "programado" and bool(e.get("subido"))) or (
+        e.get("estado") in ("programado", "publicando") and bool(e.get("vuelve")))
+
+
+def hora_de_salida(e):
+    """«AAAA-MM-DDTHH:MM» de Lima en que se verá: la suya, o la de la subida que
+    Upload-Post dejó para después del cupo (`vuelve`, en UTC) si es más tarde."""
+    suya = str(e.get("cuando") or "")[:16]
+    try:
+        m = dt.datetime.fromisoformat(str(e.get("vuelve") or "").replace("Z", "+00:00"))
+    except ValueError:
+        return suya
+    m = m if m.tzinfo else m.replace(tzinfo=dt.timezone.utc)
+    lima = m.astimezone(dt.timezone(dt.timedelta(hours=-5))).strftime("%Y-%m-%dT%H:%M")
+    return max(suya, lima)
+
+
 def resumen_envios(auto, envios):
     """Cómo están las redes del vídeo en Upload-Post. -> dict"""
     propios = envios_del_intento(auto, envios)
@@ -760,6 +780,8 @@ def resumen_envios(auto, envios):
         # el más nuevo manda (un reintento de una red fallida es un envío nuevo)
         de_red.sort(key=lambda e: str(e.get("creado") or ""))
         por_red[red] = de_red[-1].get("estado") if de_red else ""
+        if de_red and en_youtube(de_red[-1]):
+            por_red[red] = "programado"         # aún no se ve: no es «ya salió»
     estados = list(por_red.values())
     vivos = ("enviando", "programado", "publicando", "publicado", "comprobar", "a_mano")
     return {
@@ -772,7 +794,11 @@ def resumen_envios(auto, envios):
         "sin_envio": [r for r, e in por_red.items() if e in ("", "cancelado")],
         "vivas": [r for r, e in por_red.items() if e in vivos],
         "alguno": bool(propios),
-        "cancelables": [e for e in propios if e.get("estado") in ("programado", "espera_ok")],
+        "cancelables": [e for e in propios if e.get("estado") in ("programado", "espera_ok")
+                        and not en_youtube(e)],
+        # YA SUBIDOS A YOUTUBE EN PRIVADO, esperando su hora (youtube_cupo): solo
+        # se quitan en YouTube Studio. Esperar a cancelarlos no acababa nunca
+        "en_youtube": [e for e in propios if en_youtube(e)],
         "esperar": [e for e in propios if e.get("estado") == "enviando"],
         "envios_comprobar": [e for e in propios if e.get("estado") == "comprobar"],
         "salidos": [r for r, e in por_red.items() if e in ("publicado", "publicando", "a_mano")],
@@ -796,14 +822,19 @@ def reconciliar(auto, envios):
         if r["cancelables"]:
             return {"paso": None, "aviso": "", "accion": "cancelar"}
         if paso == "retirando":
+            if r["en_youtube"]:
+                return {"paso": "publicado" if r["salidos"] else "no_publicar",
+                        "aviso": "borrar_en_youtube", "accion": ""}
             if r["salidos"]:
                 # algo ya salió: se dice, y queda como publicado (lo que salió, salió)
                 return {"paso": "publicado", "aviso": "ya_salio", "accion": ""}
             return {"paso": "no_publicar", "aviso": "", "accion": ""}
         # reprogramando: todo cancelado o salido -> programar la fecha nueva
         if r["salidos"]:
-            return {"paso": "programado", "aviso": "ya_salio", "accion": ""}
-        return {"paso": None, "aviso": "", "accion": "programar"}
+            return {"paso": "programado", "accion": "",
+                    "aviso": "sigue_en_youtube" if r["en_youtube"] else "ya_salio"}
+        return {"paso": None, "aviso": "sigue_en_youtube" if r["en_youtube"] else "",
+                "accion": "programar"}
     if paso == "espera_ok":
         if r["todas_publicadas"]:
             return {"paso": "publicado", "aviso": "", "accion": ""}
@@ -858,9 +889,9 @@ def sincronizar(auto, envios, ahora_=None, orden=None):
         cambios["redes"] = redes
     # solo horas FUTURAS: un envío viejo sin refrescar no cuenta
     limite = _sin_zona(ahora_) if ahora_ is not None else None
-    horas = sorted(str(e.get("cuando") or "")[:16] for e in vivos
-                   if e.get("estado") == "programado" and de_texto(str(e.get("cuando") or "")[:16])
-                   and (limite is None or de_texto(str(e.get("cuando"))[:16]) > limite))
+    horas = sorted(hora_de_salida(e) for e in vivos
+                   if (e.get("estado") == "programado" or en_youtube(e)) and de_texto(hora_de_salida(e))
+                   and (limite is None or de_texto(hora_de_salida(e)) > limite))
     if horas and horas[0] != (auto or {}).get("hueco"):
         cambios["hueco"] = horas[0]
         cambios["hueco_fijado"] = True
@@ -925,7 +956,29 @@ def estado_vivo(ficha, envios=()):
     texto = ETIQUETAS[clave]
     if clave in ("programado", "espera_ok", "cambiando") and hueco:
         texto += (" para el " if clave == "programado" else " · iría el ") + bonito(hueco)
+    if paso in ("no_publicar", "publicado") and r["en_youtube"]:
+        texto += " · ⚠ " + aviso_en_youtube(r["en_youtube"])
+        if a.get("devolver_al_retirar"):
+            texto += ". " + NO_VUELVE_A_LA_LISTA
+    elif paso == "no_publicar" and "youtube" in r["salidos"]:
+        texto += " · ⚠ su hora en YouTube ya pasó: si no lo borraste allí, está publicado"
     return {"clave": clave, "texto": texto, "hueco": hueco, "hueco_texto": bonito(hueco)}
+
+
+#: con la copia todavía en YouTube, el piloto lo haría (y publicaría) otra vez
+NO_VUELVE_A_LA_LISTA = "El guion no vuelve a la lista, para que no salga dos veces"
+
+
+def aviso_en_youtube(envios, borrar=True):
+    """Qué hacer con lo que YouTube ya tiene en privado: aquí no se puede quitar."""
+    e = (envios or [{}])[0]
+    if e.get("vuelve") and not e.get("subido"):
+        return ("YouTube no tenía cupo y Upload-Post lo sube solo más tarde: "
+                + ("cancélalo en app.upload-post.com, o bórralo en YouTube Studio cuando aparezca"
+                   if borrar else f"saldrá el {bonito(hora_de_salida(e))}; cámbiala en app.upload-post.com"))
+    texto = (f"YouTube ya lo tiene en privado y lo publica el {bonito(str(e.get('cuando') or '')[:16])}: "
+             + ("bórralo en YouTube Studio" if borrar else "cambia la hora en YouTube Studio"))
+    return texto + (f" ({e['url']})" if e.get("url") else "")
 
 
 def huella(valor):
@@ -947,6 +1000,7 @@ def texto_aviso(tipo, titulo, proyecto, enlace, extra=""):
         "movido": "🔁 Nueva hora",
         "fallo": "⚠ Falló una subida",
         "comprobar": "⚠ No sé si salió",
+        "youtube": "⚠ Falta un paso tuyo en YouTube",
         "detenido": "⚠ El piloto se detuvo",
         "guiones": "📝 Se acaban los guiones",
         "freno": "⏸ El piloto automático espera",

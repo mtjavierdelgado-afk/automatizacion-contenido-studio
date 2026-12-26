@@ -220,12 +220,42 @@ def prueba_tope_del_piloto():
             setattr(servidor, nombre, real)
 
 
+def prueba_lineas_de_la_parrilla():
+    """D17 y D18 (23-12-2026): 5 líneas «Visual:», 30 s, y se cotizaban 15 imágenes."""
+    print("\n[5] Sin guion aún, se cuentan las líneas «Visual:» de la Parrilla")
+    p6 = servidor.PASOS_MODULOS.p6_assets
+    escenas = [{"voz": f"Frase {i}.", "visual": [f"Plano {i}"]} for i in range(5)]
+    params = {"imagenes": "guion", "min_s": 1.5, "max_s": 5,
+              "guion_visual": {"origen": "parrilla", "planos": [], "aprobado": False, "visuales": escenas}}
+    bloques = []
+    dobles = {(servidor, "_bloques_del_guion"): lambda _c: bloques,
+              (servidor, "_planos_cortando_la_voz"): lambda _c: None,
+              (servidor.PASOS_MODULOS.comun, "leer_salida"): lambda *_a, **_k: {"duracion_objetivo_s": 30},
+              (p6, "plan_actual"): lambda *_a, **_k: None}
+    guardado = {k: getattr(*k) for k in dobles}
+    for (donde, nombre), doble in dobles.items():
+        setattr(donde, nombre, doble)
+    try:
+        hay = servidor._planos_previstos(_Ctx(params))
+        ok(hay["con_imagen"] == 5, f"5 líneas son 5 imágenes, no las 15 de la duración ({hay})")
+        voz = servidor._planos_previstos(_Ctx(dict(params, imagenes="voz")))
+        ok(voz["con_imagen"] == 15, f"si las imágenes siguen la voz, la cuenta de siempre ({voz['con_imagen']})")
+        claude = dict(params, guion_visual=dict(params["guion_visual"], origen="claude"))
+        ok(servidor._planos_previstos(_Ctx(claude))["con_imagen"] == 15, "sin líneas de la Parrilla, también")
+        bloques.append({"id": "B01", "texto": "Otra cosa que no casa."})
+        ok(servidor._lineas_de_la_parrilla(_Ctx(params)) == 0, "con el guion escrito ya no se adelanta nada")
+    finally:
+        for (donde, nombre), real in guardado.items():
+            setattr(donde, nombre, real)
+
+
 def main():
     prueba_precio()
     prueba_adjuntas()
     prueba_corte_de_prueba()
     prueba_cotizador()
     prueba_tope_del_piloto()
+    prueba_lineas_de_la_parrilla()
     print()
     if _fallos:
         print(f"FALLAN {len(_fallos)} de {_cuenta[0]} comprobaciones: " + "; ".join(_fallos))

@@ -2501,6 +2501,14 @@ def _validar_params(paso_id, nuevos, ctx=None):
         valor = nuevos[clave]
         if valor in (None, ""):
             continue
+        # EL `modelo` DE LA VOZ ES DE CARTESIA, no de Claude (24-12-2026): con un
+        # estilo en sonic-3.6, guardar la voz de un video daba 400.
+        if clave == "modelo" and paso_id == "voz":
+            modelos = PASOS_MODULOS.p4_voz.MODELOS if PASOS_MODULOS is not None else ()
+            if modelos and valor not in modelos and valor != guardados.get("modelo"):
+                raise ErrorApi(400, f"modelo de voz desconocido: {valor!r}. "
+                                    f"Usa uno de {', '.join(modelos)}")
+            continue
         try:
             if es_modelo:
                 CLI_CLAUDE.normalizar_modelo(valor)
@@ -20353,6 +20361,15 @@ def _planos_previstos(ctx):
             lineas, [b["id"] for b in _bloques_del_guion(ctx)]):
         return {"total": len(lineas), "con_imagen": len(lineas),
                 "origen": "el guion visual aprobado"}
+    # SIN GUION AUN, LAS LINEAS «VISUAL:» DE LA PARRILLA (23-12-2026): no hay
+    # bloques con que casarlas y se contaba por la duracion. D17 y D18 traian 5
+    # lineas, se cotizaron 15 imagenes (1,29 y 1,37 $) y el piloto se paro en su
+    # tope de 1,20 $. Con el guion escrito el piloto lo vuelve a mirar antes de
+    # dibujar (`_piloto_tope_antes_de_dibujar`), con los planos de verdad.
+    previas = _lineas_de_la_parrilla(ctx)
+    if previas:
+        return {"total": previas, "con_imagen": previas,
+                "origen": "las líneas «Visual:» del guion de la Parrilla"}
     plan = PASOS_MODULOS.p6_assets.plan_actual(ctx.proyecto, "assets", estado=ctx.estado) or {}
     escenas = plan.get("escenas") or []
     if escenas:
@@ -20380,6 +20397,24 @@ def _planos_previstos(ctx):
     total = max(1, int(round(segundos / media))) if segundos else 0
     return {"total": total, "con_imagen": total,
             "origen": "estimado por la duración y el ritmo"}
+
+
+def _lineas_de_la_parrilla(ctx):
+    """Cuantas lineas «Visual:» trajo la Parrilla, SOLO mientras no hay guion con
+    que casarlas y sin un guion visual guardado. -> int (0: que se cuente como siempre)"""
+    try:
+        if _bloques_del_guion(ctx):
+            return 0
+        gv = _guion_visual()
+        params = ctx.estado.params("assets") or {}
+        if gv.modo_de(params) != "guion":
+            return 0
+        guardado = gv.normalizar(params.get("guion_visual"))
+        if guardado.get("planos") or guardado.get("origen") != "parrilla":
+            return 0
+        return sum(len(e.get("visual") or []) for e in guardado.get("visuales") or [])
+    except Exception:                                       # noqa: BLE001
+        return 0
 
 
 #: Cortes de prueba ya hechos, por video: la clave cambia si cambia la toma de
@@ -21812,7 +21847,14 @@ def _montaje_al_crear(ctx, datos, pedido):
         assets = ctx.estado.params("assets") or {}
         ritmo = light.ritmo_para_video_nuevo(segundos, assets.get("max_s"))
         if ritmo:
+            voz = ctx.estado.params("voz") or {}
             for paso, valores in light.params_de_ritmo(ritmo).items():
+                # LA VOZ «ENERGICA» TRAE SU PROPIO AIRE (voz-sofia-rapida): el del
+                # ritmo rapido (0,7 s) le doblaria las pausas a su estilo
+                if (paso == "voz" and voz.get("velocidad") == "energica"
+                        and voz.get("hueco_minimo") is not None):
+                    valores = {"hueco_minimo": min(float(voz["hueco_minimo"]),
+                                                   float(valores["hueco_minimo"]))}
                 ctx.estado.actualizar_params(paso, valores)
             ctx.proyecto.config[CONFIG_RITMO_DEL_VIDEO] = ritmo
             ctx.proyecto.guardar_config()
@@ -27277,7 +27319,11 @@ def _auto_seguir(raiz, ficha, ahora_):
             ficha = _auto_mover(raiz, ficha, ahora_, "la nueva hora pasó mientras se cancelaba")
             if ficha is None:
                 return True
-        _auto_enviar(raiz, ficha, a.get("aprobado_por") or "piloto")
+        bien, _texto = _auto_enviar(raiz, ficha, a.get("aprobado_por") or "piloto")
+        if bien and dec["aviso"] == "sigue_en_youtube":
+            otras = "Cambié la hora en las demás redes. " if resumen["sin_envio"] else ""
+            _auto_avisar(raiz, PILOTO.leer(raiz, ficha["id"]), "youtube", otras + AUTO.aviso_en_youtube(resumen["en_youtube"], borrar=False) + ".",
+                         clave="sigue_en_youtube")
         return True
     if dec["paso"]:
         f = PILOTO.cambiar_auto(raiz, ficha["id"], {"paso": dec["paso"]}, si_paso=(paso,))
@@ -27301,11 +27347,23 @@ def _auto_seguir(raiz, ficha, ahora_):
     elif aviso == "ya_salio":
         _auto_avisar(raiz, ficha, "publicado", "Ya había salido antes de poder cancelarlo.",
                      clave="ya_salio")
+    elif aviso == "sigue_en_youtube":
+        _auto_avisar(raiz, ficha, "youtube", "Ya había salido en "
+                     + ", ".join(nombre.get(r, r) for r in resumen["salidos"]) + ". "
+                     + AUTO.aviso_en_youtube(resumen["en_youtube"], borrar=False) + ".",
+                     clave="sigue_en_youtube")
     elif aviso == "faltan_redes":
         faltan = ", ".join(nombre.get(r, r) for r in resumen["sin_envio"])
         _auto_avisar(raiz, ficha, "razon", f"Falta publicar en {faltan}: ábrelo para mandarlo.",
                      clave=f"faltan|{faltan}")
-    if dec["paso"] == "publicado" and aviso != "ya_salio":
+    if aviso == "borrar_en_youtube":
+        # NO vuelve a la lista de encargos: con la copia en YouTube, saldría dos veces
+        _auto_avisar(raiz, PILOTO.leer(raiz, ficha["id"]), "youtube",
+                     ("Ya había salido en " + ", ".join(nombre.get(r, r) for r in resumen["salidos"]) + ". "
+                      if resumen["salidos"] else "")
+                     + AUTO.aviso_en_youtube(resumen["en_youtube"]) + "."
+                     + (f" {AUTO.NO_VUELVE_A_LA_LISTA}." if a.get("devolver_al_retirar") else ""), clave="borrar_en_youtube")
+    elif dec["paso"] == "publicado" and aviso != "ya_salio":
         _auto_avisar(raiz, PILOTO.leer(raiz, ficha["id"]), "publicado", clave="publicado")
     elif dec["paso"] == "no_publicar":
         ficha = PILOTO.leer(raiz, ficha["id"])

@@ -86,6 +86,7 @@ import publicar_seo as SEO                                     # noqa: E402
 import seo_real as SR                                          # noqa: E402
 import seo_canal as SC                                         # noqa: E402
 import publicar_redes as RD                                    # noqa: E402
+import youtube_cupo as YC                                      # noqa: E402
 from nucleo.proyecto import escribir_json, leer_json  # noqa: E402
 
 ZONA = "America/Lima"
@@ -3047,7 +3048,7 @@ def _envio_publico_campos(e):
         "id", "red", "estado", "modo", "cuando", "creado", "actualizado", "url",
         "error", "lote", "perfil", "mp4_huella", "nota", "programado_para", "sin_hora",
         "metricas", "enviado", "texto_publicado", "recortado", "tipo", "portada",
-        "subtitulos")}
+        "subtitulos", "a_su_hora", "sube", "subido", "vuelve")}
 
 
 def redes_visibles(ajustes, datos=None):
@@ -3356,11 +3357,14 @@ def enviar(raiz, info, ajustes, cuerpo, en_hilo=True):
         if any(r in TITULO_MANDA for r in redes) and \
                 any(r not in TITULO_MANDA and r != "google_business" for r in redes):
             lote_titulo = uuid.uuid4().hex[:20]
+        # YOUTUBE PROGRAMADO, EN LA SUYA: se sube a otra hora que las demás
+        # (youtube_cupo), y en una misma subida la hora es de todas
+        lote_yt = uuid.uuid4().hex[:20] if cuando and len(redes) > 1 else lote_titulo
         nuevos = []
         for red in redes:
             nuevos.append({
                 "id": uuid.uuid4().hex[:12], "red": red, "perfil": perfil,
-                "lote": (lote_gbp if red == "google_business"
+                "lote": (lote_gbp if red == "google_business" else lote_yt if red == "youtube"
                          else lote_titulo if red in TITULO_MANDA else lote),
                 "estado": "espera_ok" if modo == "pendiente" else "enviando",
                 "modo": "ahora" if modo == "ahora" else "programado",
@@ -3664,6 +3668,19 @@ def _subir_lote(raiz, info, ajustes, lote, en_hilo=True):
         # QUÉ PORTADA SE MANDÓ (portadas-2): «» = ninguna, la puso la red
         portada=portada_mandada(e["red"], extra, ficheros)))
     cuando = envios[0]["cuando"] if envios[0].get("modo") == "programado" else None
+    # YOUTUBE, CON EL CUPO RECIÉN RENOVADO: `cuando` sigue siendo la hora a la que
+    # sale; `sube`, la hora a la que se manda a YouTube (vacía = ya)
+    cupo = YC.plan(_leer_momento(cuando), ahora_lima(), ZONA, campos.get("privacyStatus")) \
+        if cuando and redes == ["youtube"] else None
+    nota_cupo = ""
+    if cupo:
+        cuando = cupo["sube"]
+        campos["youtube_publish_at"] = cupo["publish_at"]
+        nota_cupo = YC.NOTA
+        if campos.pop("youtube_first_comment", None):
+            nota_cupo += "; " + YC.NOTA_SIN_COMENTARIO
+    _actualizar_lote(raiz, pid, lote, lambda e: e.update(
+        a_su_hora=bool(cupo), sube=(cupo or {}).get("sube") or "", subido=False))
     perfil = envios[0].get("perfil") or ajustes.get("perfil")
     # EL NOMBRE DEL FICHERO lleva la palabra clave; el MP4 del proyecto no cambia
     nombre_subido = SEO.nombre_fichero(SEO.palabra_del_video(datos, ajustes, info),
@@ -3719,8 +3736,13 @@ def _subir_lote(raiz, info, ajustes, lote, en_hilo=True):
             else:
                 e["estado"] = "programado" if r.get("modo") == "programado" else "publicando"
                 e["error"] = ""
-            if r.get("avisos"):
-                e["nota"] = "; ".join(r["avisos"])[:500]
+            if cupo:
+                _aun_no_es_su_hora(e)
+            if r.get("avisos") or nota_cupo:
+                e["nota"] = "; ".join([nota_cupo] * bool(nota_cupo) + (r.get("avisos") or []))[:500]
+            if (propio or {}).get("vuelve"):
+                e["error"], e["nota"] = "", _nota_vuelve(propio["vuelve"])
+                e["vuelve"] = propio["vuelve"]
             if nombre_sub and e["red"] == "youtube" and e["estado"] != "fallido":
                 e["subtitulos"] = nombre_sub
         _actualizar_lote(raiz, pid, lote, aplicar)
@@ -3729,6 +3751,31 @@ def _subir_lote(raiz, info, ajustes, lote, en_hilo=True):
         threading.Thread(target=trabajo, name=f"subida-{lote}", daemon=True).start()
     else:
         trabajo()
+
+
+def _nota_vuelve(cuando):
+    """Sin cupo de YouTube y Upload-Post lo sube solo después: que nadie lo mande
+    otra vez, o saldría dos veces."""
+    try:
+        m = dt.datetime.fromisoformat(str(cuando).replace("Z", "+00:00"))
+        m = m if m.tzinfo else m.replace(tzinfo=dt.timezone.utc)
+        hora = m.astimezone(YC.ZoneInfo(ZONA)).strftime(" el %d/%m a las %H:%M (hora de Lima)")
+    except ValueError:
+        hora = " cuando se renueve"
+    return ("sin cupo de YouTube ahora: Upload-Post lo sube solo" + hora
+            + ". No lo mandes otra vez ni lo subas a mano, o saldría dos veces")
+
+
+def _aun_no_es_su_hora(e, ahora=None):
+    """Un envío de `youtube_cupo` que Upload-Post ya subió está en YouTube en
+    PRIVADO hasta su hora: sigue «programado» (con su enlace), no «publicado»."""
+    if not e.get("a_su_hora") or e.get("estado") not in ("publicado", "publicando"):
+        return
+    momento = _leer_momento(e.get("cuando"))
+    if momento and momento > (ahora or ahora_lima()):
+        if e["estado"] == "publicado":
+            e["subido"] = True
+        e["estado"] = "programado"
 
 
 def _redes_resueltas(envios, lote):
@@ -3787,6 +3834,19 @@ def reintentar(raiz, info, ajustes, eid, en_hilo=True):
     return {"lote": envio["lote"]}
 
 
+def _ya_se_sube(e, ahora=None):
+    """Un envío de `youtube_cupo` que ya tocaba subir (o se subió al momento, sin
+    `sube`): puede estar en YouTube aunque falte mucho para su hora."""
+    if not e.get("a_su_hora"):
+        return False
+    sube = _leer_momento(e["sube"]) if e.get("sube") else None
+    return sube is None or sube <= (ahora or ahora_lima())
+
+
+YA_EN_YOUTUBE = ("ya está subido a YouTube, en privado hasta su hora: cámbialo o bórralo en "
+                 "YouTube Studio")
+
+
 def _comprobar_vencido(raiz, pid, envio):
     """Antes de cancelar uno cuya hora ya pasó: vuelve solo si Upload-Post dice
     que sigue en cola; si no, ErrorPublicar. Darlo por cancelado cuando ya salió
@@ -3797,6 +3857,8 @@ def _comprobar_vencido(raiz, pid, envio):
     if refrescar(raiz, lote=lote).get("ocupado"):
         raise espera
     ahora_ = next((e for e in _leer_video(raiz, pid)["envios"] if e.get("id") == envio.get("id")), {})
+    if ahora_.get("estado") == "programado" and ahora_.get("subido"):
+        raise ErrorPublicar(YA_EN_YOUTUBE, 409)
     if ahora_.get("estado") != "programado":
         raise ErrorPublicar("su hora ya pasó: el Studio acaba de comprobarlo y ya no está programado; "
                             "mira cómo quedó", 409)
@@ -3832,10 +3894,12 @@ def cancelar(raiz, pid, eid):
         raise ErrorPublicar("ese envío no existe", 404)
     estado = envio.get("estado")
     if estado == "programado":
+        if envio.get("subido"):
+            raise ErrorPublicar(YA_EN_YOUTUBE, 409)
         if not envio.get("job_id"):
             raise ErrorPublicar("Upload-Post todavía no le ha dado número de trabajo a este "
                                 "envío: espera un momento y vuelve a intentarlo", 409)
-        if _su_hora_paso(envio):
+        if _su_hora_paso(envio) or _ya_se_sube(envio):
             _comprobar_vencido(raiz, pid, envio)
             datos = _leer_video(raiz, pid)       # alguna red de ese envío pudo salir ya
         hermanos = [e for e in datos["envios"] if e.get("lote") == envio.get("lote")
@@ -3944,9 +4008,19 @@ def _refrescar(raiz, limite, solo=None):
                         estado="comprobar", error="la subida se cortó a medias (el "
                         "servicio se reinició): no se reenvía sola; mira en Upload-Post"))
                 continue
+            if e.get("subido"):
+                # ya está en YouTube con su hora puesta: lo publica YouTube y a
+                # Upload-Post no le queda nada que contar
+                if estado == "programado" and not _su_hora_paso(e):
+                    continue
+                _actualizar_lote(raiz, pid, e["lote"], lambda x: x.update(
+                    estado="publicado", error="") if x.get("subido") else None)
+                continue
             if estado == "programado" and e.get("job_id"):
-                momento = _leer_momento(e.get("cuando"))
-                if momento and momento > ahora:
+                # el que se sube antes de su hora se mira desde que se sube: si
+                # falla, se sabe de madrugada y no cuando ya tenía que verse
+                momento = _leer_momento(e.get("sube") or e.get("cuando"))
+                if momento and momento > ahora and not _ya_se_sube(e, ahora):
                     continue
             pendientes.setdefault(e["lote"], (pid, e))
     if not pendientes:
@@ -4035,7 +4109,10 @@ def _refrescar(raiz, limite, solo=None):
                     x["estado"] = nuevo
                 if propio.get("url"):
                     x["url"] = propio["url"]
-                if propio.get("error"):
+                if propio.get("vuelve"):
+                    x["error"], x["nota"] = "", _nota_vuelve(propio["vuelve"])
+                    x["vuelve"] = propio["vuelve"]
+                elif propio.get("error"):
                     x["error"] = propio["error"]
                 elif nuevo == "publicado":
                     x["error"] = ""
@@ -4054,6 +4131,9 @@ def _refrescar(raiz, limite, solo=None):
             elif general in ("processing", "in_progress") and x["estado"] == "comprobar":
                 x["estado"] = "publicando"
                 x["error"] = ""
+            _aun_no_es_su_hora(x, ahora)
+            if x.get("vuelve") and (x.get("subido") or x["estado"] not in ("programado", "publicando")):
+                x["vuelve"] = ""            # ya entró, o ya no va a volver
 
         antes = json.dumps(_leer_video(raiz, pid)["envios"], sort_keys=True)
         _actualizar_lote(raiz, pid, lote, aplicar)

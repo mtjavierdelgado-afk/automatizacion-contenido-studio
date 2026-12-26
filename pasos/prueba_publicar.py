@@ -728,8 +728,14 @@ def prueba_studio():
         igual(f["envios"][0]["cuando"], manana.strftime("%Y-%m-%dT%H:%M:00"), "a su hora de Lima")
         with open(simulador, encoding="utf-8") as fh:
             ultima = json.load(fh)["subidas"][-1]
-        igual((ultima["cuando"], ultima["zona"]), (manana.strftime("%Y-%m-%dT%H:%M:00"), "America/Lima"),
-              "y así se le pide a Upload-Post")
+        # se SUBE de madrugada, con el cupo de YouTube recién renovado, y YouTube
+        # lo hace público a su hora (youtube_cupo; Lima va 5 h por detrás de UTC)
+        ok(ultima["zona"] == "America/Lima" and ultima["cuando"] in (
+            manana.strftime("%Y-%m-%dT03:15:00"), manana.strftime("%Y-%m-%dT02:15:00")),
+           "y a Upload-Post se le pide subirlo esa madrugada")
+        igual(ultima["campos"].get("youtube_publish_at"),
+              (manana + dt.timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:00Z"),
+              "para que YouTube lo publique a las 19:00")
         c = s.get(base + "/api/publicar/cola", params={"desde": P.ahora_lima().strftime("%Y-%m-%d")}).json()
         ok(any(e["pid"] == "largo" and e["estado"] == "programado" for e in c["envios"]),
            "la cola de la semana lo enseña")

@@ -47,8 +47,8 @@ Params del paso
 ---------------
     preset          id de presets_voz; rellena lo que no se fije a mano
     voz_id          id de voz de Cartesia (por defecto, la del preset)
-    modelo          sonic-3.5 | sonic-3 | sonic-turbo | sonic-2
-    velocidad       slowest..fastest o un numero -1.0 .. 1.0
+    modelo          sonic-3.6 | sonic-3.5 | sonic-3 | sonic-turbo | sonic-2
+    velocidad       slowest..fastest, energica o un numero -1.0 .. 1.0
     emociones       ["curiosity:high", "sadness:low", ...]
     idioma          es | en | ...
     hueco_minimo    segundos de silencio minimo entre bloques
@@ -77,9 +77,10 @@ import requests
 
 try:
     from . import (cadencia, cli_claude, comun, estadisticas, estructura_guion,
-                   marcas_tts, presets_voz, pronunciacion)
+                   marcas_tts, presets_voz, pronunciacion, ritmo_voz)
 except ImportError:  # ejecutado con la carpeta pasos directamente en sys.path
     import pronunciacion
+    import ritmo_voz
     import cli_claude
     import estructura_guion
     import comun
@@ -99,7 +100,13 @@ API_VOCES = "https://api.cartesia.ai/voices/"
 EMOCIONES = ("anger", "curiosity", "positivity", "sadness", "surprise")
 NIVELES = ("lowest", "low", "high", "highest")
 VELOCIDADES = ("slowest", "slow", "normal", "fast", "fastest")
-MODELOS = ("sonic-3.5", "sonic-3", "sonic-turbo", "sonic-2")
+#: LAS QUE SE ELIGEN A MANO, aparte para que «describir la voz» no las proponga:
+#: son la muestra que aprobo el dueño el 23-12-2026 (ver `ritmo_voz`).
+#: «energica» es speed 1.25 mas el ritmo igualado; «determination» solo existe en
+#: sonic-3 y siguientes.
+VELOCIDADES_A_MANO = (ritmo_voz.VELOCIDAD,)
+EMOCIONES_A_MANO = ("determination",)
+MODELOS = ("sonic-3.6", "sonic-3.5", "sonic-3", "sonic-turbo", "sonic-2")
 
 MODELO_POR_DEFECTO = "sonic-3.5"
 IDIOMA_POR_DEFECTO = "es"
@@ -188,10 +195,10 @@ def normalizar_emociones(emociones):
         if not etiqueta:
             continue
         nombre, _, nivel = etiqueta.partition(":")
-        if nombre not in EMOCIONES:
+        if nombre not in EMOCIONES + EMOCIONES_A_MANO:
             raise ValueError(
                 f"emoción no soportada por Cartesia: {nombre!r}. "
-                f"Válidas: {', '.join(EMOCIONES)}")
+                f"Válidas: {', '.join(EMOCIONES + EMOCIONES_A_MANO)}")
         if nivel and nivel not in NIVELES:
             raise ValueError(
                 f"nivel de emoción no soportado: {nivel!r} (en {etiqueta!r}). "
@@ -215,14 +222,14 @@ def normalizar_velocidad(velocidad):
                              f"(el rango de Cartesia es -1.0 .. 1.0)")
         return numero
     texto = str(velocidad).strip().lower()
-    if texto in VELOCIDADES:
+    if texto in VELOCIDADES + VELOCIDADES_A_MANO:
         return texto
     try:
         return normalizar_velocidad(float(texto))
     except ValueError:
         pass
     raise ValueError(f"velocidad no soportada: {velocidad!r}. "
-                     f"Válidas: {', '.join(VELOCIDADES)} o un número -1.0 .. 1.0")
+                     f"Válidas: {', '.join(VELOCIDADES + VELOCIDADES_A_MANO)} o un número -1.0 .. 1.0")
 
 
 def construir_controles(velocidad=None, emociones=None):
@@ -230,8 +237,10 @@ def construir_controles(velocidad=None, emociones=None):
     controles = {}
     limpia = normalizar_velocidad(velocidad)
     if limpia is not None:
-        controles["speed"] = limpia
-    etiquetas = normalizar_emociones(emociones)
+        controles["speed"] = "fast" if limpia in VELOCIDADES_A_MANO else limpia
+    # las de a mano no existen en sonic-2: alli serian un HTTP 400
+    etiquetas = [e for e in normalizar_emociones(emociones)
+                 if e.partition(":")[0] not in EMOCIONES_A_MANO]
     if etiquetas:
         controles["emotion"] = etiquetas
     return controles
@@ -257,7 +266,7 @@ def construir_controles(velocidad=None, emociones=None):
 # rapida». Cada modelo recibe ahora la forma que entiende.
 
 #: Modelos que quieren generation_config en vez de __experimental_controls.
-MODELOS_NUEVOS = ("sonic-3", "sonic-3.5")
+MODELOS_NUEVOS = ("sonic-3", "sonic-3.5", "sonic-3.6")
 
 #: Rango de velocidad de sonic-3/3.5. Fuera de el se ignora, otra vez en silencio.
 SPEED_MIN, SPEED_MAX = 0.6, 1.5
@@ -274,7 +283,8 @@ SPEED_DE_PRESET = dict(cadencia.VELOCIDAD_API)
 #: existen alli, asi que se pierden: lo que viaja es QUE emocion, no cuanta.
 EMOCION_A_SONIC3 = {"anger": "angry", "curiosity": "curious",
                     "positivity": "happy", "sadness": "sad",
-                    "surprise": "surprised"}
+                    "surprise": "surprised",
+                    "determination": "determined"}
 
 
 def _speed_sonic3(velocidad):
@@ -862,7 +872,8 @@ def _toma_por_contexto(trozos, cfg, progreso):
                                     "palabra: sin marcas no se puede "
                                     "sincronizar el montaje"),
                        enviados, pcm, palabras)
-    return motor.wav_desde_pcm(crudo), len(crudo) / (SR * 2), palabras
+    return ritmo_voz.aplicar((motor.wav_desde_pcm(crudo), len(crudo) / (SR * 2), palabras),
+                             "".join(enviados), cfg, motor, progreso)
 
 
 def _cortada(fallo, enviados, pcm, palabras):
@@ -968,7 +979,8 @@ def _toma_real(texto, cfg, progreso):
     if not palabras:
         raise RuntimeError("Cartesia devolvió audio sin marcas de palabra: "
                            "sin marcas no se puede sincronizar el montaje")
-    return motor.wav_desde_pcm(pcm), len(pcm) / (SR * 2), palabras
+    return ritmo_voz.aplicar((motor.wav_desde_pcm(pcm), len(pcm) / (SR * 2), palabras),
+                             texto, cfg, motor, progreso)
 
 
 def sintetizar_toma(texto, cfg, progreso=None):
@@ -1331,7 +1343,12 @@ def previsualizar(proyecto, params, segundos=20):
     firma = hashlib.sha256(json.dumps(
         [texto, cfg["modelo"], cfg["voz_id"], cfg["idioma"],
          cfg["experimental_controls"], simulado()]
-        + ([para_voz] if para_voz != texto else []),
+        + ([para_voz] if para_voz != texto else [])
+        # lo que `experimental_controls` no dice. Solo con los mandos nuevos: las
+        # escuchas ya pagadas conservan su firma
+        + ([cfg["velocidad"], cfg["generation_config"]]
+           if cfg["velocidad"] in VELOCIDADES_A_MANO
+           or cfg["generation_config"].get("emotion") == "determined" else []),
         sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:12]
     carpeta = proyecto.ruta("previsualizaciones")
     os.makedirs(carpeta, exist_ok=True)

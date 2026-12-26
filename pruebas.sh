@@ -63,7 +63,7 @@ suites=(
   pasos/prueba_piloto_al_dia.py
   pasos/prueba_direccion_al_dia.py
   pasos/prueba_cierre_studio.py
-  pasos/prueba_graves.py
+  pasos/prueba_graves.py pasos/prueba_youtube_cupo.py
   pasos/prueba_medios_motor.py
   pasos/prueba_medios_pantallas.py
   pasos/prueba_medios_publicar.py
@@ -74,6 +74,7 @@ suites=(
   pasos/prueba_diagramas.py
   pasos/prueba_foto_explicada.py
   pasos/prueba_cambio_en_pantalla.py
+  pasos/prueba_ritmo_voz.py
   pasos/prueba_otro_idioma.py
   pasos/prueba_aprobacion.py
   pasos/prueba_diagnostico_velocidad.py

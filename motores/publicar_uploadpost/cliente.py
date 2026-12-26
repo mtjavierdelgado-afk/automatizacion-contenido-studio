@@ -248,6 +248,42 @@ class _Multipart:
 
 # ---------------------------------------------------------------------- cliente
 
+CUPO_YOUTUBE_AGOTADO = (
+    "hoy YouTube ya no admite más vídeos por Upload-Post: su cupo diario lo comparten todos sus "
+    "clientes (no es tu canal). No se ha publicado ni se reintenta solo: prográmalo para mañana, "
+    "o súbelo tú directamente en YouTube (daily upload limit)")
+
+
+def _es_cupo_youtube(fila):
+    """El limite diario de YouTube que comparten los clientes de Upload-Post."""
+    if str(fila.get("platform") or "") != "youtube":
+        return False
+    if fila.get("error_code"):
+        return str(fila["error_code"]) == "youtube_project_daily_upload_limit"
+    return any("daily upload limit" in str(fila.get(k) or "").lower()
+               for k in ("error", "error_message", "message", "skip_reason"))
+
+
+def _con_cupo(respuesta, redes=("youtube",)):
+    """El limite en una respuesta que se da por error (HTTP 429, o `success: false`
+    en la raiz): dicho en la raiz o en la fila de YouTube.
+    -> los resultados como lista de filas, o None si no va de eso."""
+    if not isinstance(respuesta, dict):
+        return None
+    filas = respuesta.get("results")
+    if isinstance(filas, dict):
+        filas = [dict(v, platform=k) for k, v in filas.items() if isinstance(v, dict)]
+    if filas:
+        filas = [f for f in filas if isinstance(f, dict)] if isinstance(filas, list) else []
+        return filas if any(_es_cupo_youtube(f) for f in filas) else None
+    if tuple(redes) != ("youtube",):
+        return None
+    fila = {"platform": "youtube", "success": False}
+    fila.update({k: respuesta[k] for k in ("error_code", "error", "error_message", "message", "retry_at")
+                 if isinstance(respuesta.get(k), str)})
+    return [fila] if _es_cupo_youtube(fila) else None
+
+
 class ClienteUploadPost:
     """Habla con la API de Upload-Post. Cada metodo es una llamada."""
 
@@ -434,9 +470,15 @@ class ClienteUploadPost:
         pares += [("request_id", id_propio), ("external_id", id_propio)]
         extra = [(c, r) for c, r in (ficheros or []) if r and os.path.isfile(r)]
         cuerpo = _Multipart(pares, [("video", mp4, nombre_video)] + extra)
-        r = self._pedir("POST", "/api/upload", multipart=cuerpo,
-                        cabeceras={"Idempotency-Key": id_propio},
-                        plazo=PLAZO_SUBIDA_S)
+        try:
+            r = self._pedir("POST", "/api/upload", multipart=cuerpo,
+                            cabeceras={"Idempotency-Key": id_propio},
+                            plazo=PLAZO_SUBIDA_S)
+        except ErrorUploadPost as fallo:
+            filas = None if fallo.sin_respuesta else _con_cupo(fallo.cuerpo, redes)
+            if not filas:
+                raise
+            r = dict(fallo.cuerpo, results=filas)
         # EL MODO LO DICE LO PEDIDO, no la respuesta: una subida de mas de 59 s
         # pasa a segundo plano aunque fuera programada, y vuelve con request_id
         # y sin job_id (el job_id llega despues, al preguntar por su estado).
@@ -484,9 +526,18 @@ class ClienteUploadPost:
             url = str(f.get("url") or f.get("post_url") or "")
             if not url.startswith("http"):
                 url = ""
-            error = ""
-            if estado == "fallido":
-                error = str(f.get("error") or f.get("message") or f.get("skip_reason")
+            error, vuelve = "", ""
+            if estado != "publicado" and _es_cupo_youtube(f):
+                # EL CUPO DE YOUTUBE (guides/youtube-upload-limit): con `retry_at`
+                # lo sube Upload-Post solo a esa hora y NO hay que mandarlo otra
+                # vez (saldria dos veces); sin el, no se publica
+                vuelve = str(f.get("retry_at") or "").strip()[:40]
+                estado = "procesando" if vuelve else "fallido"
+            if estado == "fallido" and _es_cupo_youtube(f):
+                error = CUPO_YOUTUBE_AGOTADO
+            elif estado == "fallido":
+                error = str(f.get("error") or f.get("error_message") or f.get("message")
+                            or f.get("skip_reason") or f.get("error_code")
                             or "la red no lo aceptó")[:400]
             # el texto que quedó en la red, si Upload-Post lo devuelve (para
             # avisar de que lo recortó)
@@ -494,11 +545,19 @@ class ClienteUploadPost:
                           if isinstance(f.get(k), str) and f.get(k).strip()), "")
             salida[red] = {"estado": estado, "url": url, "error": error,
                            "texto": str(texto)[:5000]}
+            if vuelve:
+                salida[red]["vuelve"] = vuelve
         return salida
 
     def estado(self, request_id=None, job_id=None):
-        r = self._pedir("GET", "/api/uploadposts/status",
-                        consulta={"request_id": request_id, "job_id": job_id})
+        try:
+            r = self._pedir("GET", "/api/uploadposts/status",
+                            consulta={"request_id": request_id, "job_id": job_id})
+        except ErrorUploadPost as fallo:
+            filas = _con_cupo(fallo.cuerpo)
+            if not filas:
+                raise
+            r = dict(fallo.cuerpo, results=filas)
         general = str(r.get("status") or "").lower()
         return {"estado": general, "redes": self._resultados(r.get("results")),
                 "job_id": str(r.get("job_id") or ""),

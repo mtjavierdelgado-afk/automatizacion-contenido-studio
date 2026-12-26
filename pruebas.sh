@@ -64,7 +64,6 @@ suites=(
   pasos/prueba_direccion_al_dia.py
   pasos/prueba_cierre_studio.py
   pasos/prueba_graves.py pasos/prueba_youtube_cupo.py
-  pasos/prueba_graves.py
   pasos/prueba_medios_motor.py
   pasos/prueba_medios_pantallas.py
   pasos/prueba_medios_publicar.py
